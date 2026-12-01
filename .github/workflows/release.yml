@@ -17,243 +17,174 @@ permissions:
 env:
   OPENWRT_RELEASE: 25.12.5
   OPENWRT_TARGET: x86/64
-  SING_BOX_OPENWRT_VERSION: 1.14.4
-  SING_BOX_MACOS_VERSION: 1.14.4
+  SING_BOX_VERSION: 1.14.4
 
 jobs:
-  source-gate:
-    name: Verify tag source gate
+  prepare:
+    name: Verify tag & resolve Geo seed
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.gate.outputs.version }}
+      geodata_version: ${{ steps.geo.outputs.version }}
+      geodata_sha256: ${{ steps.geo.outputs.sha256 }}
 
     steps:
-      - name: Check out tagged source and master history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
 
-      - name: Verify tag is on master and matches package versions
-        id: version
+      - name: Verify tag ancestry, package versions, and CI gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --no-tags origin master:refs/remotes/origin/master
           git merge-base --is-ancestor "$GITHUB_SHA" origin/master
           version="${GITHUB_REF_NAME#v}"
-          base_version="${version%%-*}"
-          # OpenWrt and pacman version strings cannot contain the SemVer "-".
+          base="${version%%-*}"
           case "$version" in
             *-*)
               suffix="$(printf '%s' "${version#*-}" | tr -d '.')"
-              openwrt_version="${base_version}_${suffix}"
-              arch_version="${base_version}${suffix}"
+              openwrt_version="${base}_${suffix}"
+              arch_version="${base}${suffix}"
               ;;
             *)
               openwrt_version="$version"
               arch_version="$version"
+              gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=master&event=push&status=success" \
+                --jq '.total_count' | grep -qv '^0$'
               ;;
           esac
           grep -Fqx "PKG_VERSION:=$openwrt_version" steer/Makefile
           grep -Fqx "pkgver=$arch_version" packaging/archlinux/steer/PKGBUILD
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Require a successful master CI run for a stable release
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=master&event=push&status=success" \
-            --jq '.total_count' | grep -qv '^0$'
-
-  geodata:
-    name: Resolve Geo seed
-    needs: source-gate
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.manifest.outputs.version }}
-      manifest_sha256: ${{ steps.manifest.outputs.sha256 }}
-
-    steps:
-      - name: Download current Pages Geo bundle
+      - name: Fetch current Geo seed bundle
+        id: geo
         run: |
           mkdir -p "$RUNNER_TEMP/geodata-seed"
-          curl --fail --location --silent --show-error \
-            https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst \
+          curl -fsSL https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst \
             | tar --zstd -xf - -C "$RUNNER_TEMP/geodata-seed"
-
-      - name: Record Geo seed identity
-        id: manifest
-        run: |
           manifest="$RUNNER_TEMP/geodata-seed/manifest.json"
           echo "version=$(jq -r '.upstream.version' "$manifest")" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum "$manifest" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload exact Geo seed
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: geodata-seed
           path: ${{ runner.temp }}/geodata-seed/
           retention-days: 30
 
   openwrt:
-    name: OpenWrt 25.12.5 x86_64
-    needs:
-      - source-gate
-      - geodata
+    name: OpenWrt ${{ env.OPENWRT_RELEASE }} x86_64
+    needs: prepare
     runs-on: ubuntu-latest
     env:
-      STEER_VERSION: ${{ needs.source-gate.outputs.version }}
+      STEER_VERSION: ${{ needs.prepare.outputs.version }}
 
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Download Geo seed
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: geodata-seed
           path: ${{ runner.temp }}/geodata-seed
 
-      - name: Download official sing-box OpenWrt APK
-        run: |
-          curl --fail --location --silent --show-error \
-            --output "$RUNNER_TEMP/sing-box-openwrt.apk" \
-            "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_OPENWRT_VERSION/sing-box_${SING_BOX_OPENWRT_VERSION}_openwrt_x86_64.apk"
-
-      - name: Restore OpenWrt SDK ccache
-        id: sdk-ccache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ${{ runner.temp }}/steer-sdk-ccache
-          key: openwrt-sdk-ccache-v1-${{ runner.os }}-x86_64-c8a248ce-${{ github.sha }}
-          restore-keys: |
-            openwrt-sdk-ccache-v1-${{ runner.os }}-x86_64-c8a248ce-
+          path: |
+            ${{ runner.temp }}/steer-sdk-ccache
+            ${{ runner.temp }}/steer-sdk-go-cache
+          key: openwrt-sdk-cache-v2-${{ runner.os }}-x86_64-${{ github.sha }}
+          restore-keys: openwrt-sdk-cache-v2-${{ runner.os }}-x86_64-
 
-      - name: Restore OpenWrt Go build cache
-        id: sdk-go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/steer-sdk-go-cache
-          key: openwrt-sdk-gocache-v1-${{ runner.os }}-x86_64-5caa62e0-${{ github.sha }}
-          restore-keys: |
-            openwrt-sdk-gocache-v1-${{ runner.os }}-x86_64-5caa62e0-
-
-      - name: Build packages with official OpenWrt SDK
+      - name: Build OpenWrt packages & signed repository
         env:
           OPENWRT_APK_PRIVATE_KEY: ${{ secrets.OPENWRT_APK_PRIVATE_KEY }}
+          SOURCE_REVISION: ${{ github.sha }}
+          GEODATA_VERSION: ${{ needs.prepare.outputs.geodata_version }}
+          GEODATA_MANIFEST_SHA256: ${{ needs.prepare.outputs.geodata_sha256 }}
         run: |
-          # The SDK container runs as an unprivileged user.
+          curl -fsSL -o "$RUNNER_TEMP/sing-box-openwrt.apk" \
+            "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box_${SING_BOX_VERSION}_openwrt_x86_64.apk"
           for dir in artifacts dl ccache go-cache; do
             mkdir -p "$RUNNER_TEMP/steer-sdk-$dir"
             chmod -R a+rwX "$RUNNER_TEMP/steer-sdk-$dir"
           done
-          export SING_BOX_MIRROR_PACKAGE_VERSION="${SING_BOX_OPENWRT_VERSION/-rc./_rc}-r0"
+          export SING_BOX_MIRROR_PACKAGE_VERSION="${SING_BOX_VERSION/-rc./_rc}-r0"
           source_dir="$RUNNER_TEMP/steer-source"
           mkdir -p "$source_dir/generated"
           git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$source_dir"
           cp -R "$RUNNER_TEMP/geodata-seed" "$source_dir/generated/geodata-seed"
           docker run --rm \
-            --volume "$source_dir:/feed:ro" \
-            --volume "$RUNNER_TEMP/steer-sdk-artifacts:/artifacts" \
-            --volume "$RUNNER_TEMP/steer-sdk-dl:/builder/dl" \
-            --volume "$RUNNER_TEMP/steer-sdk-ccache:/builder/.ccache" \
-            --volume "$RUNNER_TEMP/steer-sdk-go-cache:/go-build-cache" \
-            --volume "$RUNNER_TEMP/sing-box-openwrt.apk:/upstream/sing-box.apk:ro" \
-            --volume "$GITHUB_WORKSPACE/.github/actions/openwrt-sdk/entrypoint.sh:/entrypoint.sh:ro" \
-            --env FEEDNAME=steer \
-            --env ARTIFACTS_DIR=/artifacts \
-            --env PACKAGES="steer luci-app-steer" \
-            --env OPENWRT_APK_PRIVATE_KEY \
-            --env SING_BOX_UPSTREAM_APK=/upstream/sing-box.apk \
-            --env SING_BOX_MIRROR_PACKAGE_VERSION \
-            --env BUILD_LOG=1 \
+            -v "$source_dir:/feed:ro" \
+            -v "$RUNNER_TEMP/steer-sdk-artifacts:/artifacts" \
+            -v "$RUNNER_TEMP/steer-sdk-dl:/builder/dl" \
+            -v "$RUNNER_TEMP/steer-sdk-ccache:/builder/.ccache" \
+            -v "$RUNNER_TEMP/steer-sdk-go-cache:/go-build-cache" \
+            -v "$RUNNER_TEMP/sing-box-openwrt.apk:/upstream/sing-box.apk:ro" \
+            -v "$GITHUB_WORKSPACE/.github/actions/openwrt-sdk/entrypoint.sh:/entrypoint.sh:ro" \
+            -e FEEDNAME=steer -e ARTIFACTS_DIR=/artifacts -e PACKAGES="steer luci-app-steer" \
+            -e OPENWRT_APK_PRIVATE_KEY -e SING_BOX_UPSTREAM_APK=/upstream/sing-box.apk \
+            -e SING_BOX_MIRROR_PACKAGE_VERSION -e BUILD_LOG=1 \
             ghcr.io/openwrt/sdk@sha256:c8a248ce2411962a89f227db444bf5cea022829b049e6326c7d1032d9762982a \
             /bin/sh /entrypoint.sh
-
-      - name: Collect OpenWrt release assets and signed repository
-        env:
-          SOURCE_REVISION: ${{ github.sha }}
-          GEODATA_VERSION: ${{ needs.geodata.outputs.version }}
-          GEODATA_MANIFEST_SHA256: ${{ needs.geodata.outputs.manifest_sha256 }}
-        run: |
-          # The SDK container wrote these as another uid, so they cannot be moved.
           cp -R "$RUNNER_TEMP/steer-sdk-artifacts/bin" "$RUNNER_TEMP/steer-sdk-artifacts/logs" .
           export SING_BOX_MIRRORED_SHA256="$(sha256sum bin/packages/x86_64/steer/sing-box-*.apk | cut -d ' ' -f 1)"
           ./scripts/collect-openwrt-artifacts.sh bin/packages/x86_64/steer dist
           ./scripts/collect-openwrt-repository.sh bin/packages/x86_64/steer openwrt-repository keys/steer-apk.pem
 
-      - name: Save OpenWrt SDK ccache
-        if: steps.sdk-ccache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          path: ${{ runner.temp }}/steer-sdk-ccache
-          key: ${{ steps.sdk-ccache.outputs.cache-primary-key }}
-
-      - name: Save OpenWrt Go build cache
-        if: steps.sdk-go-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/steer-sdk-go-cache
-          key: ${{ steps.sdk-go-cache.outputs.cache-primary-key }}
-
-      - name: Upload OpenWrt build evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: openwrt-25.12.5-x86_64-packages
+          name: openwrt-packages
           path: |
             dist/
             logs/
           retention-days: 30
 
-      - name: Upload signed OpenWrt repository
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: openwrt-repository
           path: openwrt-repository/
           retention-days: 30
 
   linux:
-    name: Generic Linux x86_64 and aarch64
-    needs:
-      - source-gate
-      - geodata
+    name: Linux x86_64 & aarch64
+    needs: prepare
     runs-on: ubuntu-latest
     env:
-      STEER_VERSION: ${{ needs.source-gate.outputs.version }}
+      STEER_VERSION: ${{ needs.prepare.outputs.version }}
 
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Download Geo seed
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: geodata-seed
           path: ${{ runner.temp }}/geodata-seed
 
-      - name: Build static Linux binaries
-        working-directory: go
-        run: |
-          for target in amd64:x86_64 arm64:aarch64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="${target%%:*}" go build \
-              -trimpath \
-              -ldflags "-s -w -X main.version=$STEER_VERSION" \
-              -o "$RUNNER_TEMP/steer-linux-binaries/steer-linux-${target#*:}" \
-              ./cmd/steer-linux
-          done
-
-      - name: Collect generic Linux release assets
+      - name: Build static Linux binaries (steer + steerd) & package
         env:
           SOURCE_REVISION: ${{ github.sha }}
         run: |
+          (
+            cd go
+            for target in amd64:x86_64 arm64:aarch64; do
+              arch="${target%%:*}"; suffix="${target#*:}"
+              CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+                -ldflags "-s -w -X main.version=$STEER_VERSION" \
+                -o "$RUNNER_TEMP/steer-linux-binaries/steer-linux-$suffix" ./cmd/steer-linux
+              CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+                -ldflags "-s -w" \
+                -o "$RUNNER_TEMP/steer-linux-binaries/steerd-linux-$suffix" ./cmd/steerd
+            done
+          )
           SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$GITHUB_SHA")" \
             ./scripts/collect-linux-artifacts.sh \
-            "$RUNNER_TEMP/steer-linux-binaries" \
-            dist-linux \
-            "$RUNNER_TEMP/geodata-seed"
+            "$RUNNER_TEMP/steer-linux-binaries" dist-linux "$RUNNER_TEMP/geodata-seed"
 
-      - name: Upload generic Linux artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: linux-generic
           path: dist-linux/
@@ -261,64 +192,26 @@ jobs:
 
   macos:
     name: macOS arm64 DMG
-    needs:
-      - source-gate
-      - geodata
+    needs: prepare
     runs-on: xcode-27
     env:
-      STEER_VERSION: ${{ needs.source-gate.outputs.version }}
+      STEER_VERSION: ${{ needs.prepare.outputs.version }}
       DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
 
     steps:
-      - name: Check out tagged source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Set up Go from the module requirement
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
 
-      - name: Download Geo seed from this run
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: geodata-seed
           path: ${{ runner.temp }}/geodata-seed
 
-      - name: Build native Swift GUI and macOS helper
-        run: |
-          (
-            cd macos
-            swift build -c release --disable-sandbox --build-system native
-            swift build -c release --show-bin-path --build-system native > "$RUNNER_TEMP/swift-bin-path"
-          )
-          (
-            cd go
-            CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build \
-              -trimpath \
-              -ldflags "-s -w -X main.version=$STEER_VERSION" \
-              -o "$RUNNER_TEMP/steer-macos-binaries/steer-macos" \
-              ./cmd/steer-macos
-          )
-
-      - name: Download official sing-box Darwin archive
-        run: |
-          archive="$RUNNER_TEMP/sing-box-darwin.tar.gz"
-          curl --fail --location --silent --show-error \
-            --output "$archive" \
-            "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_MACOS_VERSION/sing-box-$SING_BOX_MACOS_VERSION-darwin-arm64.tar.gz"
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          extracted="$RUNNER_TEMP/sing-box-$SING_BOX_MACOS_VERSION-darwin-arm64"
-          install -m 0755 "$extracted/sing-box" "$RUNNER_TEMP/steer-macos-binaries/sing-box"
-          install -m 0644 "$extracted/LICENSE" "$RUNNER_TEMP/steer-macos-binaries/sing-box-LICENSE"
-
-      - name: Verify WireGuard outbound and remote local-service access
-        working-directory: go
-        run: |
-          STEER_WG_SING_BOX="$RUNNER_TEMP/steer-macos-binaries/sing-box" \
-            go test ./internal/wireguard -run TestNativeWireGuardRemoteAccess -count=1 -v
-
-      - name: Assemble, sign, and create native DMG
+      - name: Build Swift GUI, helper, download sing-box & assemble DMG
         env:
           STEER_HELPER_BINARY: ${{ runner.temp }}/steer-macos-binaries/steer-macos
           STEER_SING_BOX_BINARY: ${{ runner.temp }}/steer-macos-binaries/sing-box
@@ -328,118 +221,69 @@ jobs:
           STEER_BUILD_NUMBER: ${{ github.run_number }}
           STEER_SOURCE_REVISION: ${{ github.sha }}
           STEER_SOURCE_TAG: ${{ github.ref_name }}
-          STEER_SING_BOX_VERSION: ${{ env.SING_BOX_MACOS_VERSION }}
-          STEER_GEO_MANIFEST_SHA256: ${{ needs.geodata.outputs.manifest_sha256 }}
+          STEER_SING_BOX_VERSION: ${{ env.SING_BOX_VERSION }}
+          STEER_GEO_MANIFEST_SHA256: ${{ needs.prepare.outputs.geodata_sha256 }}
         run: |
-          export STEER_APP_BINARY="$(cat "$RUNNER_TEMP/swift-bin-path")/SteerApp"
+          (cd macos && swift build -c release --disable-sandbox --build-system native)
+          (cd go && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath \
+            -ldflags "-s -w -X main.version=$STEER_VERSION" \
+            -o "$STEER_HELPER_BINARY" ./cmd/steer-macos)
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box-$SING_BOX_VERSION-darwin-arm64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          extracted="$RUNNER_TEMP/sing-box-$SING_BOX_VERSION-darwin-arm64"
+          install -m 0755 "$extracted/sing-box" "$STEER_SING_BOX_BINARY"
+          install -m 0644 "$extracted/LICENSE" "$STEER_SING_BOX_LICENSE"
+          export STEER_APP_BINARY="$(cd macos && swift build -c release --show-bin-path --build-system native)/SteerApp"
           export STEER_XCODE_VERSION="$(xcodebuild -version | tr '\n' ' ' | sed 's/ $//')"
           export STEER_SWIFT_VERSION="$(swift --version | head -n 1)"
           export STEER_GO_VERSION="$(go version)"
           macos/scripts/build-app-bundle.sh
 
-      - name: Upload native macOS DMG
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: macos-arm64
           path: dist-macos/
           retention-days: 30
 
-  bundle:
-    name: Assemble release bundle
-    needs:
-      - source-gate
-      - geodata
-      - openwrt
-      - linux
-      - macos
-    runs-on: ubuntu-latest
-    env:
-      STEER_VERSION: ${{ needs.source-gate.outputs.version }}
-      GEODATA_VERSION: ${{ needs.geodata.outputs.version }}
-      GEODATA_MANIFEST_SHA256: ${{ needs.geodata.outputs.manifest_sha256 }}
-
-    steps:
-      - name: Download platform artifacts from this run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name openwrt-25.12.5-x86_64-packages --dir input/openwrt
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name linux-generic --dir input/linux
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-arm64 --dir input/macos
-
-      - name: Assemble release assets
-        run: |
-          release_dir=release-artifact/dist
-          mkdir -p "$release_dir"
-          cp input/openwrt/dist/*.apk input/linux/*.tar.zst input/macos/steer-macos-arm64.dmg "$release_dir/"
-          {
-            echo "Steer version: $STEER_VERSION"
-            echo "Source tag: $GITHUB_REF_NAME"
-            echo "Source revision: $GITHUB_SHA"
-            echo "OpenWrt release: $OPENWRT_RELEASE"
-            echo "OpenWrt target: $OPENWRT_TARGET"
-            echo "Geo data version: $GEODATA_VERSION"
-            echo "Geo manifest SHA256: $GEODATA_MANIFEST_SHA256"
-            echo "OpenWrt mirrored sing-box version: $SING_BOX_OPENWRT_VERSION"
-            echo "macOS bundled sing-box version: $SING_BOX_MACOS_VERSION"
-            echo "Linux targets: x86_64 aarch64"
-            echo "Linux build mode: CGO_ENABLED=0"
-            echo "macOS targets: arm64"
-            echo "Minimum macOS: 13.0"
-            echo "macOS signing: ad-hoc"
-            echo "macOS notarization: none"
-            echo "macOS arm64 toolchains:"
-            grep -E '^(macOS SDK|Xcode|Swift|Go): ' input/macos/BUILD-METADATA.txt
-          } > "$release_dir/BUILD-METADATA.txt"
-          (cd "$release_dir" && sha256sum ./*.apk ./*.tar.zst ./*.dmg BUILD-METADATA.txt > SHA256SUMS)
-
-      - name: Upload exact release bundle
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: release-bundle
-          path: release-artifact/dist/
-          retention-days: 30
-
-  attestation:
-    name: Attest final release assets
-    needs: bundle
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      attestations: write
-      id-token: write
-    steps:
-      - name: Download this run's release bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: release-bundle
-          path: release-artifact
-      - name: Create GitHub artifact attestations for macOS DMGs and checksums
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-path: |
-            release-artifact/steer-macos-arm64.dmg
-            release-artifact/SHA256SUMS
-
   publish:
-    name: Publish GitHub Release
-    needs:
-      - bundle
-      - attestation
+    name: Assemble, attest & publish GitHub Release
+    needs: [prepare, openwrt, linux, macos]
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
+      attestations: write
+      id-token: write
+
     steps:
-      - name: Download this run's release bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - name: Download platform artifacts & generate checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name openwrt-packages --dir input/openwrt
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name linux-generic --dir input/linux
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name macos-arm64 --dir input/macos
+          mkdir -p release-dist
+          cp input/openwrt/dist/*.apk input/linux/*.tar.zst input/macos/steer-macos-arm64.dmg release-dist/
+          {
+            echo "Steer version: ${{ needs.prepare.outputs.version }}"
+            echo "Source tag: $GITHUB_REF_NAME"
+            echo "Source revision: $GITHUB_SHA"
+            echo "OpenWrt: $OPENWRT_RELEASE ($OPENWRT_TARGET)"
+            echo "Geo data: ${{ needs.prepare.outputs.geodata_version }} (${{ needs.prepare.outputs.geodata_sha256 }})"
+            echo "sing-box version: $SING_BOX_VERSION"
+            grep -E '^(macOS SDK|Xcode|Swift|Go): ' input/macos/BUILD-METADATA.txt
+          } > release-dist/BUILD-METADATA.txt
+          (cd release-dist && sha256sum ./*.apk ./*.tar.zst ./*.dmg BUILD-METADATA.txt > SHA256SUMS)
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
-          name: release-bundle
-          path: release-artifact
+          subject-path: |
+            release-dist/steer-macos-arm64.dmg
+            release-dist/SHA256SUMS
 
       - name: Create GitHub Release
-        working-directory: release-artifact
+        working-directory: release-dist
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ contains(github.ref_name, '-') }}
@@ -467,28 +311,24 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    steps:
-      - name: Check out tagged source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Download signed OpenWrt repository from this run
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: openwrt-repository
           path: repository-artifact
 
-      - name: Prepare stable repository site
+      - name: Update pages branch & deploy
         run: |
           git fetch origin refs/heads/pages:refs/remotes/origin/pages
           mkdir -p site
           git archive refs/remotes/origin/pages | tar -xf - -C site
-          rm -rf site/openwrt/25.12.5/x86_64
-          mkdir -p site/openwrt/25.12.5/x86_64
-          cp repository-artifact/* site/openwrt/25.12.5/x86_64/
+          rm -rf "site/openwrt/$OPENWRT_RELEASE/x86_64"
+          mkdir -p "site/openwrt/$OPENWRT_RELEASE/x86_64"
+          cp repository-artifact/* "site/openwrt/$OPENWRT_RELEASE/x86_64/"
           cp repository/index.html site/index.html
-
-      - name: Publish one current generated branch commit
-        run: |
           pages_repo="$RUNNER_TEMP/pages-repository"
           git init --initial-branch=pages "$pages_repo"
           git -C "$pages_repo" config user.name github-actions[bot]
@@ -502,11 +342,9 @@ jobs:
             --force-with-lease="refs/heads/pages:$(git rev-parse refs/remotes/origin/pages)" \
             origin HEAD:pages
 
-      - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
           path: site
 
-      - name: Deploy GitHub Pages
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128

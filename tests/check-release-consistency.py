@@ -39,8 +39,7 @@ same(
     "sing-box version",
     (".github/workflows/ci.yml", r"^\s*SING_BOX_VERSION: (\S+)"),
     (".github/workflows/geodata.yml", r"^\s*SING_BOX_VERSION: (\S+)"),
-    (".github/workflows/release.yml", r"^\s*SING_BOX_OPENWRT_VERSION: (\S+)"),
-    (".github/workflows/release.yml", r"^\s*SING_BOX_MACOS_VERSION: (\S+)"),
+    (".github/workflows/release.yml", r"^\s*SING_BOX_VERSION: (\S+)"),
 )
 same(
     "geoview commit",
