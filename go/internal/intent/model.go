@@ -40,6 +40,7 @@ type Bypass struct {
 	Interfaces       []string `json:"interfaces,omitempty"`
 	SourceCIDRs      []string `json:"source_cidrs,omitempty"`
 	DestCIDRs        []string `json:"dest_cidrs,omitempty"`
+	IPv6Suffixes     []string `json:"ipv6_suffixes,omitempty"`
 	Ports            []int    `json:"ports,omitempty"`
 	ProxyOverrideIPs []string `json:"proxy_override_ips,omitempty"`
 }

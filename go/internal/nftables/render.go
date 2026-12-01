@@ -148,6 +148,9 @@ func emitBypassChain(lines *[]string, name, hook, ifaceDir string, cfg Config, m
 		fmt.Sprintf("\t\tip daddr @bypass_dst_v4 meta mark set %s return", markHex),
 		fmt.Sprintf("\t\tip6 daddr @bypass_dst_v6 meta mark set %s return", markHex),
 	)
+	for _, suffix := range normalizeIPv6Suffixes(cfg.Bypass.IPv6Suffixes) {
+		add(fmt.Sprintf("\t\tip6 saddr & ::ffff:ffff:ffff:ffff == %s meta mark set %s return", suffix, markHex))
+	}
 	if len(cfg.Bypass.Ports) > 0 {
 		add(fmt.Sprintf("\t\tmeta l4proto { tcp, udp } th dport { %s } meta mark set %s return", intList(cfg.Bypass.Ports), markHex))
 	}
@@ -235,4 +238,17 @@ func intList(values []int) string {
 		out[i] = strconv.Itoa(v)
 	}
 	return strings.Join(out, ", ")
+}
+
+func normalizeIPv6Suffixes(raws []string) []string {
+	var out []string
+	for _, raw := range raws {
+		addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err != nil || !addr.Is6() || addr.Is4In6() {
+			continue
+		}
+		out = append(out, addr.String())
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }

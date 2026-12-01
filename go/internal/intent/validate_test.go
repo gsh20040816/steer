@@ -689,6 +689,7 @@ func TestValidateVNextPrimitives(t *testing.T) {
 			Interfaces:       []string{"docker0", "wg0"},
 			SourceCIDRs:      []string{"172.18.0.0/16", "fd00:b7::/64"},
 			DestCIDRs:        []string{"202.120.0.0/16", "2001:da8:8000::/48"},
+			IPv6Suffixes:     []string{"::42:acff:fe11:10"},
 			Ports:            []int{51413, 6881},
 			ProxyOverrideIPs: []string{"1.1.1.1", "223.5.5.5/32"},
 		}
@@ -703,11 +704,12 @@ func TestValidateVNextPrimitives(t *testing.T) {
 		bad.Main.Bypass = Bypass{
 			Interfaces:       []string{"br;lan"},
 			SourceCIDRs:      []string{"not-a-cidr"},
+			IPv6Suffixes:     []string{"240e::1"},
 			Ports:            []int{70000},
 			ProxyOverrideIPs: []string{"invalid"},
 		}
 		res := Validate(bad)
-		for _, code := range []string{"INVALID_INTERFACE", "INVALID_INFRA_DOMAIN", "INVALID_BYPASS_INTERFACE", "INVALID_BYPASS_CIDR", "INVALID_PORT"} {
+		for _, code := range []string{"INVALID_INTERFACE", "INVALID_INFRA_DOMAIN", "INVALID_BYPASS_INTERFACE", "INVALID_BYPASS_CIDR", "INVALID_BYPASS_IPV6_SUFFIX", "INVALID_PORT"} {
 			if !hasIssue(res, code) {
 				t.Fatalf("expected error %s, got %#v", code, res.Errors)
 			}

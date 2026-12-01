@@ -22,6 +22,7 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 			Interfaces:       []string{"docker0"},
 			SourceCIDRs:      []string{"172.18.0.0/16"},
 			DestCIDRs:        []string{"202.120.0.0/16", "2001:da8:8000::/48"},
+			IPv6Suffixes:     []string{"::42:acff:fe11:10"},
 			Ports:            []int{51413, 6881},
 			ProxyOverrideIPs: []string{"1.1.1.1"},
 		},
@@ -40,6 +41,7 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 		"ip daddr @geoip_cn_v4 meta mark set 0x2024 return",
 		"ip6 daddr @geoip_cn_v6 meta mark set 0x2024 return",
 		"meta l4proto { tcp, udp } th dport { 6881, 51413 } meta mark set 0x2024 return",
+		"ip6 saddr & ::ffff:ffff:ffff:ffff == ::42:acff:fe11:10 meta mark set 0x2024 return",
 		"meta l4proto udp udp dport 123 counter meta mark set 0x2024 return",
 		`include "/usr/share/steer/geodata-seed/rules/steer-geoip-cn.nft"`,
 	}

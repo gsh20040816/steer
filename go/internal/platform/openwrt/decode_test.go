@@ -235,6 +235,7 @@ func TestDecodeVNextBypassAndInterface(t *testing.T) {
 		"\toption bypass_geoip_cn '1'",
 		"\tlist bypass_iface 'docker0'",
 		"\tlist bypass_source_cidr '172.18.0.0/16'",
+		"\tlist bypass_ipv6_suffix '::42:acff:fe11:10'",
 		"\tlist bypass_port '51413'",
 		"\tlist proxy_override_ip '1.1.1.1'",
 	}, "\n")
@@ -245,6 +246,7 @@ func TestDecodeVNextBypassAndInterface(t *testing.T) {
 	}
 	if value.Main.DefaultInterface != "eth1" || !value.Main.Bypass.GeoIPCN ||
 		len(value.Main.Bypass.Interfaces) != 1 || value.Main.Bypass.Interfaces[0] != "docker0" ||
+		len(value.Main.Bypass.IPv6Suffixes) != 1 || value.Main.Bypass.IPv6Suffixes[0] != "::42:acff:fe11:10" ||
 		len(value.Main.Bypass.Ports) != 1 || value.Main.Bypass.Ports[0] != 51413 {
 		t.Fatalf("unexpected decoded bypass/interface: %#v", value.Main)
 	}

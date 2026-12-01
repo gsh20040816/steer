@@ -945,6 +945,19 @@ func validateBypass(objectID string, bypass Bypass, err issueFn) {
 	validateCIDRList("bypass.source_cidrs", bypass.SourceCIDRs)
 	validateCIDRList("bypass.dest_cidrs", bypass.DestCIDRs)
 	validateCIDRList("bypass.proxy_override_ips", bypass.ProxyOverrideIPs)
+	for _, raw := range bypass.IPv6Suffixes {
+		addr, parseErr := netip.ParseAddr(raw)
+		if parseErr != nil || !addr.Is6() || addr.Is4In6() {
+			err("INVALID_BYPASS_IPV6_SUFFIX", "steer", objectID, "bypass.ipv6_suffixes", "invalid IPv6 suffix: "+raw)
+			continue
+		}
+		b := addr.As16()
+		upperNonZero := b[0]|b[1]|b[2]|b[3]|b[4]|b[5]|b[6]|b[7] != 0
+		lowerZero := b[8]|b[9]|b[10]|b[11]|b[12]|b[13]|b[14]|b[15] == 0
+		if upperNonZero || lowerZero {
+			err("INVALID_BYPASS_IPV6_SUFFIX", "steer", objectID, "bypass.ipv6_suffixes", "IPv6 suffix must have zero upper 64 bits and non-zero lower 64 bits: "+raw)
+		}
+	}
 	for _, port := range bypass.Ports {
 		validPort(port, "steer", objectID, "bypass.ports", err)
 	}

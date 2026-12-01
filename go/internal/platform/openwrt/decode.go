@@ -19,7 +19,7 @@ func DecodeBytes(config []byte) (model.Intent, error) {
 }
 
 var optionNames = map[string]map[string]bool{
-	"steer":        set("schema_version", "enabled", "log_level", "probe_direct", "probe_proxy", "speedtest_proxy", "dns_cache_capacity", "dns_cache_persist", "dns_optimistic_cache", "direct_bypass", "default_interface", "infra_domain", "bypass_geoip_cn", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_port", "proxy_override_ip"),
+	"steer":        set("schema_version", "enabled", "log_level", "probe_direct", "probe_proxy", "speedtest_proxy", "dns_cache_capacity", "dns_cache_persist", "dns_optimistic_cache", "direct_bypass", "default_interface", "infra_domain", "bypass_geoip_cn", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_ipv6_suffix", "bypass_port", "proxy_override_ip"),
 	"bootstrap":    set("protocol", "server", "server_port", "strategy"),
 	"node":         set("enabled", "name", "type", "server", "server_port", "domain_strategy", "uuid", "username", "flow", "packet_encoding", "password", "method", "plugin", "plugin_options", "security", "alter_id", "version", "network", "transport", "transport_path", "transport_host", "service_name", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "quic", "quic_congestion_control", "insecure_concurrency", "private_key", "host_key", "executable_path", "data_directory", "host_key_algorithms", "server_ports", "extra_args", "alpn", "hop_interval", "obfs_type", "obfs_password", "up_mbps", "down_mbps", "tls_server_name", "insecure", "reality_public_key", "reality_short_id", "utls_fingerprint", "source_subscription", "source_fingerprint", "pinned_stale"),
 	"subscription": set("enabled", "name", "url", "update_interval"),
@@ -30,7 +30,7 @@ var optionNames = map[string]map[string]bool{
 }
 
 var listNames = map[string]map[string]bool{
-	"steer": set("infra_domain", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_port", "proxy_override_ip"),
+	"steer": set("infra_domain", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_ipv6_suffix", "bypass_port", "proxy_override_ip"),
 	"node":  set("server_ports", "host_key_algorithms", "extra_args", "alpn"),
 	"route": set("nodes"),
 	"rule":  set("inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"),
@@ -170,6 +170,7 @@ func decodeMain(s uci.Section) (model.Main, error) {
 			Interfaces:       clone(s.Lists["bypass_iface"]),
 			SourceCIDRs:      clone(s.Lists["bypass_source_cidr"]),
 			DestCIDRs:        clone(s.Lists["bypass_dest_cidr"]),
+			IPv6Suffixes:     clone(s.Lists["bypass_ipv6_suffix"]),
 			Ports:            bypassPorts,
 			ProxyOverrideIPs: clone(s.Lists["proxy_override_ip"]),
 		}}, nil
