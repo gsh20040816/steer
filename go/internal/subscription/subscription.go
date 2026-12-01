@@ -225,7 +225,7 @@ func parseCredentialNode(u *url.URL, scheme string) (model.Node, error) {
 		"hy2":         {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "obfs", "obfs-password", "hop-interval", "hopInterval", "mport", "upmbps", "upMbps", "downmbps", "downMbps"},
 		"shadowtls":   {"version", "sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint"},
 		"tuic":        {"congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint"},
-		"anytls":      {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "pcs", "type"},
+		"anytls":      {"sni", "serverName", "peer", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "pcs", "type"},
 		"naive+https": {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "quic", "quic_congestion_control", "insecure_concurrency", "fp", "fingerprint"},
 		"ssh":         {},
 	}
@@ -328,7 +328,7 @@ func parseCredentialNode(u *url.URL, scheme string) (model.Node, error) {
 		node.Insecure = boolValue(first(query.Get("insecure"), query.Get("allow_insecure"), query.Get("allowInsecure")))
 	case "anytls":
 		node.Type, node.Password = "anytls", username
-		node.TLSServerName, node.Insecure = first(query.Get("sni"), node.Server), boolValue(first(query.Get("insecure"), query.Get("allow_insecure"), query.Get("allowInsecure")))
+		node.TLSServerName, node.Insecure = first(query.Get("sni"), query.Get("serverName"), query.Get("peer"), node.Server), boolValue(first(query.Get("insecure"), query.Get("allow_insecure"), query.Get("allowInsecure")))
 	case "naive+https":
 		node.Type, node.Username, node.Password = "naive", username, password
 		node.TLSServerName, node.Insecure = first(query.Get("sni"), node.Server), boolValue(first(query.Get("insecure"), query.Get("allow_insecure"), query.Get("allowInsecure")))

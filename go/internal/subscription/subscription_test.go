@@ -151,6 +151,7 @@ func TestRejectInvalidAndConflictingParameters(t *testing.T) {
 		"vless://00000000-0000-4000-8000-000000000001@example.com:443?sni=a.example&serverName=b.example",
 		"trojan://secret@example.com:443?sni=a.example&peer=b.example",
 		"anytls://secret@example.com:443?type=ws",
+		"anytls://secret@example.com:443?sni=a.example&peer=b.example",
 		"tuic://00000000-0000-4000-8000-000000000001@example.com:443?sni=%ZZ",
 		"tuic://00000000-0000-4000-8000-000000000001@example.com:443#bad%0Aname",
 	} {
@@ -163,14 +164,16 @@ func TestRejectInvalidAndConflictingParameters(t *testing.T) {
 func TestParsePassWallCompatibleAliases(t *testing.T) {
 	result := ParseList(
 		"trojan://secret@example.com:443?type=tcp&sni=edge.example&peer=edge.example&allowInsecure=1#trojan\n" +
-			"anytls://secret@example.com:443?type=tcp&sni=edge.example&insecure=1#anytls\n" +
+			"anytls://secret@example.com:443?type=tcp&sni=edge.example&peer=edge.example&insecure=1#anytls\n" +
+			"anytls://secret@edge.example:443?peer=edge.example&insecure=0#anytls-peer\n" +
 			"hysteria://secret@example.com:443?peer=edge.example&allowInsecure=1&upmbps=100&downmbps=100#hysteria\n")
 	nodes := result.Nodes
-	if len(nodes) != 3 {
+	if len(nodes) != 4 {
 		t.Fatalf("unexpected compatible node count: %d", len(nodes))
 	}
-	for _, node := range nodes {
-		if node.TLSServerName != "edge.example" || !node.Insecure {
+	for i, node := range nodes {
+		wantInsecure := i != 2
+		if node.TLSServerName != "edge.example" || node.Insecure != wantInsecure {
 			t.Fatalf("compatibility aliases were not lowered explicitly: %#v", node)
 		}
 	}
