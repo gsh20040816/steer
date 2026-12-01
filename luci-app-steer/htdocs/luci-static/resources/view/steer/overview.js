@@ -14,6 +14,14 @@ const callSetEnabled = rpc.declare({ object: 'luci.steer', method: 'set_enabled'
 const callApplySaved = rpc.declare({ object: 'luci.steer', method: 'apply_saved', expect: { '': {} } });
 const callProbe = rpc.declare({ object: 'luci.steer', method: 'overview_probe', params: [ 'kind' ], expect: { '': {} } });
 const callSubNodes = rpc.declare({ object: 'luci.steer', method: 'subscription_nodes', params: [ 'id' ], expect: { '': {} } });
+const callSelectProxy = rpc.declare({ object: 'luci.steer', method: 'select_proxy', params: [ 'group', 'target' ], expect: { '': {} } });
+
+function asList(value) {
+	if (value == null) return [];
+	return (Array.isArray(value) ? value : [ value ])
+		.map((item) => String(item || '').trim())
+		.filter(Boolean);
+}
 
 function formatBytes(bytes) {
 	const v = Number(bytes) || 0;
@@ -98,6 +106,15 @@ return view.extend({
 			nameById[w['.name']] = w.name || w.interface || _('Unnamed');
 		});
 		const labelFor = (id) => nameById[id] || _('Missing node');
+		const prettyMemberTag = (tag) => {
+			if (/^steer-route-.+-udp-auto$/.test(tag)) return _('Auto (UDP)');
+			if (/^steer-route-.+-auto$/.test(tag)) return _('Auto (Best)');
+			const udpMember = /^steer-route-(.+)-udp-node-(.+)$/.exec(tag);
+			if (udpMember) return labelFor(udpMember[2]);
+			const member = /^steer-route-(.+)-node-(.+)$/.exec(tag);
+			if (member) return labelFor(member[2]);
+			return nameById[tag] || tag;
+		};
 		const routeKindLabel = (kind) => {
 			switch (kind) {
 			case 'direct': return _('Direct');
@@ -160,26 +177,132 @@ return view.extend({
 		};
 
 		const routes = uci.sections('steer', 'route') || [];
+		const routeControllers = [];
 		const routeRows = routes.map((r) => {
+			const id = r['.name'];
 			const kind = r.kind || 'single';
 			const name = r.name || (kind === 'direct' ? _('Direct') : (kind === 'block' ? _('Reject') : _('Unnamed')));
+			const primaryList = asList(r.nodes).length ? asList(r.nodes) : (r.node ? [ r.node ] : []);
+			const udpList = asList(r.udp_nodes).length ? asList(r.udp_nodes) : (r.udp_node ? [ r.udp_node ] : []);
+
 			let target = '—';
 			if (kind === 'direct') target = _('Direct');
 			else if (kind === 'block') target = _('Reject');
-			else if (Array.isArray(r.nodes) && r.nodes.length) target = r.nodes.map(labelFor).join(' → ');
-			else if (r.node) target = labelFor(r.node);
+			else if (primaryList.length > 1) target = '%s +%d'.format(labelFor(primaryList[0]), primaryList.length - 1);
+			else if (primaryList.length === 1) target = labelFor(primaryList[0]);
 			else if (r.tunnel) target = labelFor(r.tunnel);
 
-			const udp = r.udp_node ? `UDP: ${labelFor(r.udp_node)}` : '';
+			const staticUdp = udpList.length > 1
+				? 'UDP: %s +%d'.format(labelFor(udpList[0]), udpList.length - 1)
+				: (udpList.length === 1 ? 'UDP: %s'.format(labelFor(udpList[0])) : '');
+
+			const subtitleEl = E('div', { 'class': 'steer-subtle steer-mono' },
+				`${routeKindLabel(kind)}${staticUdp ? ' · ' + staticUdp : ''}`);
+			const staticPill = E('span', { 'class': 'steer-pill ' + (kind === 'direct' ? 'is-ok' : 'is-accent') }, target);
+			const disabledPill = r.enabled === '0' ? E('span', { 'class': 'steer-pill is-warn' }, _('Disabled')) : null;
+			const actionsHost = E('div', { 'class': 'steer-btn-group' },
+				disabledPill ? [ staticPill, disabledPill ] : [ staticPill ]);
+
+			const makeSelector = (groupTag, ariaLabel, isUdp) => {
+				let selectEl = null;
+				let wrapperEl = null;
+				let prevAllKey = '';
+				let currentNow = '';
+				let switching = false;
+
+				return (proxiesMap) => {
+					const proxy = proxiesMap?.[groupTag];
+					const all = Array.isArray(proxy?.all) ? proxy.all : [];
+					if (all.length <= 1) {
+						selectEl = null;
+						wrapperEl = null;
+						prevAllKey = '';
+						currentNow = '';
+						return null;
+					}
+					const allKey = all.join('\0');
+					const now = proxy?.now || '';
+					const autoProxy = proxiesMap?.[groupTag + '-auto'];
+					const autoHint = (now === groupTag + '-auto' && autoProxy?.now)
+						? prettyMemberTag(autoProxy.now)
+						: '';
+
+					if (!selectEl || allKey !== prevAllKey) {
+						const optionEls = all.map((memberTag) => E('option', {
+							'value': memberTag,
+							'selected': memberTag === now ? '' : null
+						}, prettyMemberTag(memberTag)));
+						selectEl = E('select', {
+							'class': 'cbi-input-select steer-route-select',
+							'aria-label': ariaLabel,
+							'title': autoHint,
+							'change': (ev) => {
+								const nextVal = String(ev?.target?.value || ev?.currentTarget?.value || selectEl.value || '');
+								if (!nextVal || nextVal === currentNow) return;
+								const previousVal = currentNow;
+								switching = true;
+								selectEl.disabled = true;
+								L.resolveDefault(callSelectProxy(groupTag, nextVal), { ok: false }).then((res) => {
+									switching = false;
+									selectEl.disabled = false;
+									if (res?.ok === true) {
+										currentNow = nextVal;
+										return L.resolveDefault(callTelemetry(), {}).then(applyTelemetry);
+									}
+									selectEl.value = previousVal;
+									ui.addNotification(null, E('p', {}, res?.error || _('Failed to switch proxy.')), 'danger');
+								});
+							}
+						}, optionEls);
+						selectEl.value = now;
+						prevAllKey = allKey;
+						currentNow = now;
+						wrapperEl = isUdp
+							? E('span', { 'class': 'steer-route-udp-group' }, [
+								E('span', { 'class': 'steer-subtle steer-mono' }, 'UDP:'),
+								selectEl
+							])
+							: selectEl;
+					}
+					else {
+						selectEl.title = autoHint;
+						if (!switching && document.activeElement !== selectEl && now && selectEl.value !== now) {
+							selectEl.value = now;
+							currentNow = now;
+						}
+					}
+					return wrapperEl;
+				};
+			};
+
+			const updatePrimary = makeSelector('steer-route-' + id, name, false);
+			const updateUDP = makeSelector('steer-route-' + id + '-udp', `${name} (UDP)`, true);
+
+			routeControllers.push((proxiesMap) => {
+				const primaryCtrl = updatePrimary(proxiesMap);
+				const udpCtrl = updateUDP(proxiesMap);
+				const nextSubtitle = (!udpCtrl && staticUdp)
+					? `${routeKindLabel(kind)} · ${staticUdp}`
+					: routeKindLabel(kind);
+				if (subtitleEl.textContent !== nextSubtitle)
+					subtitleEl.textContent = nextSubtitle;
+
+				const nextChildren = [ primaryCtrl || staticPill ];
+				if (udpCtrl) nextChildren.push(udpCtrl);
+				if (disabledPill) nextChildren.push(disabledPill);
+
+				const prev = actionsHost.children || [];
+				const same = prev.length === nextChildren.length && nextChildren.every((el, idx) => prev[idx] === el);
+				if (!same)
+					dom.content(actionsHost, nextChildren);
+			});
+
 			return E('div', { 'class': 'steer-route-row' }, [
 				E('div', {}, [
 					E('div', { 'style': 'font-weight:500;' }, name),
-					E('div', { 'class': 'steer-subtle steer-mono' }, `${routeKindLabel(kind)}${udp ? ' · ' + udp : ''}`)
+					subtitleEl
 				]),
-				E('div', { 'class': 'steer-btn-group' }, [
-					E('span', { 'class': 'steer-pill ' + (kind === 'direct' ? 'is-ok' : 'is-accent') }, target),
-					r.enabled === '0' ? E('span', { 'class': 'steer-pill is-warn' }, _('Disabled')) : ''
-				])
+				actionsHost
 			]);
 		});
 
@@ -191,6 +314,7 @@ return view.extend({
 
 		const applyTelemetry = (snap) => {
 			if (!snap || typeof(snap) !== 'object') return;
+			routeControllers.forEach((update) => update(snap.proxies));
 			const down = Number(snap.download_total) || 0;
 			const up = Number(snap.upload_total) || 0;
 			const proxyTotal = down + up;

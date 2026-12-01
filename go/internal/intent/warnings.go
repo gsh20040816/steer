@@ -103,8 +103,8 @@ func reachableRuntimeObjects(value Intent) map[string]bool {
 				mark("node", node.ID)
 			}
 		}
-		if route.UDPNode != "" {
-			if node, exists := nodes[route.UDPNode]; exists && node.Enabled {
+		for _, nodeID := range route.UDPNodePool() {
+			if node, exists := nodes[nodeID]; exists && node.Enabled {
 				mark("node", node.ID)
 			}
 		}

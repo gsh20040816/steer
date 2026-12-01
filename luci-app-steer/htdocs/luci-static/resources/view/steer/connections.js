@@ -79,10 +79,13 @@ return view.extend({
 		(uci.sections('steer', 'route') || []).forEach((r) => {
 			const id = r['.name'];
 			const label = r.name || (r.kind === 'direct' ? _('Direct') : (r.kind === 'block' ? _('Reject') : _('Unnamed')));
+			const udpList = Array.isArray(r.udp_nodes) ? r.udp_nodes.filter(Boolean) : (r.udp_node ? [ r.udp_node ] : []);
 			routeNames[id] = label;
 			tagNames['steer-route-' + id] = label;
-			tagNames['steer-route-' + id + '-udp'] = r.udp_node
-				? `${label} (${nodeNames[r.udp_node] || 'UDP'})`
+			tagNames['steer-route-' + id + '-auto'] = _('Auto (Best)');
+			tagNames['steer-route-' + id + '-udp-auto'] = _('Auto (UDP)');
+			tagNames['steer-route-' + id + '-udp'] = udpList.length === 1
+				? `${label} (${nodeNames[udpList[0]] || 'UDP'})`
 				: `${label} (UDP)`;
 		});
 		const prettyTag = (t) => {
@@ -90,6 +93,10 @@ return view.extend({
 			if (t === 'steer-dns-bootstrap') return _('Bootstrap DNS');
 			const dns = /^steer-dns-(.+)-via-(.+)$/.exec(t);
 			if (dns) return `${dnsNames[dns[1]] || dns[1]} (${routeNames[dns[2]] || dns[2]})`;
+			if (/^steer-route-.+-udp-auto$/.test(t)) return _('Auto (UDP)');
+			if (/^steer-route-.+-auto$/.test(t)) return _('Auto (Best)');
+			const udpMember = /^steer-route-(.+)-udp-node-(.+)$/.exec(t);
+			if (udpMember) return nodeNames[udpMember[2]] || udpMember[2];
 			const member = /^steer-route-(.+)-node-(.+)$/.exec(t);
 			if (member) return nodeNames[member[2]] || member[2];
 			const udp = /^steer-route-(.+)-udp$/.exec(t);

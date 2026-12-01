@@ -586,6 +586,16 @@ const methods = {
 			const id = request?.args?.id || '';
 			return command_json('/usr/sbin/steer close-connection ' + shellquote(id));
 		}
+	},
+	select_proxy: {
+		args: { group: '', target: '' },
+		call: function(request) {
+			const group = request?.args?.group;
+			const target = request?.args?.target;
+			if (type(group) != 'string' || group == '' || type(target) != 'string' || target == '')
+				return failure('MISSING_PROXY_ARGS', 'Group and target are required.');
+			return command_json([ '/usr/sbin/steer', 'select-proxy', group, target ]);
+		}
 	}
 };
 

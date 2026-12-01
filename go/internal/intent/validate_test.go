@@ -705,6 +705,97 @@ func TestValidateVNextPrimitives(t *testing.T) {
 		}
 	})
 
+	t.Run("route udp_nodes pool and subset invariant", func(t *testing.T) {
+		value := validIntent()
+		primaryID := value.Nodes[0].ID
+		nodeB := value.Nodes[0]
+		nodeB.ID = "node_b"
+		nodeOther := value.Nodes[0]
+		nodeOther.ID = "node_other"
+		nodeDisabled := value.Nodes[0]
+		nodeDisabled.ID = "node_disabled"
+		nodeDisabled.Enabled = false
+		value.Nodes = append(value.Nodes, nodeB, nodeOther, nodeDisabled)
+		value.Routes[1].Node = ""
+		value.Routes[1].Nodes = []string{primaryID, "node_b"}
+		value.Routes[1].UDPNodes = []string{primaryID, "node_b"}
+		if result := Validate(value); !result.OK {
+			t.Fatalf("expected valid udp_nodes subset, got %#v", result.Errors)
+		}
+
+		// Single-entry udp_nodes subset is also valid.
+		singleUDP := validIntent()
+		singleUDP.Nodes = append(singleUDP.Nodes, nodeB)
+		singleUDP.Routes[1].Node = ""
+		singleUDP.Routes[1].Nodes = []string{primaryID, "node_b"}
+		singleUDP.Routes[1].UDPNodes = []string{"node_b"}
+		if result := Validate(singleUDP); !result.OK {
+			t.Fatalf("expected valid single-element udp_nodes subset, got %#v", result.Errors)
+		}
+
+		// Both udp_node and udp_nodes -> AMBIGUOUS_ROUTE_UDP_NODES.
+		ambiguous := value
+		ambiguous.Routes = append([]Route(nil), value.Routes...)
+		ambiguous.Routes[1].UDPNode = primaryID
+		if res := Validate(ambiguous); res.OK || !hasIssueForOption(res, "AMBIGUOUS_ROUTE_UDP_NODES", "udp_nodes") {
+			t.Fatalf("expected AMBIGUOUS_ROUTE_UDP_NODES, got %#v", res.Errors)
+		}
+
+		// Duplicate in udp_nodes -> DUPLICATE_ROUTE_UDP_NODE.
+		dup := value
+		dup.Routes = append([]Route(nil), value.Routes...)
+		dup.Routes[1].UDPNodes = []string{primaryID, primaryID}
+		if res := Validate(dup); res.OK || !hasIssueForOption(res, "DUPLICATE_ROUTE_UDP_NODE", "udp_nodes") {
+			t.Fatalf("expected DUPLICATE_ROUTE_UDP_NODE, got %#v", res.Errors)
+		}
+
+		// Missing node in udp_nodes -> DANGLING_NODE.
+		dangling := value
+		dangling.Routes = append([]Route(nil), value.Routes...)
+		dangling.Routes[1].UDPNodes = []string{primaryID, "missing_udp"}
+		if res := Validate(dangling); res.OK || !hasIssueForOption(res, "DANGLING_NODE", "udp_nodes") {
+			t.Fatalf("expected DANGLING_NODE on udp_nodes, got %#v", res.Errors)
+		}
+
+		// Disabled node in udp_nodes -> DISABLED_NODE.
+		disabled := value
+		disabled.Routes = append([]Route(nil), value.Routes...)
+		disabled.Routes[1].UDPNodes = []string{"node_disabled"}
+		if res := Validate(disabled); res.OK || !hasIssueForOption(res, "DISABLED_NODE", "udp_nodes") {
+			t.Fatalf("expected DISABLED_NODE on udp_nodes, got %#v", res.Errors)
+		}
+
+		// Enabled node outside PrimaryNodes -> ROUTE_UDP_NODE_NOT_IN_PRIMARY.
+		notMember := value
+		notMember.Routes = append([]Route(nil), value.Routes...)
+		notMember.Routes[1].UDPNodes = []string{primaryID, "node_other"}
+		if res := Validate(notMember); res.OK || !hasIssueForOption(res, "ROUTE_UDP_NODE_NOT_IN_PRIMARY", "udp_nodes") {
+			t.Fatalf("expected ROUTE_UDP_NODE_NOT_IN_PRIMARY, got %#v", res.Errors)
+		}
+
+		// Non-single route with udp_nodes -> UNEXPECTED_NODE.
+		nonSingle := value
+		nonSingle.Routes = append([]Route(nil), value.Routes...)
+		nonSingle.Routes[0].UDPNodes = []string{primaryID}
+		if res := Validate(nonSingle); res.OK || !hasIssueForOption(res, "UNEXPECTED_NODE", "udp_nodes") {
+			t.Fatalf("expected UNEXPECTED_NODE on non-single route, got %#v", res.Errors)
+		}
+
+		// ReachableWarnings includes nodes reachable via udp_nodes.
+		warnValue := validIntent()
+		warnNode := warnValue.Nodes[0]
+		warnNode.ID = "node_insecure_udp"
+		warnNode.Insecure = true
+		warnValue.Nodes = append(warnValue.Nodes, warnNode)
+		warnValue.Routes[1].Node = ""
+		warnValue.Routes[1].Nodes = []string{primaryID, "node_insecure_udp"}
+		warnValue.Routes[1].UDPNodes = []string{"node_insecure_udp"}
+		warnRes := Validate(warnValue)
+		if !warnRes.OK || !warningForObject(warnRes, "INSECURE_TLS", "node_insecure_udp") {
+			t.Fatalf("expected INSECURE_TLS warning for node reachable via udp_nodes, got %#v", warnRes)
+		}
+	})
+
 	t.Run("dns profile domain_strategy", func(t *testing.T) {
 		value := validIntent()
 		value.DNSProfiles[0].DomainStrategy = "prefer_ipv6"

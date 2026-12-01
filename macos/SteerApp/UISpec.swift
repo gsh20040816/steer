@@ -560,6 +560,25 @@ enum SteerUISpec {
     static func inboundReferences(
         root: [String: JSONValue], targetCollection: String, targetID: String
     ) -> [UIObjectReference] {
+        let routeFields: [(field: String, multiple: Bool)] = [
+            ("node", false),
+            ("nodes", true),
+            ("udp_node", false),
+            ("udp_nodes", true),
+        ]
+        func matchedRouteField(_ route: [String: JSONValue], matching predicate: (String) -> Bool) -> String? {
+            for (field, multiple) in routeFields {
+                if multiple {
+                    if (route[field]?.arrayValue ?? []).contains(where: { $0.stringValue.map(predicate) == true }) {
+                        return field
+                    }
+                } else if let value = route[field]?.stringValue, predicate(value) {
+                    return field
+                }
+            }
+            return nil
+        }
+
         if targetCollection == "subscriptions" {
             let owned = Set((root["nodes"]?.arrayValue ?? []).compactMap { value -> String? in
                 guard let node = value.objectValue,
@@ -568,18 +587,37 @@ enum SteerUISpec {
             })
             return (root["routes"]?.arrayValue ?? []).compactMap { value in
                 guard let route = value.objectValue,
-                      let node = route["node"]?.stringValue, owned.contains(node),
+                      let field = matchedRouteField(route, matching: owned.contains),
                       let id = route["id"]?.stringValue else { return nil }
                 return UIObjectReference(
                     sourceCollection: "routes", sourceObjectType: "route", sourceID: id,
-                    sourceLabel: route["name"]?.stringValue ?? id, field: "node"
+                    sourceLabel: route["name"]?.stringValue ?? id, field: field
                 )
             }
         }
-        return contract.collectionReferences
-            .filter { $0.targetCollection == targetCollection }
-            .flatMap { relation in
-                (root[relation.sourceCollection]?.arrayValue ?? []).compactMap { value in
+
+        var references: [UIObjectReference] = []
+        if targetCollection == "nodes" {
+            for value in root["routes"]?.arrayValue ?? [] {
+                guard let route = value.objectValue,
+                      let field = matchedRouteField(route, matching: { $0 == targetID }),
+                      let id = route["id"]?.stringValue else { continue }
+                references.append(UIObjectReference(
+                    sourceCollection: "routes",
+                    sourceObjectType: "route",
+                    sourceID: id,
+                    sourceLabel: route["name"]?.stringValue ?? id,
+                    field: field
+                ))
+            }
+        }
+        let contractRefs = contract.collectionReferences
+            .filter { relation in
+                relation.targetCollection == targetCollection
+                    && !(targetCollection == "nodes" && relation.sourceCollection == "routes" && relation.field == "node")
+            }
+            .flatMap { relation -> [UIObjectReference] in
+                (root[relation.sourceCollection]?.arrayValue ?? []).compactMap { value -> UIObjectReference? in
                     guard let source = value.objectValue,
                           let id = source["id"]?.stringValue else { return nil }
                     let matched: Bool
@@ -597,5 +635,6 @@ enum SteerUISpec {
                     )
                 }
             }
+        return references + contractRefs
     }
 }

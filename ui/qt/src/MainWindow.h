@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -48,6 +49,10 @@ private:
     void switchPage(int index);
     void markDirty();
     void syncIntentToViews();
+    void syncOverviewRoutesTable();
+    bool applyOverviewSelectorCell(int row, int col, const QString& groupTag, const QString& routeId,
+                                   const QString& fallbackText, const QHash<QString, QString>& nodeNames,
+                                   const QHash<QString, QString>& wgNames);
     void syncBypassFromUI();
     void syncBootstrapFromUI();
     void syncMainSettingsFromUI();
@@ -106,6 +111,7 @@ private:
     QJsonObject m_savedIntent;
     QJsonObject m_draftIntent;
     QJsonObject m_lastStatus;
+    QJsonObject m_proxies;
     QJsonArray m_connections;
     quint64 m_prevDownBytes = 0;
     quint64 m_prevUpBytes = 0;

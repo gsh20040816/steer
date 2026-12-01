@@ -22,6 +22,7 @@ import (
 	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
 	"github.com/gsh20040816/steer/go/internal/probe"
 	"github.com/gsh20040816/steer/go/internal/subscription"
+	"github.com/gsh20040816/steer/go/internal/telemetry"
 )
 
 func TestAuthorizedControlPeer(t *testing.T) {
@@ -790,5 +791,197 @@ func TestControlSubscriptionNodeOperationsWriteOnlyTheNodeStore(t *testing.T) {
 	}
 	if _, err := os.Stat(nodes.Path("feed")); !os.IsNotExist(err) {
 		t.Fatalf("deleted subscription kept its node store file: %v", err)
+	}
+}
+
+func TestControlServiceTelemetryOperations(t *testing.T) {
+	t.Run("telemetry", func(t *testing.T) {
+		var gotAddr string
+		var hasDeadline bool
+		var deadlineDuration time.Duration
+		service := &controlService{
+			collectTelemetry: func(ctx context.Context, addr string) telemetry.Snapshot {
+				gotAddr = addr
+				if deadline, ok := ctx.Deadline(); ok {
+					hasDeadline = true
+					deadlineDuration = time.Until(deadline)
+				}
+				return telemetry.Snapshot{
+					Available:     true,
+					ClashAddr:     addr,
+					DownloadTotal: 4096,
+					UploadTotal:   1024,
+					Connections:   []telemetry.Connection{{ID: "c1", Host: "example.com"}},
+				}
+			},
+		}
+		resp := service.handle(controlRequest{SchemaVersion: controlSchemaVersion, Operation: "telemetry"})
+		if !resp.OK || resp.Telemetry == nil || !resp.Telemetry.Available || resp.Telemetry.DownloadTotal != 4096 {
+			t.Fatalf("unexpected telemetry response: %+v", resp)
+		}
+		if gotAddr != telemetry.DefaultClashAddr {
+			t.Fatalf("telemetry addr = %q, want %q", gotAddr, telemetry.DefaultClashAddr)
+		}
+		if !hasDeadline || deadlineDuration <= 0 || deadlineDuration > 3*time.Second {
+			t.Fatalf("expected ~2.5s telemetry timeout deadline, got has=%v remaining=%v", hasDeadline, deadlineDuration)
+		}
+		bad := service.handle(controlRequest{SchemaVersion: controlSchemaVersion, Operation: "telemetry", Group: "g"})
+		if bad.OK || bad.Error == "" {
+			t.Fatalf("telemetry accepted unexpected group arg: %+v", bad)
+		}
+	})
+
+	t.Run("close-connection", func(t *testing.T) {
+		var calls []string
+		var failErr error
+		service := &controlService{
+			closeConnection: func(_ context.Context, addr, id string) error {
+				if addr != telemetry.DefaultClashAddr {
+					t.Fatalf("unexpected addr %q", addr)
+				}
+				calls = append(calls, id)
+				return failErr
+			},
+		}
+		if resp := service.handle(controlRequest{SchemaVersion: controlSchemaVersion, Operation: "close-connection", ConnectionID: "conn-1"}); !resp.OK {
+			t.Fatalf("close-connection failed: %+v", resp)
+		}
+		if resp := service.handle(controlRequest{SchemaVersion: controlSchemaVersion, Operation: "close-connection"}); !resp.OK {
+			t.Fatalf("close all connections failed: %+v", resp)
+		}
+		if !reflect.DeepEqual(calls, []string{"conn-1", ""}) {
+			t.Fatalf("unexpected closeConnection calls: %#v", calls)
+		}
+		failErr = errors.New("close connection HTTP 404")
+		if resp := service.handle(controlRequest{SchemaVersion: controlSchemaVersion, Operation: "close-connection", ConnectionID: "missing"}); resp.OK || resp.Error != failErr.Error() {
+			t.Fatalf("expected close-connection error propagation, got %+v", resp)
+		}
+	})
+
+	t.Run("select-proxy", func(t *testing.T) {
+		var gotGroup, gotTarget string
+		var failErr error
+		service := &controlService{
+			selectProxy: func(_ context.Context, addr, group, target string) error {
+				if addr != telemetry.DefaultClashAddr {
+					t.Fatalf("unexpected addr %q", addr)
+				}
+				gotGroup, gotTarget = group, target
+				return failErr
+			},
+		}
+		resp := service.handle(controlRequest{
+			SchemaVersion: controlSchemaVersion,
+			Operation:     "select-proxy",
+			Group:         "steer-route-proxy",
+			Target:        "steer-route-proxy-auto",
+		})
+		if !resp.OK || gotGroup != "steer-route-proxy" || gotTarget != "steer-route-proxy-auto" {
+			t.Fatalf("select-proxy failed: resp=%+v group=%q target=%q", resp, gotGroup, gotTarget)
+		}
+		failErr = errors.New("select proxy HTTP 400")
+		errResp := service.handle(controlRequest{
+			SchemaVersion: controlSchemaVersion,
+			Operation:     "select-proxy",
+			Group:         "steer-route-proxy",
+			Target:        "bad",
+		})
+		if errResp.OK || errResp.Error != failErr.Error() {
+			t.Fatalf("expected select-proxy error propagation, got %+v", errResp)
+		}
+
+		// Default hook validates empty group/target cleanly.
+		defaultSvc := &controlService{}
+		emptyResp := defaultSvc.handle(controlRequest{SchemaVersion: controlSchemaVersion, Operation: "select-proxy"})
+		if emptyResp.OK || emptyResp.Error == "" {
+			t.Fatalf("empty select-proxy should fail validation: %+v", emptyResp)
+		}
+	})
+}
+
+func TestControlClientTelemetryAndSelectProxyFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want controlRequest
+	}{
+		{
+			name: "telemetry",
+			args: []string{"--operation", "telemetry"},
+			want: controlRequest{SchemaVersion: controlSchemaVersion, Operation: "telemetry"},
+		},
+		{
+			name: "close all connections",
+			args: []string{"--operation", "close-connection"},
+			want: controlRequest{SchemaVersion: controlSchemaVersion, Operation: "close-connection"},
+		},
+		{
+			name: "close single connection",
+			args: []string{"--operation", "close-connection", "--connection-id", "c-42"},
+			want: controlRequest{SchemaVersion: controlSchemaVersion, Operation: "close-connection", ConnectionID: "c-42"},
+		},
+		{
+			name: "select proxy",
+			args: []string{"--operation", "select-proxy", "--group", "steer-route-proxy", "--target", "steer-route-proxy-auto"},
+			want: controlRequest{SchemaVersion: controlSchemaVersion, Operation: "select-proxy", Group: "steer-route-proxy", Target: "steer-route-proxy-auto"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			placeholder, err := os.CreateTemp("/tmp", "steer-control-tel-*")
+			if err != nil {
+				t.Fatal(err)
+			}
+			socketPath := placeholder.Name()
+			_ = placeholder.Close()
+			_ = os.Remove(socketPath)
+			defer os.Remove(socketPath)
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+
+			serverDone := make(chan error, 1)
+			go func() {
+				conn, err := listener.AcceptUnix()
+				if err != nil {
+					serverDone <- err
+					return
+				}
+				defer conn.Close()
+				data, err := io.ReadAll(conn)
+				if err != nil {
+					serverDone <- err
+					return
+				}
+				var req controlRequest
+				if err := decodeStrictJSON(data, &req); err != nil {
+					serverDone <- err
+					return
+				}
+				if !reflect.DeepEqual(req, tc.want) {
+					serverDone <- errors.New("request mismatch")
+					return
+				}
+				resp := controlResponse{SchemaVersion: controlSchemaVersion, OK: true}
+				if req.Operation == "telemetry" {
+					resp.Telemetry = &telemetry.Snapshot{Available: true, ClashAddr: telemetry.DefaultClashAddr}
+				}
+				serverDone <- json.NewEncoder(conn).Encode(resp)
+			}()
+
+			var out bytes.Buffer
+			args := append([]string{"--socket", socketPath}, tc.args...)
+			if err := runControlClient(args, &out); err != nil {
+				t.Fatalf("runControlClient failed: %v", err)
+			}
+			if err := <-serverDone; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	if err := runControlClient([]string{"--operation", "select-proxy", "--group", "g"}, &bytes.Buffer{}); err == nil {
+		t.Fatal("expected error when --target is missing for select-proxy")
 	}
 }

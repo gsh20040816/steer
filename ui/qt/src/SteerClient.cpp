@@ -84,6 +84,10 @@ void SteerClient::closeConnection(const QString& connectionId, Callback cb) {
     request({{"operation", "close-connection"}, {"connection_id", connectionId}}, std::move(cb));
 }
 
+void SteerClient::selectProxy(const QString& group, const QString& target, Callback cb) {
+    request({{"operation", "select-proxy"}, {"group", group}, {"target", target}}, std::move(cb));
+}
+
 void SteerClient::validateDocument(const QString& document, Callback cb) {
     request({{"operation", "validate"}, {"document", document}}, std::move(cb));
 }

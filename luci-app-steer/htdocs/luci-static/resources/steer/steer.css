@@ -415,3 +415,78 @@
 	color: var(--steer-subtle);
 	pointer-events: none;
 }
+
+/* ---------- Inline Route Proxy Selector & Pool Editor ---------- */
+.steer-route-select {
+	min-width: 0 !important;
+	max-width: 14rem;
+	padding: .2rem .5rem;
+	font-size: .78rem;
+	line-height: 1.3;
+	border-radius: var(--steer-radius-sm);
+	border: 1px solid var(--steer-line);
+	background: var(--steer-surface);
+	color: inherit;
+}
+
+.steer-route-udp-group {
+	display: inline-flex;
+	align-items: center;
+	gap: .3rem;
+}
+
+.steer-pool-editor {
+	display: flex;
+	flex-direction: column;
+	gap: .45rem;
+	max-width: 28rem;
+}
+
+.steer-pool-list {
+	display: flex;
+	flex-direction: column;
+	gap: .35rem;
+}
+
+.steer-pool-item {
+	display: flex;
+	align-items: center;
+	gap: .4rem;
+	padding: .3rem .5rem;
+	border: 1px solid var(--steer-line);
+	border-radius: var(--steer-radius-sm);
+	background: var(--steer-surface);
+}
+
+.steer-pool-label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: .84rem;
+}
+
+.steer-pool-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: .25rem;
+	flex-shrink: 0;
+}
+
+.steer-pool-actions .cbi-button {
+	padding: .15rem .45rem;
+	font-size: .76rem;
+	line-height: 1.2;
+}
+
+.steer-pool-add {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .4rem;
+}
+
+.steer-pool-add select {
+	flex: 1 1 12rem;
+}

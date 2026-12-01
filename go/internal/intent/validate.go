@@ -205,7 +205,28 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 					err("DISABLED_NODE", "route", route.ID, nodeOption, "referenced node is disabled")
 				}
 			}
-			if route.UDPNode != "" {
+			if route.UDPNode != "" && len(route.UDPNodes) > 0 {
+				err("AMBIGUOUS_ROUTE_UDP_NODES", "route", route.ID, "udp_nodes", "route cannot specify both udp_node and udp_nodes")
+			}
+			if len(route.UDPNodes) > 0 {
+				seenUDPNodes := map[string]bool{}
+				for _, udpID := range route.UDPNodes {
+					if seenUDPNodes[udpID] {
+						err("DUPLICATE_ROUTE_UDP_NODE", "route", route.ID, "udp_nodes", "duplicate UDP node in route: "+udpID)
+						continue
+					}
+					seenUDPNodes[udpID] = true
+					udpNode, exists := nodes[udpID]
+					if !exists {
+						err("DANGLING_NODE", "route", route.ID, "udp_nodes", "referenced UDP node does not exist")
+					} else if !udpNode.Enabled {
+						err("DISABLED_NODE", "route", route.ID, "udp_nodes", "referenced UDP node is disabled")
+					}
+					if exists && len(nodeIDs) > 0 && !seenNodes[udpID] {
+						err("ROUTE_UDP_NODE_NOT_IN_PRIMARY", "route", route.ID, "udp_nodes", "UDP node must be a member of the route's primary nodes: "+udpID)
+					}
+				}
+			} else if route.UDPNode != "" {
 				udpNode, exists := nodes[route.UDPNode]
 				if !exists {
 					err("DANGLING_NODE", "route", route.ID, "udp_node", "referenced UDP node does not exist")
@@ -233,6 +254,9 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 			}
 			if route.UDPNode != "" {
 				err("UNEXPECTED_NODE", "route", route.ID, "udp_node", "only single routes accept a udp_node")
+			}
+			if len(route.UDPNodes) > 0 {
+				err("UNEXPECTED_NODE", "route", route.ID, "udp_nodes", "only single routes accept udp_nodes")
 			}
 			if route.Detour != "" {
 				err("UNEXPECTED_DETOUR", "route", route.ID, "detour", "only single routes accept a detour")

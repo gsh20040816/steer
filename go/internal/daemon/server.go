@@ -45,6 +45,8 @@ type Request struct {
 	NodeID           string `json:"node_id,omitempty"`
 	RouteID          string `json:"route_id,omitempty"`
 	ConnectionID     string `json:"connection_id,omitempty"`
+	Group            string `json:"group,omitempty"`
+	Target           string `json:"target,omitempty"`
 	Lines            int    `json:"lines,omitempty"`
 }
 
@@ -76,6 +78,7 @@ type Driver interface {
 type ServerConfig struct {
 	SocketPath     string
 	AllowedGroup   string // e.g. "steer" on Linux, "admin" on macOS; empty allows root/same-uid only
+	ClashAddr      string // optional; defaults to telemetry.DefaultClashAddr
 	RequestTimeout time.Duration
 	Driver         Driver
 }
@@ -186,6 +189,13 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	_ = writeJSON(conn, resp)
 }
 
+func (s *Server) clashAddr() string {
+	if s.cfg.ClashAddr != "" {
+		return s.cfg.ClashAddr
+	}
+	return telemetry.DefaultClashAddr
+}
+
 // Handle dispatches one decoded control request.
 func (s *Server) Handle(ctx context.Context, req Request) Response {
 	resp := Response{SchemaVersion: SchemaVersion}
@@ -270,7 +280,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return resp
 
 	case "telemetry":
-		snap := telemetry.Collect(ctx, "")
+		snap := telemetry.Collect(ctx, s.clashAddr())
 		raw, err := json.Marshal(snap)
 		if err != nil {
 			resp.Error = err.Error()
@@ -281,7 +291,15 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return resp
 
 	case "close-connection":
-		if err := telemetry.CloseConnection(ctx, "", req.ConnectionID); err != nil {
+		if err := telemetry.CloseConnection(ctx, s.clashAddr(), req.ConnectionID); err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		return resp
+
+	case "select-proxy":
+		if err := telemetry.SelectProxy(ctx, s.clashAddr(), req.Group, req.Target); err != nil {
 			resp.Error = err.Error()
 			return resp
 		}

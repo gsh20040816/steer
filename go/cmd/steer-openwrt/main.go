@@ -64,6 +64,8 @@ func run(args []string) error {
 		return runTelemetry(args[1:])
 	case "close-connection":
 		return runCloseConnection(args[1:])
+	case "select-proxy":
+		return runSelectProxy(args[1:])
 	case "logs":
 		return runLogs(args[1:])
 	case "probe":
@@ -112,6 +114,26 @@ func runCloseConnection(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := telemetry.CloseConnection(ctx, "", id); err != nil {
+		return err
+	}
+	writeJSON(map[string]any{"ok": true})
+	return nil
+}
+
+func runSelectProxy(args []string) error {
+	return runSelectProxyWithAddr(args, telemetry.DefaultClashAddr)
+}
+
+func runSelectProxyWithAddr(args []string, clashAddr string) error {
+	if len(args) != 2 || strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[1]) == "" {
+		err := errors.New("usage: steer select-proxy <group> <target>")
+		writeJSON(map[string]any{"ok": false, "error": err.Error()})
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := telemetry.SelectProxy(ctx, clashAddr, args[0], args[1]); err != nil {
+		writeJSON(map[string]any{"ok": false, "error": err.Error()})
 		return err
 	}
 	writeJSON(map[string]any{"ok": true})

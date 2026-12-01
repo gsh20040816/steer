@@ -5,12 +5,18 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	coreapply "github.com/gsh20040816/steer/go/internal/apply"
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/gsh20040816/steer/go/internal/telemetry"
 )
 
 type fakeDriver struct {
@@ -111,5 +117,69 @@ func TestDaemonUnixSocketLifecycle(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("server shutdown error: %v", err)
+	}
+}
+
+func TestDaemonSelectProxy(t *testing.T) {
+	var gotPath, gotMethod string
+	var gotBody map[string]string
+	clash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.EscapedPath()
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = nil
+		_ = json.Unmarshal(raw, &gotBody)
+		if gotBody["name"] == "fail" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer clash.Close()
+
+	srv, err := NewServer(ServerConfig{
+		SocketPath: filepath.Join(t.TempDir(), "steer.sock"),
+		ClashAddr:  strings.TrimPrefix(clash.URL, "http://"),
+		Driver:     &fakeDriver{doc: validDoc(t, true)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default clashAddr falls back to telemetry.DefaultClashAddr.
+	defaultSrv, err := NewServer(ServerConfig{
+		SocketPath: filepath.Join(t.TempDir(), "default.sock"),
+		Driver:     &fakeDriver{doc: validDoc(t, true)},
+	})
+	if err != nil || defaultSrv.clashAddr() != telemetry.DefaultClashAddr {
+		t.Fatalf("unexpected default clashAddr: %q err=%v", defaultSrv.clashAddr(), err)
+	}
+
+	resp := srv.Handle(context.Background(), Request{
+		SchemaVersion: SchemaVersion,
+		Operation:     "select-proxy",
+		Group:         "steer-route-proxy",
+		Target:        "steer-route-proxy-auto",
+	})
+	if !resp.OK || gotMethod != http.MethodPut || gotPath != "/proxies/steer-route-proxy" || gotBody["name"] != "steer-route-proxy-auto" {
+		t.Fatalf("select-proxy failed: resp=%+v method=%q path=%q body=%#v", resp, gotMethod, gotPath, gotBody)
+	}
+
+	bad := srv.Handle(context.Background(), Request{
+		SchemaVersion: SchemaVersion,
+		Operation:     "select-proxy",
+		Group:         "steer-route-proxy",
+		Target:        "fail",
+	})
+	if bad.OK || bad.Error == "" {
+		t.Fatalf("expected error on Clash 400 response, got %+v", bad)
+	}
+
+	missing := srv.Handle(context.Background(), Request{
+		SchemaVersion: SchemaVersion,
+		Operation:     "select-proxy",
+	})
+	if missing.OK || missing.Error == "" {
+		t.Fatalf("expected error on empty group/target, got %+v", missing)
 	}
 }

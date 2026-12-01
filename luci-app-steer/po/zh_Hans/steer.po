@@ -1163,9 +1163,6 @@ msgstr "前置跳板路由"
 msgid "Log read error"
 msgstr "日志读取失败"
 
-msgid "Primary Node"
-msgstr "主节点"
-
 msgid "Proxy Nodes"
 msgstr "手动代理节点"
 
@@ -1252,3 +1249,75 @@ msgstr "系统路由不可删除。"
 
 msgid "System routes cannot be disabled."
 msgstr "系统路由不可停用。"
+
+msgid "-- Add Node --"
+msgstr "-- 添加节点 --"
+
+msgid "A proxy group and target are required."
+msgstr "必须提供代理组和目标节点。"
+
+msgid "All nodes added"
+msgstr "已添加全部节点"
+
+msgid "All primary nodes added"
+msgstr "已添加全部主节点"
+
+msgid "Auto (Best)"
+msgstr "自动（最优）"
+
+msgid "Auto (UDP)"
+msgstr "自动（UDP）"
+
+msgid "Candidate Nodes"
+msgstr "候选节点"
+
+msgid "Every UDP node must belong to the route primary nodes."
+msgstr "每个 UDP 节点都必须属于该路由的主节点列表。"
+
+msgid "Failed to switch proxy."
+msgstr "切换代理节点失败。"
+
+msgid "Move down"
+msgstr "下移"
+
+msgid "Move up"
+msgstr "上移"
+
+msgid "No nodes selected."
+msgstr "未选择节点。"
+
+msgid "Optional UDP subset from primary nodes (empty follows primary). UDP-capable protocols such as Hysteria2, Hysteria, TUIC, and Shadowsocks are suggested."
+msgstr "可选的 UDP 主节点子集（留空则跟随主节点）。建议优先选择 Hysteria2、Hysteria、TUIC 或 Shadowsocks 等支持 UDP 的协议。"
+
+msgid "Ordered candidate nodes; the first node is the initial selection. Selecting 2 or more enables automatic failover and live switching."
+msgstr "有序候选节点；首个节点为初始默认出口。选择 2 个及以上节点可启用自动故障切换与在线热切换。"
+
+msgid "Other primary nodes"
+msgstr "其他主节点"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Route cannot specify both a single UDP node and a UDP node list."
+msgstr "路由不能同时指定单个 UDP 节点和 UDP 节点列表。"
+
+msgid "Route cannot specify both a single node and a node list."
+msgstr "路由不能同时指定单个节点和节点列表。"
+
+msgid "Route contains duplicate UDP nodes."
+msgstr "路由包含重复的 UDP 节点。"
+
+msgid "Route contains duplicate candidate nodes."
+msgstr "路由包含重复的候选节点。"
+
+msgid "Select primary candidate nodes first"
+msgstr "请先选择主候选节点"
+
+msgid "Suggest UDP-capable"
+msgstr "自动填入支持 UDP 节点"
+
+msgid "UDP Nodes"
+msgstr "UDP 节点池"
+
+msgid "UDP-capable (Suggested)"
+msgstr "支持 UDP（推荐）"

@@ -32,6 +32,7 @@ const callNodeImport = rpc.declare({ object: 'luci.steer', method: 'node_import'
 const callNodeExport = rpc.declare({ object: 'luci.steer', method: 'node_export', params: [ 'node' ], expect: { '': {} } });
 const callTelemetry = rpc.declare({ object: 'luci.steer', method: 'telemetry', expect: { '': {} } });
 const callCloseConnection = rpc.declare({ object: 'luci.steer', method: 'close_connection', params: [ 'id' ], expect: { '': {} } });
+const callSelectProxy = rpc.declare({ object: 'luci.steer', method: 'select_proxy', params: [ 'group', 'target' ], expect: { '': {} } });
 const callSessionAccess = rpc.declare({
 	object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }
 });
@@ -92,6 +93,11 @@ const validationMessages = {
 	INSECURE_TLS: _('TLS certificate verification is disabled.'),
 	SUBSCRIPTION_NODE_STALE: _('The subscription no longer advertises this Node; remove Route references as soon as possible.'),
 	PLATFORM_UNSUPPORTED_SOURCE_MAC: _('The current platform cannot match the original source MAC address.'),
+	AMBIGUOUS_ROUTE_NODES: _('Route cannot specify both a single node and a node list.'),
+	AMBIGUOUS_ROUTE_UDP_NODES: _('Route cannot specify both a single UDP node and a UDP node list.'),
+	DUPLICATE_ROUTE_NODE: _('Route contains duplicate candidate nodes.'),
+	DUPLICATE_ROUTE_UDP_NODE: _('Route contains duplicate UDP nodes.'),
+	ROUTE_UDP_NODE_NOT_IN_PRIMARY: _('Every UDP node must belong to the route primary nodes.'),
 	CANDIDATE_READ_FAILED: _('The pending Steer configuration could not be read.'),
 	CANDIDATE_VALIDATE_FAILED: _('The pending Steer configuration could not be validated.'),
 	CANDIDATE_CHANGED: _('The pending Steer configuration changed during validation. Review it and retry.')
@@ -116,7 +122,10 @@ const issueOptionLabels = {
 	detour: _('Detour Route'),
 	tunnel: _('WireGuard Tunnel'),
 	inbound: _('Local proxy entry'),
-	node: _('Node')
+	node: _('Node'),
+	nodes: _('Candidate Nodes'),
+	udp_node: _('UDP Node'),
+	udp_nodes: _('UDP Nodes')
 };
 
 const rpcErrorMessages = {
@@ -149,7 +158,8 @@ const rpcErrorMessages = {
 	MISSING_NODE_DOCUMENT: _('Paste at least one node share link.'),
 	NODE_NOT_FOUND: _('The requested Node does not exist.'),
 	NODE_EXPORT_UNSUPPORTED: _('This Node cannot be represented as a supported share link.'),
-	NODE_EXPORT_FAILED: _('The Node share link could not be exported.')
+	NODE_EXPORT_FAILED: _('The Node share link could not be exported.'),
+	MISSING_PROXY_ARGS: _('A proxy group and target are required.')
 };
 
 function validationMessage(issue) {
@@ -315,6 +325,17 @@ function sectionDisplayLabel(objectType, section) {
 	return _('Unnamed');
 }
 
+function routeNodeReferenceOption(route, matcher) {
+	const fields = [ 'node', 'nodes', 'udp_node', 'udp_nodes' ];
+	for (let i = 0; i < fields.length; i++) {
+		const field = fields[i];
+		const raw = route?.[field];
+		const values = Array.isArray(raw) ? raw : (raw ? [ raw ] : []);
+		if (values.some(matcher)) return field;
+	}
+	return null;
+}
+
 function collectionReferences(targetCollection, targetId, subscriptionNodes) {
 	if (targetCollection == 'subscriptions') {
 		/* Subscription nodes live in the node store, not in UCI. The guard
@@ -323,11 +344,15 @@ function collectionReferences(targetCollection, targetId, subscriptionNodes) {
 			.filter((subscription) => subscription.id == targetId)
 			.flatMap((subscription) => subscription.nodes || [])
 			.map((node) => [ node.id, true ]));
-		return uci.sections('steer', 'route').filter((route) => owned[route.node]).map((route) => ({
-			objectType: 'route', id: route['.name'], label: sectionDisplayLabel('route', route), option: 'node'
-		}));
+		return uci.sections('steer', 'route').flatMap((route) => {
+			const option = routeNodeReferenceOption(route, (id) => !!owned[id]);
+			return option ? [ {
+				objectType: 'route', id: route['.name'], label: sectionDisplayLabel('route', route), option
+			} ] : [];
+		});
 	}
 	const references = [];
+	const seen = {};
 	(uiSpec.collection_references || []).filter((relation) => relation.target_collection == targetCollection)
 		.forEach((relation) => {
 			uci.sections('steer', relation.source_object_type).forEach((source) => {
@@ -335,12 +360,28 @@ function collectionReferences(targetCollection, targetId, subscriptionNodes) {
 				const matched = relation.multiple
 					? (Array.isArray(value) ? value : (value ? [ value ] : [])).includes(targetId)
 					: value == targetId;
-				if (matched) references.push({
-					objectType: relation.source_object_type, id: source['.name'],
-					label: sectionDisplayLabel(relation.source_object_type, source), option: relation.field
-				});
+				if (matched) {
+					seen[relation.source_object_type + ':' + source['.name'] + ':' + relation.field] = true;
+					references.push({
+						objectType: relation.source_object_type, id: source['.name'],
+						label: sectionDisplayLabel(relation.source_object_type, source), option: relation.field
+					});
+				}
 			});
 		});
+	if (targetCollection == 'nodes') {
+		uci.sections('steer', 'route').forEach((route) => {
+			const routeId = route['.name'];
+			if (seen['route:' + routeId + ':node']) return;
+			const option = routeNodeReferenceOption(route, (id) => id == targetId);
+			if (option && !seen['route:' + routeId + ':' + option]) {
+				references.push({
+					objectType: 'route', id: routeId,
+					label: sectionDisplayLabel('route', route), option
+				});
+			}
+		});
+	}
 	return references;
 }
 
@@ -953,7 +994,9 @@ return baseclass.extend({
 			? section.renderMoreOptionsModal(sectionId)
 			: Promise.resolve();
 		return Promise.resolve(open).then(() => {
-			const target = document.getElementById('cbid.steer.%s.%s'.format(sectionId, option));
+			const optionAliases = { node: 'nodes', nodes: 'node', udp_node: 'udp_nodes', udp_nodes: 'udp_node' };
+			const target = document.getElementById('cbid.steer.%s.%s'.format(sectionId, option)) ||
+				(optionAliases[option] ? document.getElementById('cbid.steer.%s.%s'.format(sectionId, optionAliases[option])) : null);
 			const control = target?.querySelector?.('input, select, textarea, button') || target;
 			control?.focus?.();
 			control?.scrollIntoView?.({ block: 'center' });
@@ -1032,6 +1075,10 @@ return baseclass.extend({
 
 	closeConnection: function(id) {
 		return L.resolveDefault(callCloseConnection(id || ''), {});
+	},
+
+	selectProxy: function(group, target) {
+		return L.resolveDefault(callSelectProxy(group || '', target || ''), { ok: false });
 	},
 
 	refreshStatus: function(status, validation) {

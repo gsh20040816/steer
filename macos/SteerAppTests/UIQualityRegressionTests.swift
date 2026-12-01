@@ -70,12 +70,14 @@ final class UIQualityRegressionTests: XCTestCase {
             "node": .string("node-1"),
             "nodes": .array([.string("node-1"), .string("node-2")]),
             "udp_node": .string("node-3"),
+            "udp_nodes": .array([.string("node-2"), .string("node-3")]),
             "detour": .string("route-0"),
         ]
         let normalized = normalizedObject(route, key: "routes")
         XCTAssertNil(normalized["node"])
         XCTAssertNil(normalized["nodes"])
         XCTAssertNil(normalized["udp_node"])
+        XCTAssertNil(normalized["udp_nodes"])
         XCTAssertNil(normalized["detour"])
         XCTAssertEqual(normalized["tunnel"]?.stringValue, "wg-1")
     }
@@ -215,12 +217,23 @@ final class UIQualityRegressionTests: XCTestCase {
             )
         ]
 
+        monitor.proxies = [
+            "steer-route-r1": TelemetryProxyInfo(
+                name: "steer-route-r1",
+                type: "Selector",
+                now: "steer-route-r1-auto",
+                all: ["steer-route-r1-node-n1", "steer-route-r1-auto"],
+                delayMS: 42
+            )
+        ]
+
         monitor.resetUnavailableState()
 
         XCTAssertFalse(monitor.available)
         XCTAssertEqual(monitor.downRateBps, 0)
         XCTAssertEqual(monitor.upRateBps, 0)
         XCTAssertTrue(monitor.connections.isEmpty)
+        XCTAssertTrue(monitor.proxies.isEmpty)
     }
 
     func testCleanInitialOverviewValidationRunsOnceWithoutLockingAndSkipsWhenDirty() async throws {

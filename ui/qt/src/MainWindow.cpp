@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MainWindow.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDialog>
@@ -221,6 +222,60 @@ int findIndexById(const QJsonArray& arr, const QString& id) {
 bool isHttpDnsProtocol(const QString& proto) {
     return proto == QLatin1String("https") || proto == QLatin1String("h3");
 }
+
+bool isUdpPreferredNodeType(const QString& type) {
+    return type == QLatin1String("hysteria2") ||
+           type == QLatin1String("hysteria") ||
+           type == QLatin1String("tuic") ||
+           type == QLatin1String("shadowsocks");
+}
+
+QStringList routePrimaryNodeIds(const QJsonObject& route) {
+    QStringList out = jsonStringList(route.value("nodes").toArray());
+    if (out.isEmpty()) {
+        const QString single = route.value("node").toString();
+        if (!single.isEmpty()) out.append(single);
+    }
+    return out;
+}
+
+QStringList routeUdpNodeIds(const QJsonObject& route) {
+    QStringList out = jsonStringList(route.value("udp_nodes").toArray());
+    if (out.isEmpty()) {
+        const QString single = route.value("udp_node").toString();
+        if (!single.isEmpty()) out.append(single);
+    }
+    return out;
+}
+
+QString localizeRouteMode(const QJsonObject& route) {
+    const QString kind = route.value("kind").toString();
+    if (kind == QLatin1String("single") && routePrimaryNodeIds(route).size() > 1) {
+        return QStringLiteral("节点池 (%1)").arg(routePrimaryNodeIds(route).size());
+    }
+    return localizeRouteKind(kind);
+}
+
+QHash<QString, QString> buildIdNameMap(const QJsonArray& arr) {
+    QHash<QString, QString> out;
+    for (const auto& v : arr) {
+        const auto o = v.toObject();
+        const QString id = o.value("id").toString();
+        if (!id.isEmpty()) out.insert(id, nonEmpty(o.value("name").toString(), id));
+    }
+    return out;
+}
+
+QString formatNodeListTooltip(const QString& title, const QStringList& names, const QString& fallback) {
+    if (names.size() <= 1) return fallback;
+    QStringList lines;
+    lines.reserve(names.size() + 1);
+    lines.append(QStringLiteral("%1（共 %2 个）:").arg(title).arg(names.size()));
+    for (int i = 0; i < names.size(); ++i) {
+        lines.append(QStringLiteral("%1. %2").arg(i + 1).arg(names[i]));
+    }
+    return lines.join('\n');
+}
 } // namespace
 
 MainWindow::MainWindow(SteerClient* client, QWidget* parent)
@@ -440,9 +495,9 @@ QWidget* MainWindow::buildNodesPage() {
     routesLayout->setSpacing(10);
 
     m_routesTable = makeTable(
-        {QStringLiteral("路由名称"), QStringLiteral("类型"), QStringLiteral("主节点"), QStringLiteral("UDP 节点"), QStringLiteral("链式 Detour"), QStringLiteral("状态")},
+        {QStringLiteral("路由名称"), QStringLiteral("类型"), QStringLiteral("主节点 / 节点池"), QStringLiteral("UDP 节点"), QStringLiteral("链式 Detour"), QStringLiteral("状态")},
         routesTab, 2);
-    m_routesTable->setToolTip(QStringLiteral("双击路由可编辑名称、类型、主节点、UDP 独立节点、前置路由或 WireGuard 隧道"));
+    m_routesTable->setToolTip(QStringLiteral("双击路由可编辑名称、类型、候选节点池、UDP 节点、前置路由或 WireGuard 隧道"));
     connect(m_routesTable, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
         openRouteDialog(row);
     });
@@ -1293,6 +1348,8 @@ void MainWindow::clearTelemetryUI(bool daemonDisconnected, const QString& status
         statusBar()->showMessage(statusMsg.isEmpty() ? QStringLiteral("未连接 steerd") : statusMsg);
     }
 
+    m_proxies = QJsonObject();
+    syncOverviewRoutesTable();
     m_connections = QJsonArray();
     rebuildConnectionsTable();
 }
@@ -1362,6 +1419,8 @@ void MainWindow::updateTelemetryUI(const QJsonObject& snap) {
         m_ratioSummary->setText(QStringLiteral("内核 0x2024 旁路 %1 · 代理隧道 %2").arg(formatBytes(bypassBytes), formatBytes(0)));
         m_sidebarProxyTotal->setText(QStringLiteral("代理流量: %1").arg(formatBytes(0)));
         m_sidebarBypassTotal->setText(QStringLiteral("内核旁路: %1").arg(formatBytes(bypassBytes)));
+        m_proxies = QJsonObject();
+        syncOverviewRoutesTable();
         m_connections = QJsonArray();
         rebuildConnectionsTable();
         return;
@@ -1394,6 +1453,9 @@ void MainWindow::updateTelemetryUI(const QJsonObject& snap) {
     m_ratioSummary->setText(QStringLiteral("内核 0x2024 旁路 %1 · 代理隧道 %2").arg(formatBytes(bypassBytes), formatBytes(proxyTotal)));
     m_sidebarProxyTotal->setText(QStringLiteral("代理流量: %1").arg(formatBytes(proxyTotal)));
     m_sidebarBypassTotal->setText(QStringLiteral("内核旁路: %1").arg(formatBytes(bypassBytes)));
+
+    m_proxies = snap.value("proxies").toObject();
+    syncOverviewRoutesTable();
 
     m_connections = snap.value("connections").toArray();
     rebuildConnectionsTable();
@@ -1471,22 +1533,10 @@ void MainWindow::syncIntentToViews() {
     m_bypassPorts->setText(joinJsonArray(bypass.value("ports").toArray()));
     m_bypassProxyOverride->setText(joinJsonArray(bypass.value("proxy_override_ips").toArray()));
 
-    QHash<QString, QString> nodeNames, subNames, routeNames, wgNames;
-    for (const auto& v : m_draftIntent.value("nodes").toArray()) {
-        const auto o = v.toObject();
-        const QString id = o.value("id").toString();
-        nodeNames.insert(id, nonEmpty(o.value("name").toString(), id));
-    }
-    for (const auto& v : m_draftIntent.value("subscriptions").toArray()) {
-        const auto o = v.toObject();
-        const QString id = o.value("id").toString();
-        subNames.insert(id, nonEmpty(o.value("name").toString(), id));
-    }
-    for (const auto& v : m_draftIntent.value("wireguard_tunnels").toArray()) {
-        const auto o = v.toObject();
-        const QString id = o.value("id").toString();
-        wgNames.insert(id, nonEmpty(o.value("name").toString(), id));
-    }
+    const QHash<QString, QString> nodeNames = buildIdNameMap(m_draftIntent.value("nodes").toArray());
+    const QHash<QString, QString> subNames = buildIdNameMap(m_draftIntent.value("subscriptions").toArray());
+    const QHash<QString, QString> wgNames = buildIdNameMap(m_draftIntent.value("wireguard_tunnels").toArray());
+    QHash<QString, QString> routeNames;
     for (const auto& v : m_draftIntent.value("routes").toArray()) {
         const auto o = v.toObject();
         routeNames.insert(o.value("id").toString(), routeDisplayName(o));
@@ -1497,7 +1547,6 @@ void MainWindow::syncIntentToViews() {
     const QString prevNewRuleRoute = m_newRuleRoute->currentData().toString();
     const int prevRouteRow = m_routesTable->currentRow();
 
-    m_overviewRoutesTable->setRowCount(routes.size());
     {
         QSignalBlocker blocker(m_routesTable);
         m_routesTable->setRowCount(routes.size());
@@ -1511,7 +1560,7 @@ void MainWindow::syncIntentToViews() {
         const QString name = routeDisplayName(r);
         const bool enabled = r.value("enabled").toBool();
         const QString kind = r.value("kind").toString();
-        const QString kindDisplay = localizeRouteKind(kind);
+        const QString kindDisplay = localizeRouteMode(r);
 
         if (enabled) {
             m_newRuleRoute->addItem(name, id);
@@ -1520,39 +1569,44 @@ void MainWindow::syncIntentToViews() {
             }
         }
 
-        QStringList primaryList;
-        for (const auto& nv : r.value("nodes").toArray()) primaryList.append(resolveNode(nv.toString()));
-        QString primary = primaryList.join(QStringLiteral(" → "));
-        if (primary.isEmpty()) primary = resolveNode(r.value("node").toString());
+        QStringList primaryNames;
+        for (const QString& nid : routePrimaryNodeIds(r)) {
+            primaryNames.append(resolveNode(nid));
+        }
+        QString primary = primaryNames.join(QStringLiteral(" → "));
         if (primary.isEmpty()) primary = resolveNode(r.value("tunnel").toString());
         if (primary.isEmpty()) {
             primary = (kind == QLatin1String("direct") || kind == QLatin1String("block"))
                 ? kindDisplay
                 : QStringLiteral("—");
         }
-        const QString rawUdp = r.value("udp_node").toString();
+
+        QStringList udpNames;
+        for (const QString& uid : routeUdpNodeIds(r)) {
+            udpNames.append(resolveNode(uid));
+        }
         const QString udp = (kind == QLatin1String("single"))
-            ? (rawUdp.isEmpty() ? QStringLiteral("同主节点") : resolveNode(rawUdp))
+            ? (udpNames.isEmpty() ? QStringLiteral("同主节点") : udpNames.join(QStringLiteral(" → ")))
             : QStringLiteral("—");
         const QString rawDetour = r.value("detour").toString();
         const QString detour = rawDetour.isEmpty() ? QStringLiteral("—") : routeNames.value(rawDetour, rawDetour);
         const QString statusText = enabled ? QStringLiteral("启用") : QStringLiteral("停用");
 
-        m_overviewRoutesTable->setItem(i, 0, new QTableWidgetItem(name));
-        m_overviewRoutesTable->setItem(i, 1, new QTableWidgetItem(kindDisplay));
-        m_overviewRoutesTable->setItem(i, 2, new QTableWidgetItem(primary));
-        m_overviewRoutesTable->setItem(i, 3, new QTableWidgetItem(udp));
-        m_overviewRoutesTable->setItem(i, 4, new QTableWidgetItem(statusText));
-
         auto* routeNameItem = new QTableWidgetItem(name);
         routeNameItem->setData(Qt::UserRole, id);
+        auto* primaryItem = new QTableWidgetItem(primary);
+        primaryItem->setToolTip(formatNodeListTooltip(QStringLiteral("候选节点池"), primaryNames, primary));
+        auto* udpItem = new QTableWidgetItem(udp);
+        udpItem->setToolTip(formatNodeListTooltip(QStringLiteral("UDP 节点池"), udpNames, udp));
+
         m_routesTable->setItem(i, 0, routeNameItem);
         m_routesTable->setItem(i, 1, new QTableWidgetItem(kindDisplay));
-        m_routesTable->setItem(i, 2, new QTableWidgetItem(primary));
-        m_routesTable->setItem(i, 3, new QTableWidgetItem(udp));
+        m_routesTable->setItem(i, 2, primaryItem);
+        m_routesTable->setItem(i, 3, udpItem);
         m_routesTable->setItem(i, 4, new QTableWidgetItem(detour));
         m_routesTable->setItem(i, 5, new QTableWidgetItem(statusText));
     }
+    syncOverviewRoutesTable();
 
     if (!prevNewRuleRoute.isEmpty()) {
         const int idx = m_newRuleRoute->findData(prevNewRuleRoute);
@@ -1688,6 +1742,220 @@ void MainWindow::syncIntentToViews() {
 
     rebuildRulesTable();
     m_syncing = false;
+}
+
+void MainWindow::syncOverviewRoutesTable() {
+    if (!m_overviewRoutesTable) return;
+    const QHash<QString, QString> nodeNames = buildIdNameMap(m_draftIntent.value("nodes").toArray());
+    const QHash<QString, QString> wgNames = buildIdNameMap(m_draftIntent.value("wireguard_tunnels").toArray());
+    auto resolveNode = [&](const QString& id) { return nodeNames.value(id, wgNames.value(id, id)); };
+
+    const auto routes = m_draftIntent.value("routes").toArray();
+    const int prevRows = m_overviewRoutesTable->rowCount();
+    if (prevRows != routes.size()) {
+        m_overviewRoutesTable->setRowCount(routes.size());
+    }
+
+    bool widgetsChanged = (prevRows != routes.size());
+    for (int i = 0; i < routes.size(); ++i) {
+        const auto r = routes[i].toObject();
+        const QString id = r.value("id").toString();
+        const QString name = routeDisplayName(r);
+        const bool enabled = r.value("enabled").toBool();
+        const QString kind = r.value("kind").toString();
+        const QString modeDisplay = localizeRouteMode(r);
+
+        QStringList primaryNames;
+        for (const QString& nid : routePrimaryNodeIds(r)) {
+            primaryNames.append(resolveNode(nid));
+        }
+        QString primaryText = primaryNames.join(QStringLiteral(" → "));
+        if (primaryText.isEmpty()) primaryText = resolveNode(r.value("tunnel").toString());
+        if (primaryText.isEmpty()) {
+            primaryText = (kind == QLatin1String("direct") || kind == QLatin1String("block"))
+                ? modeDisplay
+                : QStringLiteral("—");
+        }
+
+        QStringList udpNames;
+        for (const QString& uid : routeUdpNodeIds(r)) {
+            udpNames.append(resolveNode(uid));
+        }
+        const QString udpText = (kind == QLatin1String("single"))
+            ? (udpNames.isEmpty() ? QStringLiteral("同主节点") : udpNames.join(QStringLiteral(" → ")))
+            : QStringLiteral("—");
+        const QString statusText = enabled ? QStringLiteral("启用") : QStringLiteral("停用");
+
+        auto setTextCell = [&](int col, const QString& text, const QString& tip = QString()) {
+            auto* item = m_overviewRoutesTable->item(i, col);
+            if (!item) {
+                item = new QTableWidgetItem(text);
+                m_overviewRoutesTable->setItem(i, col, item);
+            } else if (item->text() != text) {
+                item->setText(text);
+            }
+            item->setToolTip(tip.isEmpty() ? text : tip);
+        };
+
+        setTextCell(0, name);
+        setTextCell(1, modeDisplay);
+        if (applyOverviewSelectorCell(i, 2, QStringLiteral("steer-route-") + id, id, primaryText, nodeNames, wgNames)) {
+            widgetsChanged = true;
+        }
+        if (applyOverviewSelectorCell(i, 3, QStringLiteral("steer-route-") + id + QStringLiteral("-udp"), id, udpText, nodeNames, wgNames)) {
+            widgetsChanged = true;
+        }
+        setTextCell(4, statusText);
+    }
+
+    if (widgetsChanged) {
+        m_overviewRoutesTable->resizeRowsToContents();
+        m_overviewRoutesTable->resizeColumnToContents(3);
+    }
+}
+
+bool MainWindow::applyOverviewSelectorCell(
+    int row,
+    int col,
+    const QString& groupTag,
+    const QString& routeId,
+    const QString& fallbackText,
+    const QHash<QString, QString>& nodeNames,
+    const QHash<QString, QString>& wgNames)
+{
+    auto setStaticCell = [&]() -> bool {
+        bool changed = false;
+        if (m_overviewRoutesTable->cellWidget(row, col) != nullptr) {
+            m_overviewRoutesTable->removeCellWidget(row, col);
+            changed = true;
+        }
+        auto* item = m_overviewRoutesTable->item(row, col);
+        if (!item) {
+            item = new QTableWidgetItem(fallbackText);
+            m_overviewRoutesTable->setItem(row, col, item);
+            changed = true;
+        } else if (item->text() != fallbackText) {
+            item->setText(fallbackText);
+            changed = true;
+        }
+        item->setToolTip(fallbackText);
+        return changed;
+    };
+
+    const auto proxyObj = m_proxies.value(groupTag).toObject();
+    const auto allArr = proxyObj.value("all").toArray();
+    if (allArr.size() <= 1) {
+        return setStaticCell();
+    }
+
+    auto resolveNode = [&](const QString& id) { return nodeNames.value(id, wgNames.value(id, id)); };
+    const QString autoTag = groupTag + QStringLiteral("-auto");
+    const QString udpMemberPrefix = QStringLiteral("steer-route-%1-udp-node-").arg(routeId);
+    const QString primaryMemberPrefix = QStringLiteral("steer-route-%1-node-").arg(routeId);
+
+    auto memberLabel = [&](const QString& memberTag) -> QString {
+        if (memberTag == autoTag) return QStringLiteral("自动选优");
+        if (memberTag.startsWith(udpMemberPrefix)) return resolveNode(memberTag.mid(udpMemberPrefix.size()));
+        if (memberTag.startsWith(primaryMemberPrefix)) return resolveNode(memberTag.mid(primaryMemberPrefix.size()));
+        return memberTag;
+    };
+
+    QVector<QPair<QString, QString>> options;
+    options.reserve(allArr.size());
+    for (const auto& mv : allArr) {
+        const QString mTag = mv.toString();
+        if (!mTag.isEmpty()) options.append({mTag, memberLabel(mTag)});
+    }
+    if (options.size() <= 1) {
+        return setStaticCell();
+    }
+
+    const QString nowTag = proxyObj.value("now").toString();
+    QString tip = QStringLiteral("选择出口节点（立即生效，无需重启）");
+    if (nowTag == autoTag) {
+        const QString autoNow = m_proxies.value(autoTag).toObject().value("now").toString();
+        if (!autoNow.isEmpty()) {
+            tip = QStringLiteral("当前自动选优: %1").arg(memberLabel(autoNow));
+        }
+    } else if (!nowTag.isEmpty()) {
+        const int delayMs = m_proxies.value(nowTag).toObject().value("delay_ms").toInt();
+        if (delayMs > 0) {
+            tip = QStringLiteral("当前节点: %1 (%2 ms)").arg(memberLabel(nowTag)).arg(delayMs);
+        } else {
+            tip = QStringLiteral("当前节点: %1").arg(memberLabel(nowTag));
+        }
+    }
+
+    if (auto* existing = qobject_cast<QComboBox*>(m_overviewRoutesTable->cellWidget(row, col));
+        existing && existing->property("group_tag").toString() == groupTag) {
+        if (existing->view() && existing->view()->isVisible()) {
+            return false;
+        }
+        bool sameOptions = (existing->count() == options.size());
+        if (sameOptions) {
+            for (int k = 0; k < options.size(); ++k) {
+                if (existing->itemData(k).toString() != options[k].first ||
+                    existing->itemText(k) != options[k].second) {
+                    sameOptions = false;
+                    break;
+                }
+            }
+        }
+        if (sameOptions) {
+            if (existing->isEnabled()) {
+                const int targetIdx = existing->findData(nowTag);
+                if (targetIdx >= 0 && existing->currentIndex() != targetIdx) {
+                    QSignalBlocker blocker(existing);
+                    existing->setCurrentIndex(targetIdx);
+                }
+            }
+            existing->setToolTip(tip);
+            return false;
+        }
+    }
+
+    auto* item = m_overviewRoutesTable->item(row, col);
+    if (!item) {
+        item = new QTableWidgetItem();
+        m_overviewRoutesTable->setItem(row, col, item);
+    } else {
+        item->setText(QString());
+        item->setToolTip(QString());
+    }
+
+    auto* combo = new QComboBox(m_overviewRoutesTable);
+    combo->setProperty("group_tag", groupTag);
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    for (const auto& opt : options) {
+        combo->addItem(opt.second, opt.first);
+    }
+    const int targetIdx = combo->findData(nowTag);
+    if (targetIdx >= 0) combo->setCurrentIndex(targetIdx);
+    combo->setToolTip(tip);
+
+    connect(combo, &QComboBox::activated, this, [this, combo, groupTag](int idx) {
+        if (idx < 0 || !m_client) return;
+        const QString targetTag = combo->itemData(idx).toString();
+        if (targetTag.isEmpty()) return;
+        combo->setEnabled(false);
+        QPointer<MainWindow> self(this);
+        QPointer<QComboBox> safeCombo(combo);
+        m_client->selectProxy(groupTag, targetTag, [self, safeCombo](const QJsonObject& resp, const QString& err) {
+            if (safeCombo) safeCombo->setEnabled(true);
+            if (!self) return;
+            if (!err.isEmpty() || !resp.value("ok").toBool()) {
+                const QString msg = err.isEmpty() ? resp.value("error").toString() : err;
+                self->statusBar()->showMessage(QStringLiteral("切换出口失败: %1").arg(msg), 5000);
+                self->pollTelemetry();
+                return;
+            }
+            self->statusBar()->showMessage(QStringLiteral("已热切换出口节点"), 3000);
+            self->pollTelemetry();
+        });
+    });
+
+    m_overviewRoutesTable->setCellWidget(row, col, combo);
+    return true;
 }
 
 void MainWindow::syncBypassFromUI() {
@@ -1899,11 +2167,15 @@ void MainWindow::rebuildConnectionsTable() {
         const auto o = v.toObject();
         const QString id = o.value("id").toString();
         const QString name = routeDisplayName(o);
-        const QString udpNode = o.value("udp_node").toString();
+        const QStringList udpNodes = routeUdpNodeIds(o);
         routeNames.insert(id, name);
         tagNames.insert(QStringLiteral("steer-route-") + id, name);
-        tagNames.insert(QStringLiteral("steer-route-") + id + QStringLiteral("-udp"),
-            udpNode.isEmpty() ? (name + QStringLiteral(" (UDP)")) : QStringLiteral("%1 (%2)").arg(name, nodeNames.value(udpNode, QStringLiteral("UDP"))));
+        tagNames.insert(QStringLiteral("steer-route-") + id + QStringLiteral("-auto"), QStringLiteral("自动选优"));
+        tagNames.insert(QStringLiteral("steer-route-") + id + QStringLiteral("-udp-auto"), QStringLiteral("自动选优 (UDP)"));
+        const QString udpLabel = (udpNodes.size() == 1)
+            ? QStringLiteral("%1 (%2)").arg(name, nodeNames.value(udpNodes.first(), QStringLiteral("UDP")))
+            : (name + QStringLiteral(" (UDP)"));
+        tagNames.insert(QStringLiteral("steer-route-") + id + QStringLiteral("-udp"), udpLabel);
     }
 
     auto prettyTag = [&](QString t) -> QString {
@@ -1925,14 +2197,35 @@ void MainWindow::rebuildConnectionsTable() {
             const QString lid = t.mid(12);
             return localProxyNames.value(lid, lid);
         }
-        const int memberIdx = t.indexOf(QStringLiteral("-node-"));
-        if (t.startsWith(QStringLiteral("steer-route-")) && memberIdx > 0) {
-            const QString nid = t.mid(memberIdx + 6);
-            return nodeNames.value(nid, nid);
-        }
-        if (t.startsWith(QStringLiteral("steer-route-")) && t.endsWith(QStringLiteral("-udp"))) {
-            const QString rid = t.mid(12, t.size() - 16);
-            return routeNames.value(rid, rid) + QStringLiteral(" (UDP)");
+        if (t.startsWith(QStringLiteral("steer-route-"))) {
+            if (t.endsWith(QStringLiteral("-udp-auto"))) return QStringLiteral("自动选优 (UDP)");
+            if (t.endsWith(QStringLiteral("-auto"))) return QStringLiteral("自动选优");
+            for (auto it = routeNames.cbegin(); it != routeNames.cend(); ++it) {
+                const QString udpPrefix = QStringLiteral("steer-route-%1-udp-node-").arg(it.key());
+                if (t.startsWith(udpPrefix)) {
+                    const QString nid = t.mid(udpPrefix.size());
+                    return nodeNames.value(nid, nid);
+                }
+                const QString priPrefix = QStringLiteral("steer-route-%1-node-").arg(it.key());
+                if (t.startsWith(priPrefix)) {
+                    const QString nid = t.mid(priPrefix.size());
+                    return nodeNames.value(nid, nid);
+                }
+            }
+            const int udpMemberIdx = t.indexOf(QStringLiteral("-udp-node-"));
+            if (udpMemberIdx > 0) {
+                const QString nid = t.mid(udpMemberIdx + 10);
+                return nodeNames.value(nid, nid);
+            }
+            const int memberIdx = t.indexOf(QStringLiteral("-node-"));
+            if (memberIdx > 0) {
+                const QString nid = t.mid(memberIdx + 6);
+                return nodeNames.value(nid, nid);
+            }
+            if (t.endsWith(QStringLiteral("-udp"))) {
+                const QString rid = t.mid(12, t.size() - 16);
+                return routeNames.value(rid, rid) + QStringLiteral(" (UDP)");
+            }
         }
         if (t.startsWith(QStringLiteral("steer-geosite-"))) return QStringLiteral("geosite:") + t.mid(14);
         if (t.startsWith(QStringLiteral("steer-geoip-"))) return QStringLiteral("geoip:") + t.mid(12);
@@ -2114,6 +2407,7 @@ void MainWindow::openRouteDialog(int routeIndex) {
 
     QDialog dlg(this);
     dlg.setWindowTitle(isAdd ? QStringLiteral("添加路由") : QStringLiteral("编辑路由 — %1").arg(routeDisplayName(route)));
+    dlg.setMinimumWidth(isSystem ? 400 : 540);
     auto* form = new QFormLayout(&dlg);
 
     auto* nameEdit = new QLineEdit(route.value("name").toString(), &dlg);
@@ -2128,35 +2422,201 @@ void MainWindow::openRouteDialog(int routeIndex) {
         kindCombo->addItem(localizeRouteKind(kind), kind);
         kindCombo->setEnabled(false);
     } else {
-        kindCombo->addItem(QStringLiteral("单节点"), QStringLiteral("single"));
+        kindCombo->addItem(QStringLiteral("单节点 / 节点池"), QStringLiteral("single"));
         kindCombo->addItem(QStringLiteral("WireGuard 隧道"), QStringLiteral("wireguard"));
         const int curKind = kindCombo->findData(route.value("kind").toString());
         if (curKind >= 0) kindCombo->setCurrentIndex(curKind);
     }
 
-    auto* nodeCombo = new QComboBox(&dlg);
-    const QJsonArray multiNodes = route.value("nodes").toArray();
-    const bool hadMultiNodes = multiNodes.size() > 1;
-    if (hadMultiNodes) {
-        nodeCombo->addItem(QStringLiteral("保留多节点序列（%1 个）").arg(multiNodes.size()), QStringLiteral("__keep_multi__"));
-    }
-    auto* udpCombo = new QComboBox(&dlg);
-    udpCombo->addItem(QStringLiteral("同主节点（默认）"), QString());
+    QHash<QString, QJsonObject> nodeMap;
+    QStringList allNodeIds;
     for (const auto& nv : m_draftIntent.value("nodes").toArray()) {
         const auto n = nv.toObject();
         const QString nid = n.value("id").toString();
-        QString nname = nonEmpty(n.value("name").toString(), nid);
-        if (!n.value("enabled").toBool()) nname += QStringLiteral(" (停用)");
-        nodeCombo->addItem(nname, nid);
-        udpCombo->addItem(nname, nid);
+        if (nid.isEmpty()) continue;
+        nodeMap.insert(nid, n);
+        allNodeIds.append(nid);
     }
-    if (!hadMultiNodes) {
-        const QString curNodeId = multiNodes.size() == 1 ? multiNodes[0].toString() : route.value("node").toString();
-        const int curNode = nodeCombo->findData(curNodeId);
-        if (curNode >= 0) nodeCombo->setCurrentIndex(curNode);
+
+    struct CandidateEntry {
+        QString nodeId;
+        bool udp = false;
+    };
+    QVector<CandidateEntry> pool;
+    const QStringList initPrimary = routePrimaryNodeIds(route);
+    const QStringList initUdp = routeUdpNodeIds(route);
+    QSet<QString> initUdpSet(initUdp.cbegin(), initUdp.cend());
+    QSet<QString> seenInit;
+    for (const QString& nid : initPrimary) {
+        if (nid.isEmpty() || seenInit.contains(nid)) continue;
+        seenInit.insert(nid);
+        pool.append({nid, initUdpSet.contains(nid)});
     }
-    const int curUdp = udpCombo->findData(route.value("udp_node").toString());
-    if (curUdp >= 0) udpCombo->setCurrentIndex(curUdp);
+    QStringList orphanUdpNames;
+    for (const QString& uid : initUdp) {
+        if (!uid.isEmpty() && !seenInit.contains(uid)) {
+            const auto nObj = nodeMap.value(uid);
+            orphanUdpNames.append(nodeMap.contains(uid) ? nonEmpty(nObj.value("name").toString(), uid) : uid);
+        }
+    }
+
+    auto* poolWrap = new QWidget(&dlg);
+    auto* poolLayout = new QVBoxLayout(poolWrap);
+    poolLayout->setContentsMargins(0, 0, 0, 0);
+    poolLayout->setSpacing(6);
+
+    auto* addBar = new QHBoxLayout();
+    addBar->setSpacing(6);
+    auto* addNodeCombo = new QComboBox(poolWrap);
+    auto* addNodeBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("添加节点"), poolWrap);
+    addBar->addWidget(addNodeCombo, 1);
+    addBar->addWidget(addNodeBtn);
+    poolLayout->addLayout(addBar);
+
+    auto* poolBody = new QHBoxLayout();
+    poolBody->setSpacing(6);
+    auto* poolTable = makeTable({QStringLiteral("候选节点"), QStringLiteral("协议"), QStringLiteral("UDP")}, poolWrap, 0);
+    poolTable->setMinimumHeight(150);
+    poolBody->addWidget(poolTable, 1);
+
+    auto* poolBtns = new QVBoxLayout();
+    poolBtns->setSpacing(6);
+    auto* upBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("go-up")), QStringLiteral("上移"), poolWrap);
+    auto* downBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("go-down")), QStringLiteral("下移"), poolWrap);
+    auto* removeBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("list-remove")), QStringLiteral("移除"), poolWrap);
+    poolBtns->addWidget(upBtn);
+    poolBtns->addWidget(downBtn);
+    poolBtns->addWidget(removeBtn);
+    poolBtns->addStretch(1);
+    poolBody->addLayout(poolBtns);
+    poolLayout->addLayout(poolBody);
+
+    auto* poolHint = new QLabel(QStringLiteral("按列表顺序作为首选与故障转移；多节点自动启用选优与热切换；未勾选 UDP 时跟随主出口"), poolWrap);
+    setMuted(poolHint);
+    poolHint->setWordWrap(true);
+    poolLayout->addWidget(poolHint);
+
+    if (!orphanUdpNames.isEmpty()) {
+        auto* orphanHint = new QLabel(
+            QStringLiteral("提示：原独立 UDP 节点「%1」不在候选池中；如需继续用于 UDP，请添加并勾选 UDP")
+                .arg(orphanUdpNames.join(QStringLiteral(", "))),
+            poolWrap);
+        setMuted(orphanHint);
+        orphanHint->setWordWrap(true);
+        poolLayout->addWidget(orphanHint);
+    }
+
+    auto updatePoolButtons = [&]() {
+        const int row = poolTable->currentRow();
+        const bool hasSel = (row >= 0 && row < pool.size());
+        upBtn->setEnabled(hasSel && row > 0);
+        downBtn->setEnabled(hasSel && row + 1 < pool.size());
+        removeBtn->setEnabled(hasSel);
+        addNodeBtn->setEnabled(addNodeCombo->isEnabled() && !addNodeCombo->currentData().toString().isEmpty());
+    };
+
+    auto refreshAddCombo = [&]() {
+        const QString prevId = addNodeCombo->currentData().toString();
+        QSet<QString> inPool;
+        for (const auto& entry : pool) inPool.insert(entry.nodeId);
+
+        QSignalBlocker blocker(addNodeCombo);
+        addNodeCombo->clear();
+        int firstEnabledIdx = -1;
+        for (const QString& nid : allNodeIds) {
+            if (inPool.contains(nid)) continue;
+            const auto n = nodeMap.value(nid);
+            const QString type = n.value("type").toString();
+            QString label = nonEmpty(n.value("name").toString(), nid);
+            if (!type.isEmpty()) label += QStringLiteral(" (%1)").arg(localizeNodeType(type));
+            if (!n.value("enabled").toBool()) label += QStringLiteral(" (停用)");
+            else if (firstEnabledIdx < 0) firstEnabledIdx = addNodeCombo->count();
+            addNodeCombo->addItem(label, nid);
+        }
+        if (addNodeCombo->count() == 0) {
+            addNodeCombo->addItem(QStringLiteral("暂无更多可添加节点"), QString());
+            addNodeCombo->setEnabled(false);
+        } else {
+            addNodeCombo->setEnabled(true);
+            const int prevIdx = prevId.isEmpty() ? -1 : addNodeCombo->findData(prevId);
+            if (prevIdx >= 0) addNodeCombo->setCurrentIndex(prevIdx);
+            else if (firstEnabledIdx >= 0) addNodeCombo->setCurrentIndex(firstEnabledIdx);
+        }
+    };
+
+    auto rebuildPoolTable = [&](int selectRow) {
+        {
+            QSignalBlocker blocker(poolTable);
+            poolTable->setRowCount(pool.size());
+            for (int i = 0; i < pool.size(); ++i) {
+                const QString nid = pool[i].nodeId;
+                const bool exists = nodeMap.contains(nid);
+                const auto nObj = nodeMap.value(nid);
+                const QString type = nObj.value("type").toString();
+                QString disp = exists ? nonEmpty(nObj.value("name").toString(), nid) : (nid + QStringLiteral(" (缺失)"));
+                if (exists && !nObj.value("enabled").toBool()) disp += QStringLiteral(" (停用)");
+
+                auto* nameItem = new QTableWidgetItem(disp);
+                nameItem->setData(Qt::UserRole, nid);
+                poolTable->setItem(i, 0, nameItem);
+                poolTable->setItem(i, 1, new QTableWidgetItem(exists ? localizeNodeType(type) : QStringLiteral("—")));
+
+                auto* cbWrap = new QWidget(poolTable);
+                auto* cbLayout = new QHBoxLayout(cbWrap);
+                cbLayout->setContentsMargins(6, 2, 6, 2);
+                cbLayout->setAlignment(Qt::AlignCenter);
+                auto* udpCheck = new QCheckBox(cbWrap);
+                udpCheck->setChecked(pool[i].udp);
+                udpCheck->setToolTip(QStringLiteral("勾选此节点参与该路由的 UDP 出口"));
+                cbLayout->addWidget(udpCheck);
+                connect(udpCheck, &QCheckBox::toggled, &dlg, [&pool, i](bool checked) {
+                    if (i >= 0 && i < pool.size()) pool[i].udp = checked;
+                });
+                poolTable->setItem(i, 2, new QTableWidgetItem());
+                poolTable->setCellWidget(i, 2, cbWrap);
+            }
+        }
+        poolTable->resizeRowsToContents();
+        poolTable->resizeColumnToContents(2);
+        if (selectRow >= 0 && selectRow < pool.size()) {
+            poolTable->setCurrentCell(selectRow, 0);
+        } else if (!pool.isEmpty() && poolTable->currentRow() < 0) {
+            poolTable->setCurrentCell(0, 0);
+        }
+        refreshAddCombo();
+        updatePoolButtons();
+    };
+
+    connect(poolTable, &QTableWidget::currentCellChanged, &dlg, [&](int, int, int, int) {
+        updatePoolButtons();
+    });
+    connect(addNodeBtn, &QPushButton::clicked, &dlg, [&]() {
+        const QString nid = addNodeCombo->currentData().toString();
+        if (nid.isEmpty()) return;
+        const QString type = nodeMap.value(nid).value("type").toString();
+        pool.append({nid, isUdpPreferredNodeType(type)});
+        rebuildPoolTable(static_cast<int>(pool.size()) - 1);
+    });
+    connect(upBtn, &QPushButton::clicked, &dlg, [&]() {
+        const int row = poolTable->currentRow();
+        if (row <= 0 || row >= pool.size()) return;
+        pool.swapItemsAt(row, row - 1);
+        rebuildPoolTable(row - 1);
+    });
+    connect(downBtn, &QPushButton::clicked, &dlg, [&]() {
+        const int row = poolTable->currentRow();
+        if (row < 0 || row + 1 >= pool.size()) return;
+        pool.swapItemsAt(row, row + 1);
+        rebuildPoolTable(row + 1);
+    });
+    connect(removeBtn, &QPushButton::clicked, &dlg, [&]() {
+        const int row = poolTable->currentRow();
+        if (row < 0 || row >= pool.size()) return;
+        pool.removeAt(row);
+        const int nextSel = pool.isEmpty() ? -1 : qMin(row, static_cast<int>(pool.size()) - 1);
+        rebuildPoolTable(nextSel);
+    });
+    rebuildPoolTable(pool.isEmpty() ? -1 : 0);
 
     auto* detourCombo = new QComboBox(&dlg);
     detourCombo->addItem(QStringLiteral("直连（无前置）"), QString());
@@ -2183,28 +2643,15 @@ void MainWindow::openRouteDialog(int routeIndex) {
     form->addRow(QStringLiteral("路由名称："), nameEdit);
     form->addRow(QStringLiteral("状态："), enabledCheck);
     form->addRow(QStringLiteral("路由类型："), kindCombo);
-    form->addRow(QStringLiteral("主节点："), nodeCombo);
-    form->addRow(QStringLiteral("UDP 独立节点："), udpCombo);
+    form->addRow(QStringLiteral("候选节点池："), poolWrap);
     form->addRow(QStringLiteral("前置路由："), detourCombo);
     form->addRow(QStringLiteral("WireGuard 隧道："), tunnelCombo);
-
-    auto updateVisibility = [&]() {
-        const QString kind = kindCombo->currentData().toString();
-        const bool isSingle = (kind == QLatin1String("single"));
-        const bool isWg = (kind == QLatin1String("wireguard"));
-        setFormRowVisible(form, nodeCombo, isSingle);
-        setFormRowVisible(form, udpCombo, isSingle);
-        setFormRowVisible(form, detourCombo, isSingle);
-        setFormRowVisible(form, tunnelCombo, isWg);
-    };
-    connect(kindCombo, &QComboBox::currentIndexChanged, &dlg, updateVisibility);
-    updateVisibility();
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     connect(buttons, &QDialogButtonBox::accepted, &dlg, [&]() {
         const QString kind = kindCombo->currentData().toString();
-        if (kind == QLatin1String("single") && nodeCombo->currentData().toString().isEmpty()) {
-            QMessageBox::warning(&dlg, QStringLiteral("缺少主节点"), QStringLiteral("单节点路由必须选择一个主节点。"));
+        if (kind == QLatin1String("single") && pool.isEmpty()) {
+            QMessageBox::warning(&dlg, QStringLiteral("缺少候选节点"), QStringLiteral("单节点路由的候选节点池至少需要包含一个节点。"));
             return;
         }
         if (kind == QLatin1String("wireguard") && tunnelCombo->currentData().toString().isEmpty()) {
@@ -2215,6 +2662,18 @@ void MainWindow::openRouteDialog(int routeIndex) {
     });
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(buttons);
+
+    auto updateVisibility = [&]() {
+        const QString kind = kindCombo->currentData().toString();
+        const bool isSingle = (kind == QLatin1String("single"));
+        const bool isWg = (kind == QLatin1String("wireguard"));
+        setFormRowVisible(form, poolWrap, isSingle);
+        setFormRowVisible(form, detourCombo, isSingle);
+        setFormRowVisible(form, tunnelCombo, isWg);
+        dlg.adjustSize();
+    };
+    connect(kindCombo, &QComboBox::currentIndexChanged, &dlg, updateVisibility);
+    updateVisibility();
 
     if (dlg.exec() != QDialog::Accepted) return;
 
@@ -2230,24 +2689,42 @@ void MainWindow::openRouteDialog(int routeIndex) {
 
     if (kind == QLatin1String("single")) {
         route.remove("tunnel");
-        const QString chosenNode = nodeCombo->currentData().toString();
-        if (chosenNode != QLatin1String("__keep_multi__")) {
-            route.remove("nodes");
-            route.insert("node", chosenNode);
+        QStringList primaryIds;
+        QStringList udpIds;
+        for (const auto& entry : pool) {
+            primaryIds.append(entry.nodeId);
+            if (entry.udp) udpIds.append(entry.nodeId);
         }
-        const QString newUdp = udpCombo->currentData().toString();
-        if (newUdp.isEmpty()) route.remove("udp_node");
-        else route.insert("udp_node", newUdp);
+        if (primaryIds.size() == 1) {
+            route.insert("node", primaryIds.first());
+            route.remove("nodes");
+        } else {
+            route.insert("nodes", QJsonArray::fromStringList(primaryIds));
+            route.remove("node");
+        }
+        if (udpIds.isEmpty()) {
+            route.remove("udp_node");
+            route.remove("udp_nodes");
+        } else if (udpIds.size() == 1) {
+            route.insert("udp_node", udpIds.first());
+            route.remove("udp_nodes");
+        } else {
+            route.insert("udp_nodes", QJsonArray::fromStringList(udpIds));
+            route.remove("udp_node");
+        }
 
         const QString newDetour = detourCombo->currentData().toString();
         if (newDetour.isEmpty()) route.remove("detour");
         else route.insert("detour", newDetour);
-    } else if (kind == QLatin1String("wireguard")) {
+    } else {
         route.remove("node");
         route.remove("nodes");
         route.remove("udp_node");
+        route.remove("udp_nodes");
         route.remove("detour");
-        route.insert("tunnel", tunnelCombo->currentData().toString());
+        if (kind == QLatin1String("wireguard")) {
+            route.insert("tunnel", tunnelCombo->currentData().toString());
+        }
     }
 
     if (isAdd) routes.append(route);

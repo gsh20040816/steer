@@ -482,6 +482,135 @@ func TestCompileRoutePrivateOutboundsAndDetour(t *testing.T) {
 	}
 }
 
+func TestCompileMultiNodeRoutePoolSelectorAndURLTest(t *testing.T) {
+	intent := representativeIntent()
+	n1 := model.Node{ID: "node_a", Enabled: true, Type: "socks", Server: "a.example", ServerPort: 1080}
+	n2 := model.Node{ID: "node_b", Enabled: true, Type: "socks", Server: "b.example", ServerPort: 1080}
+	intent.Nodes = append(intent.Nodes, n1, n2)
+	intent.Routes = append(intent.Routes, model.Route{
+		ID: "pool", Enabled: true, Kind: "single", Nodes: []string{"node_a", "node_b"}, Detour: "proxy",
+	})
+
+	bundle := Compile(intent, testOptions())
+	outbounds := compiledOutbounds(bundle.SingBox["outbounds"].([]any))
+	wantMembers := []string{"steer-route-pool-node-node_a", "steer-route-pool-node-node_b"}
+
+	for _, tag := range wantMembers {
+		member := outbounds[tag]
+		if member == nil || member["type"] != "socks" || member["detour"] != "steer-route-proxy" {
+			t.Fatalf("multi-node member %s lost type or detour: %#v", tag, member)
+		}
+	}
+
+	autoOutbound := outbounds["steer-route-pool-auto"]
+	if autoOutbound == nil || autoOutbound["type"] != "urltest" {
+		t.Fatalf("missing inner urltest outbound steer-route-pool-auto: %#v", outbounds)
+	}
+	if !reflect.DeepEqual(autoOutbound["outbounds"], wantMembers) ||
+		autoOutbound["interval"] != "3m" ||
+		autoOutbound["tolerance"] != 50 ||
+		autoOutbound["url"] != intent.Main.ProbeProxyURL {
+		t.Fatalf("unexpected urltest outbound fields: %#v", autoOutbound)
+	}
+
+	selector := outbounds["steer-route-pool"]
+	if selector == nil || selector["type"] != "selector" {
+		t.Fatalf("missing outer selector outbound steer-route-pool: %#v", outbounds)
+	}
+	wantSelectorOutbounds := append(append([]string{}, wantMembers...), "steer-route-pool-auto")
+	if !reflect.DeepEqual(selector["outbounds"], wantSelectorOutbounds) ||
+		selector["default"] != wantMembers[0] ||
+		selector["interrupt_exist_connections"] != false {
+		t.Fatalf("unexpected selector outbound fields: %#v", selector)
+	}
+
+	// Single-node proxy route remains a direct node outbound without selector/-auto.
+	if outbounds["steer-route-proxy"]["type"] != "vless" {
+		t.Fatalf("single-node route changed unexpectedly: %#v", outbounds["steer-route-proxy"])
+	}
+	if _, exists := outbounds["steer-route-proxy-auto"]; exists {
+		t.Fatalf("single-node route unexpectedly emitted -auto outbound")
+	}
+
+	// CompileRouteChainOutbounds preserves the full selector + urltest + detour chain,
+	// and omits urltest.url when ProbeProxyURL is empty.
+	intent.Main.ProbeProxyURL = ""
+	chain := compiledOutbounds(CompileRouteChainOutbounds(intent, "pool"))
+	if chain["steer-route-pool"]["type"] != "selector" ||
+		chain["steer-route-pool"]["default"] != wantMembers[0] ||
+		chain["steer-route-pool-auto"]["type"] != "urltest" ||
+		chain["steer-route-proxy"]["type"] != "vless" {
+		t.Fatalf("route chain compilation drifted: %#v", chain)
+	}
+	if _, exists := chain["steer-route-pool-auto"]["url"]; exists {
+		t.Fatalf("empty ProbeProxyURL should omit urltest url: %#v", chain["steer-route-pool-auto"])
+	}
+}
+
+func TestCompileRouteUDPNodesPoolSelectorAndURLTest(t *testing.T) {
+	intent := representativeIntent()
+	n1 := model.Node{ID: "node_a", Enabled: true, Type: "socks", Server: "a.example", ServerPort: 1080}
+	n2 := model.Node{ID: "node_b", Enabled: true, Type: "socks", Server: "b.example", ServerPort: 1080}
+	intent.Nodes = append(intent.Nodes, n1, n2)
+	intent.Routes = append(intent.Routes,
+		model.Route{
+			ID: "udp_pool", Enabled: true, Kind: "single",
+			Nodes: []string{"node_a", "node_b"}, UDPNodes: []string{"node_a", "node_b"}, Detour: "proxy",
+		},
+		model.Route{
+			ID: "udp_single", Enabled: true, Kind: "single",
+			Nodes: []string{"node_a", "node_b"}, UDPNodes: []string{"node_b"},
+		},
+	)
+	intent.Rules = append(intent.Rules[:len(intent.Rules)-1],
+		model.Rule{ID: "udp_rule", Enabled: true, DNSProfile: "public", Route: "udp_pool", DomainMatch: []string{"domain:udp.example"}},
+		model.Rule{ID: "default", Enabled: true, Default: true, DNSProfile: "public", Route: "udp_pool"},
+	)
+
+	bundle := Compile(intent, testOptions())
+	outbounds := compiledOutbounds(bundle.SingBox["outbounds"].([]any))
+	wantUDPMembers := []string{"steer-route-udp_pool-udp-node-node_a", "steer-route-udp_pool-udp-node-node_b"}
+
+	for _, tag := range wantUDPMembers {
+		member := outbounds[tag]
+		if member == nil || member["type"] != "socks" || member["detour"] != "steer-route-proxy" {
+			t.Fatalf("UDP pool member %s lost type or detour: %#v", tag, member)
+		}
+	}
+
+	udpAuto := outbounds["steer-route-udp_pool-udp-auto"]
+	if udpAuto == nil || udpAuto["type"] != "urltest" ||
+		!reflect.DeepEqual(udpAuto["outbounds"], wantUDPMembers) ||
+		udpAuto["interval"] != "3m" ||
+		udpAuto["tolerance"] != 50 ||
+		udpAuto["url"] != intent.Main.ProbeProxyURL {
+		t.Fatalf("unexpected UDP pool urltest outbound: %#v", udpAuto)
+	}
+
+	udpSelector := outbounds["steer-route-udp_pool-udp"]
+	wantUDPSelectorOutbounds := append(append([]string{}, wantUDPMembers...), "steer-route-udp_pool-udp-auto")
+	if udpSelector == nil || udpSelector["type"] != "selector" ||
+		!reflect.DeepEqual(udpSelector["outbounds"], wantUDPSelectorOutbounds) ||
+		udpSelector["default"] != wantUDPMembers[0] ||
+		udpSelector["interrupt_exist_connections"] != false {
+		t.Fatalf("unexpected UDP pool selector outbound: %#v", udpSelector)
+	}
+
+	// Single-element udp_nodes compiles directly to -udp without selector/-udp-auto.
+	if outbounds["steer-route-udp_single-udp"]["type"] != "socks" {
+		t.Fatalf("single-element udp_nodes did not compile directly: %#v", outbounds["steer-route-udp_single-udp"])
+	}
+	if _, exists := outbounds["steer-route-udp_single-udp-auto"]; exists {
+		t.Fatalf("single-element udp_nodes unexpectedly emitted -udp-auto")
+	}
+
+	// Route rules target steer-route-udp_pool-udp for UDP traffic (both explicit rule and default rule).
+	routeRules := string(mustJSON(bundle.SingBox["route"].(map[string]any)["rules"]))
+	if !strings.Contains(routeRules, `"outbound":"steer-route-udp_pool-udp"`) {
+		t.Fatalf("route rules did not target steer-route-udp_pool-udp: %s", routeRules)
+	}
+}
+
 // domainStrategyIntent has the global bootstrap strategy prefer_ipv6, a
 // domain node pinned to IPv4 (osa), a domain node that follows bootstrap (lax)
 // and an IP node whose strategy has nothing to resolve.

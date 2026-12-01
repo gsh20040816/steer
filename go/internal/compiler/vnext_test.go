@@ -137,12 +137,23 @@ func TestCompileRouteFailoverAndUDPNode(t *testing.T) {
 
 	out := Compile(intent, testOptions())
 	outbounds := out.SingBox["outbounds"].([]any)
-	foundURLTest, foundUDP := false, false
+	wantMembers := []string{"steer-route-proxy-node-node1", "steer-route-proxy-node-node2"}
+	wantSelectorOutbounds := append(append([]string{}, wantMembers...), "steer-route-proxy-auto")
+	foundSelector, foundURLTest, foundUDP := false, false, false
 	for _, raw := range outbounds {
 		ob := raw.(map[string]any)
-		if ob["tag"] == "steer-route-proxy" && ob["type"] == "urltest" {
-			wantMembers := []string{"steer-route-proxy-node-node1", "steer-route-proxy-node-node2"}
-			if reflect.DeepEqual(ob["outbounds"], wantMembers) {
+		if ob["tag"] == "steer-route-proxy" && ob["type"] == "selector" {
+			if reflect.DeepEqual(ob["outbounds"], wantSelectorOutbounds) &&
+				ob["default"] == wantMembers[0] &&
+				ob["interrupt_exist_connections"] == false {
+				foundSelector = true
+			}
+		}
+		if ob["tag"] == "steer-route-proxy-auto" && ob["type"] == "urltest" {
+			if reflect.DeepEqual(ob["outbounds"], wantMembers) &&
+				ob["interval"] == "3m" &&
+				ob["tolerance"] == 50 &&
+				ob["url"] == intent.Main.ProbeProxyURL {
 				foundURLTest = true
 			}
 		}
@@ -150,8 +161,11 @@ func TestCompileRouteFailoverAndUDPNode(t *testing.T) {
 			foundUDP = true
 		}
 	}
+	if !foundSelector {
+		t.Fatalf("expected selector outbound for multi-node route: %#v", outbounds)
+	}
 	if !foundURLTest {
-		t.Fatalf("expected urltest outbound for multi-node route: %#v", outbounds)
+		t.Fatalf("expected urltest (-auto) outbound for multi-node route: %#v", outbounds)
 	}
 	if !foundUDP {
 		t.Fatalf("expected dedicated UDP outbound for route.udp_node: %#v", outbounds)

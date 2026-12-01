@@ -23,7 +23,7 @@ var optionNames = map[string]map[string]bool{
 	"bootstrap":    set("protocol", "server", "server_port", "strategy"),
 	"node":         set("enabled", "name", "type", "server", "server_port", "domain_strategy", "uuid", "username", "flow", "packet_encoding", "password", "method", "plugin", "plugin_options", "security", "alter_id", "version", "network", "transport", "transport_path", "transport_host", "service_name", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "quic", "quic_congestion_control", "insecure_concurrency", "private_key", "host_key", "executable_path", "data_directory", "host_key_algorithms", "server_ports", "extra_args", "alpn", "hop_interval", "obfs_type", "obfs_password", "up_mbps", "down_mbps", "tls_server_name", "insecure", "reality_public_key", "reality_short_id", "utls_fingerprint", "source_subscription", "source_fingerprint", "pinned_stale"),
 	"subscription": set("enabled", "name", "url", "update_interval"),
-	"route":        set("enabled", "name", "kind", "node", "nodes", "udp_node", "detour"),
+	"route":        set("enabled", "name", "kind", "node", "nodes", "udp_node", "udp_nodes", "detour"),
 	"dns_profile":  set("enabled", "name", "protocol", "server", "server_port", "domain_strategy", "tls_server_name", "path", "insecure"),
 	"local_proxy":  set("enabled", "name", "protocol", "listen", "listen_port", "username", "password"),
 	"rule":         set("enabled", "default", "name", "dns_profile", "route", "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"),
@@ -32,7 +32,7 @@ var optionNames = map[string]map[string]bool{
 var listNames = map[string]map[string]bool{
 	"steer": set("infra_domain", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_ipv6_suffix", "bypass_port", "proxy_override_ip"),
 	"node":  set("server_ports", "host_key_algorithms", "extra_args", "alpn"),
-	"route": set("nodes"),
+	"route": set("nodes", "udp_nodes"),
 	"rule":  set("inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"),
 }
 
@@ -256,7 +256,7 @@ func decodeRoute(s uci.Section) (model.Route, error) {
 	}
 	return model.Route{
 		ID: s.ID, Enabled: enabled, Name: s.Options["name"], Kind: s.Options["kind"],
-		Node: s.Options["node"], Nodes: clone(s.Lists["nodes"]), UDPNode: s.Options["udp_node"], Detour: s.Options["detour"],
+		Node: s.Options["node"], Nodes: clone(s.Lists["nodes"]), UDPNode: s.Options["udp_node"], UDPNodes: clone(s.Lists["udp_nodes"]), Detour: s.Options["detour"],
 	}, nil
 }
 

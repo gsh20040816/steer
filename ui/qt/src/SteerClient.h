@@ -20,6 +20,7 @@ public:
     void fetchTelemetry(Callback cb);
     void fetchLogs(int lines, Callback cb);
     void closeConnection(const QString& connectionId, Callback cb);
+    void selectProxy(const QString& group, const QString& target, Callback cb);
     void validateDocument(const QString& document, Callback cb);
     void setEnabled(bool enabled, Callback cb);
     void applyDocument(const QString& document, const QString& expectedRevision, Callback cb);

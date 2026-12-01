@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,9 @@ import (
 
 	"github.com/gsh20040816/steer/go/internal/compiler"
 )
+
+// DefaultClashAddr is the default local Clash API controller address used by sing-box.
+const DefaultClashAddr = compiler.DefaultClashAPIListen
 
 type Connection struct {
 	ID              string   `json:"id"`
@@ -65,7 +69,7 @@ type Snapshot struct {
 
 func defaultAddr(addr string) string {
 	if strings.TrimSpace(addr) == "" {
-		return compiler.DefaultClashAPIListen
+		return DefaultClashAddr
 	}
 	return strings.TrimSpace(addr)
 }
@@ -231,10 +235,18 @@ func CloseConnection(ctx context.Context, clashAddr, id string) error {
 }
 
 // SelectProxy switches the active member of a selector group via Clash API.
-func SelectProxy(ctx context.Context, clashAddr, group, node string) error {
+func SelectProxy(ctx context.Context, clashAddr, groupTag, targetTag string) error {
+	groupTag = strings.TrimSpace(groupTag)
+	targetTag = strings.TrimSpace(targetTag)
+	if groupTag == "" || targetTag == "" {
+		return errors.New("group and target tags are required")
+	}
 	addr := defaultAddr(clashAddr)
-	body, _ := json.Marshal(map[string]string{"name": node})
-	target := "http://" + addr + "/proxies/" + url.PathEscape(group)
+	body, err := json.Marshal(map[string]string{"name": targetTag})
+	if err != nil {
+		return err
+	}
+	target := "http://" + addr + "/proxies/" + url.PathEscape(groupTag)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -245,7 +257,7 @@ func SelectProxy(ctx context.Context, clashAddr, group, node string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("select proxy HTTP %d", resp.StatusCode)
 	}
 	return nil

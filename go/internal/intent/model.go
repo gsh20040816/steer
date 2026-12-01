@@ -145,15 +145,16 @@ type Subscription struct {
 }
 
 type Route struct {
-	ID      string   `json:"id"`
-	Enabled bool     `json:"enabled"`
-	Name    string   `json:"name,omitempty"`
-	Kind    string   `json:"kind"`
-	Tunnel  string   `json:"tunnel,omitempty"`
-	Node    string   `json:"node,omitempty"`
-	Nodes   []string `json:"nodes,omitempty"`
-	UDPNode string   `json:"udp_node,omitempty"`
-	Detour  string   `json:"detour,omitempty"`
+	ID       string   `json:"id"`
+	Enabled  bool     `json:"enabled"`
+	Name     string   `json:"name,omitempty"`
+	Kind     string   `json:"kind"`
+	Tunnel   string   `json:"tunnel,omitempty"`
+	Node     string   `json:"node,omitempty"`
+	Nodes    []string `json:"nodes,omitempty"`
+	UDPNode  string   `json:"udp_node,omitempty"`
+	UDPNodes []string `json:"udp_nodes,omitempty"`
+	Detour   string   `json:"detour,omitempty"`
 }
 
 // PrimaryNodes returns the ordered list of primary nodes configured for a
@@ -164,6 +165,18 @@ func (r Route) PrimaryNodes() []string {
 	}
 	if r.Node != "" {
 		return []string{r.Node}
+	}
+	return nil
+}
+
+// UDPNodePool returns the ordered list of UDP nodes configured for a
+// single/failover route, normalizing the legacy UDPNode field and UDPNodes list.
+func (r Route) UDPNodePool() []string {
+	if len(r.UDPNodes) > 0 {
+		return r.UDPNodes
+	}
+	if r.UDPNode != "" {
+		return []string{r.UDPNode}
 	}
 	return nil
 }

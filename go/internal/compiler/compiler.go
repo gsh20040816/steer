@@ -266,7 +266,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		case "wireguard":
 			outbounds = append(outbounds, map[string]any{"type": "selector", "tag": routeTag(route.ID), "outbounds": []string{wireGuardTag(route.Tunnel)}})
 		case "single":
-			outbounds = append(outbounds, compileRouteOutbounds(route, nodes)...)
+			outbounds = append(outbounds, compileRouteOutbounds(route, nodes, intent.Main.ProbeProxyURL)...)
 		}
 	}
 
@@ -365,7 +365,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 			routeMatch["action"] = "reject"
 			routeRules = append(routeRules, routeMatch)
 		} else {
-			if targetRoute.UDPNode != "" && ruleAllowsUDP(rule.Network) {
+			if len(targetRoute.UDPNodePool()) > 0 && ruleAllowsUDP(rule.Network) {
 				if isUDPOnly(rule.Network) {
 					udpMatch := compileRuleMatch(rule, false)
 					udpMatch["action"] = "route"
@@ -412,7 +412,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		}
 	}
 	routeRules = append(routeRules, privateFallback...)
-	if routes[defaultRule.Route].UDPNode != "" {
+	if len(routes[defaultRule.Route].UDPNodePool()) > 0 {
 		routeRules = append(routeRules, map[string]any{
 			"network": []string{"udp"}, "action": "route", "outbound": routeUDPTag(defaultRule.Route),
 		})
@@ -674,50 +674,67 @@ func CompileRouteChainOutbounds(intent model.Intent, routeID string) []any {
 	outbounds := make([]any, 0, len(included))
 	for _, route := range intent.Routes {
 		if included[route.ID] {
-			outbounds = append(outbounds, compileRouteOutbounds(route, nodes)...)
+			outbounds = append(outbounds, compileRouteOutbounds(route, nodes, intent.Main.ProbeProxyURL)...)
 		}
 	}
 	return outbounds
 }
 
-func compileRouteOutbounds(route model.Route, nodes map[string]model.Node) []any {
-	primaryNodes := route.PrimaryNodes()
-	var result []any
-	if len(primaryNodes) == 1 {
-		outbound := compileNode(nodes[primaryNodes[0]])
-		outbound["tag"] = routeTag(route.ID)
-		if route.Detour != "" {
-			outbound["detour"] = routeTag(route.Detour)
+func compileRouteOutbounds(route model.Route, nodes map[string]model.Node, probeURL string) []any {
+	result := compileNodePool(route.ID, route.Detour, probeURL, route.PrimaryNodes(), nodes, routeTag, routeMemberTag, routeAutoTag)
+	result = append(result, compileNodePool(route.ID, route.Detour, probeURL, route.UDPNodePool(), nodes, routeUDPTag, routeUDPMemberTag, routeUDPAutoTag)...)
+	return result
+}
+
+func compileNodePool(
+	routeID, detour, probeURL string,
+	nodeIDs []string,
+	nodes map[string]model.Node,
+	singleTag func(string) string,
+	memberTag func(string, string) string,
+	autoTag func(string) string,
+) []any {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	if len(nodeIDs) == 1 {
+		outbound := compileNode(nodes[nodeIDs[0]])
+		outbound["tag"] = singleTag(routeID)
+		if detour != "" {
+			outbound["detour"] = routeTag(detour)
+		}
+		return []any{outbound}
+	}
+	result := make([]any, 0, len(nodeIDs)+2)
+	memberTags := make([]string, 0, len(nodeIDs))
+	for _, nodeID := range nodeIDs {
+		tag := memberTag(routeID, nodeID)
+		outbound := compileNode(nodes[nodeID])
+		outbound["tag"] = tag
+		if detour != "" {
+			outbound["detour"] = routeTag(detour)
 		}
 		result = append(result, outbound)
-	} else if len(primaryNodes) > 1 {
-		memberTags := make([]string, 0, len(primaryNodes))
-		for _, nodeID := range primaryNodes {
-			tag := routeMemberTag(route.ID, nodeID)
-			outbound := compileNode(nodes[nodeID])
-			outbound["tag"] = tag
-			if route.Detour != "" {
-				outbound["detour"] = routeTag(route.Detour)
-			}
-			result = append(result, outbound)
-			memberTags = append(memberTags, tag)
-		}
-		result = append(result, map[string]any{
-			"type":      "urltest",
-			"tag":       routeTag(route.ID),
-			"outbounds": memberTags,
-			"interval":  "3m",
-			"tolerance": 50,
-		})
+		memberTags = append(memberTags, tag)
 	}
-	if route.UDPNode != "" {
-		udpOutbound := compileNode(nodes[route.UDPNode])
-		udpOutbound["tag"] = routeUDPTag(route.ID)
-		if route.Detour != "" {
-			udpOutbound["detour"] = routeTag(route.Detour)
-		}
-		result = append(result, udpOutbound)
+	auto := autoTag(routeID)
+	urltest := map[string]any{
+		"type":      "urltest",
+		"tag":       auto,
+		"outbounds": memberTags,
+		"interval":  "3m",
+		"tolerance": 50,
 	}
+	if probeURL != "" {
+		urltest["url"] = probeURL
+	}
+	result = append(result, urltest, map[string]any{
+		"type":                        "selector",
+		"tag":                         singleTag(routeID),
+		"outbounds":                   append(append([]string{}, memberTags...), auto),
+		"default":                     memberTags[0],
+		"interrupt_exist_connections": false,
+	})
 	return result
 }
 
@@ -940,9 +957,14 @@ func enabledDirectRouteID(intent model.Intent) string {
 	return ""
 }
 
-func routeTag(id string) string               { return "steer-route-" + id }
+func routeTag(id string) string                { return "steer-route-" + id }
 func routeMemberTag(route, node string) string { return "steer-route-" + route + "-node-" + node }
-func routeUDPTag(id string) string            { return "steer-route-" + id + "-udp" }
+func routeAutoTag(id string) string            { return "steer-route-" + id + "-auto" }
+func routeUDPTag(id string) string             { return "steer-route-" + id + "-udp" }
+func routeUDPMemberTag(route, node string) string {
+	return "steer-route-" + route + "-udp-node-" + node
+}
+func routeUDPAutoTag(id string) string        { return "steer-route-" + id + "-udp-auto" }
 func nodeTag(id string) string                { return "steer-node-" + id }
 func localProxyTag(id string) string          { return "steer-local-" + id }
 func dnsPathTag(profile, route string) string { return "steer-dns-" + profile + "-via-" + route }

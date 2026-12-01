@@ -20,7 +20,10 @@ function collectReferences(objects, rules, field, label, nodeNames, missingLabel
 	const references = [];
 	objects.forEach((object) => {
 		known[object['.name']] = true;
-		const nodeDisplay = object.node ? (nodeNames?.[object.node] || _('Missing node')) : _('not selected');
+		const primaryNodes = asList(object.nodes).length ? asList(object.nodes) : (object.node ? [ object.node ] : []);
+		const nodeDisplay = primaryNodes.length
+			? (nodeNames?.[primaryNodes[0]] || _('Missing node')) + (primaryNodes.length > 1 ? ' +%d'.format(primaryNodes.length - 1) : '')
+			: _('not selected');
 		const detail = object.server && object.server_port ? '%s:%s'.format(object.server, object.server_port)
 			: (object.listen && object.listen_port ? '%s:%s'.format(object.listen, object.listen_port)
 				: (object.kind == 'single' ? _('Node: %s').format(nodeDisplay) : ''));

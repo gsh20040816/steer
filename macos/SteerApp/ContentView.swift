@@ -363,6 +363,21 @@ struct OverviewView: View {
                         .font(.headline)
                 }
 
+                if !enabledSingleRoutes.isEmpty {
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(enabledSingleRoutes.enumerated()), id: \.element.id) { index, route in
+                                if index > 0 { Divider() }
+                                activeRouteSwitchRow(route)
+                            }
+                        }
+                        .padding(4)
+                    } label: {
+                        Label("活跃路由与节点切换", systemImage: "arrow.left.arrow.right")
+                            .font(.headline)
+                    }
+                }
+
                 if let validation = model.validation, !validation.errors.isEmpty || !validation.warningGroups.isEmpty {
                     GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
@@ -462,6 +477,113 @@ struct OverviewView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)
         }
+    }
+
+    private var enabledSingleRoutes: [DraftItem] {
+        model.draftItems(for: "routes").filter { $0.enabled && $0.kind == "single" }
+    }
+
+    @ViewBuilder
+    private func activeRouteSwitchRow(_ route: DraftItem) -> some View {
+        let primaryGroup = "steer-route-\(route.identifier)"
+        let udpGroup = "\(primaryGroup)-udp"
+        let primaryProxy = monitor.proxies[primaryGroup]
+        let udpProxy = monitor.proxies[udpGroup]
+        let resolvedCaption = activeAutoResolvedCaption(primaryProxy: primaryProxy, udpProxy: udpProxy)
+
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(route.title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                if let resolvedCaption {
+                    Text(resolvedCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            if let primaryProxy, primaryProxy.all.count > 1 {
+                Picker(route.title, selection: proxySelectionBinding(group: primaryGroup, proxy: primaryProxy)) {
+                    if !primaryProxy.now.isEmpty, !primaryProxy.all.contains(primaryProxy.now) {
+                        Text(model.displayMemberName(forSelectorMemberTag: primaryProxy.now)).tag(primaryProxy.now)
+                    }
+                    ForEach(primaryProxy.all, id: \.self) { tag in
+                        Text(model.displayMemberName(forSelectorMemberTag: tag)).tag(tag)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 260)
+            } else {
+                Text(singleRouteNodeSummary(route))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            if let udpProxy, udpProxy.all.count > 1 {
+                HStack(spacing: 5) {
+                    Text("UDP")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Picker("UDP", selection: proxySelectionBinding(group: udpGroup, proxy: udpProxy)) {
+                        if !udpProxy.now.isEmpty, !udpProxy.all.contains(udpProxy.now) {
+                            Text(model.displayMemberName(forSelectorMemberTag: udpProxy.now)).tag(udpProxy.now)
+                        }
+                        ForEach(udpProxy.all, id: \.self) { tag in
+                            Text(model.displayMemberName(forSelectorMemberTag: tag)).tag(tag)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(maxWidth: 210)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func proxySelectionBinding(group: String, proxy: TelemetryProxyInfo) -> Binding<String> {
+        let current = !proxy.now.isEmpty ? proxy.now : (proxy.all.first ?? "")
+        return Binding(
+            get: { current },
+            set: { newTarget in
+                guard !newTarget.isEmpty, newTarget != current else { return }
+                monitor.selectProxy(group: group, target: newTarget)
+            }
+        )
+    }
+
+    private func singleRouteNodeSummary(_ route: DraftItem) -> String {
+        guard let object = model.draftItemObject(for: "routes", at: route.index) else {
+            return route.detail.isEmpty ? "—" : route.detail
+        }
+        let primaryIDs = RouteNodePool.primaryNodeIDs(in: object)
+        if primaryIDs.count == 1 {
+            return model.nodeDisplayTitle(forID: primaryIDs[0])
+        }
+        return route.detail.isEmpty ? "—" : route.detail
+    }
+
+    private func activeAutoResolvedCaption(
+        primaryProxy: TelemetryProxyInfo?,
+        udpProxy: TelemetryProxyInfo?
+    ) -> String? {
+        var parts: [String] = []
+        if let primaryProxy, primaryProxy.now.hasSuffix("-auto"),
+           let resolved = monitor.proxies[primaryProxy.now]?.now, !resolved.isEmpty {
+            parts.append("自动选优 → \(model.displayMemberName(forSelectorMemberTag: resolved))")
+        }
+        if let udpProxy, udpProxy.now.hasSuffix("-udp-auto"),
+           let resolved = monitor.proxies[udpProxy.now]?.now, !resolved.isEmpty {
+            parts.append("UDP 自动 → \(model.displayMemberName(forSelectorMemberTag: resolved))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var safeLastApplySummary: String {
@@ -1867,6 +1989,8 @@ struct DiagnosticsView: View {
         case "PLATFORM_UNSUPPORTED_WIREGUARD": return "当前平台不支持托管 WireGuard 隧道"
         case "GLOBAL_DUPLICATE_ID", "INVALID_ID": return "配置标识冲突或格式无效"
         case "AMBIGUOUS_ROUTE_NODES", "DUPLICATE_ROUTE_NODE": return "路由中的节点配置冲突或重复"
+        case "AMBIGUOUS_ROUTE_UDP_NODES", "DUPLICATE_ROUTE_UDP_NODE": return "路由中的 UDP 节点配置冲突或重复"
+        case "ROUTE_UDP_NODE_NOT_IN_PRIMARY": return "UDP 节点必须属于主候选节点池"
         case "INCOMPLETE_REALITY": return "REALITY 配置缺少必填参数"
         default:
             if let shared = SteerUISpec.subscriptionNodeValidationIssueText(code: issue.code) {

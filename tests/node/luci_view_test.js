@@ -452,6 +452,101 @@ async function runTests() {
 		assert.equal(h.applyCalls.length, 1, 'nodes.js handleSaveApply must call steer.apply');
 	}
 
+	// 2b. nodes.js ordered candidate pool & UDP subset normalization
+	{
+		const h = createHarness({
+			route: [
+				{ '.name': 'direct', kind: 'direct' },
+				{ '.name': 'block', enabled: '0', kind: 'block' },
+				{ '.name': 'pool', enabled: '1', name: 'LAX Pool', kind: 'single', node: 'n_vless' }
+			],
+			node: [
+				{ '.name': 'n_vless', enabled: '1', name: 'lax-01 Reality', type: 'vless', server: 'lax1.example', server_port: '443', uuid: '00000000-0000-4000-8000-000000000001' },
+				{ '.name': 'n_hy2', enabled: '1', name: 'lax-01 Hysteria2', type: 'hysteria2', server: 'lax2.example', server_port: '443', password: 'pw', tls_server_name: 'lax2.example' },
+				{ '.name': 'n_tuic', enabled: '1', name: 'lax-02 TUIC', type: 'tuic', server: 'lax3.example', server_port: '443', uuid: '00000000-0000-4000-8000-000000000002', password: 'pw', tls_server_name: 'lax3.example' },
+				{ '.name': 'n_unused', enabled: '1', name: 'Unused Node', type: 'socks', server: 'unused.example', server_port: '1080' }
+			],
+			rule: [
+				{ '.name': 'default', default: '1', dns_profile: 'dns_1', route: 'pool' }
+			]
+		});
+		const view = h.loadView('nodes.js');
+		const data = await view.load();
+		await view.render(data);
+		const map = h.maps[0];
+		const rSec = map.sections.find((s) => s.sectiontype == 'route');
+		const nSec = map.sections.find((s) => s.sectiontype == 'node');
+		const primaryOpt = rSec.options.find((o) => o.option == 'nodes');
+		const udpOpt = rSec.options.find((o) => o.option == 'udp_nodes');
+		assert.ok(primaryOpt, 'route section must expose nodes pool option');
+		assert.ok(udpOpt, 'route section must expose udp_nodes option');
+
+		assert.deepEqual(primaryOpt.cfgvalue('pool'), [ 'n_vless' ]);
+		assert.equal(primaryOpt.textvalue('pool'), 'lax-01 Reality');
+		assert.deepEqual(udpOpt.cfgvalue('pool'), []);
+		assert.equal(udpOpt.textvalue('pool'), 'Same as Primary');
+
+		// Interactive pool editing: add 2 more primary nodes, reorder, suggest UDP-capable, normalize writes
+		const pWidget = primaryOpt.renderWidget('pool', 0, primaryOpt.cfgvalue('pool'));
+		const uWidget = udpOpt.renderWidget('pool', 0, udpOpt.cfgvalue('pool'));
+		findElements(pWidget, (c) => c.tag == 'select')[0].attributes.change({ target: { value: 'n_hy2' } });
+		findElements(pWidget, (c) => c.tag == 'select')[0].attributes.change({ target: { value: 'n_tuic' } });
+		assert.deepEqual(primaryOpt.formvalue('pool'), [ 'n_vless', 'n_hy2', 'n_tuic' ]);
+
+		// Move n_hy2 up to #1
+		const items = findElements(pWidget, (c) => String(c.attributes?.class || '').includes('steer-pool-item'));
+		const hy2UpBtn = findElements(items[1], (c) => c.tag == 'button' && c.title == 'Move up')[0];
+		hy2UpBtn.attributes.click();
+		assert.deepEqual(primaryOpt.formvalue('pool'), [ 'n_hy2', 'n_vless', 'n_tuic' ]);
+
+		// UDP choices must be strictly restricted to primary nodes (never n_unused)
+		const uOptions = findElements(uWidget, (c) => c.tag == 'option').map((o) => o.attributes.value).filter(Boolean);
+		assert.deepEqual(new Set(uOptions), new Set([ 'n_hy2', 'n_vless', 'n_tuic' ]));
+		assert.ok(!uOptions.includes('n_unused'), 'udp_nodes choices must be restricted to primary nodes');
+		const uOptgroups = findElements(uWidget, (c) => c.tag == 'optgroup').map((g) => g.attributes.label);
+		assert.deepEqual(uOptgroups, [ 'UDP-capable (Suggested)', 'Other primary nodes' ]);
+
+		// One-click Suggest UDP-capable selects hysteria2 & tuic in primary order
+		const suggestBtn = findElements(uWidget, (c) => c.tag == 'button' && c.children.includes('Suggest UDP-capable'))[0];
+		assert.ok(suggestBtn, 'Suggest UDP-capable button must appear when primary has UDP-capable nodes');
+		suggestBtn.attributes.click();
+		assert.deepEqual(udpOpt.formvalue('pool'), [ 'n_hy2', 'n_tuic' ]);
+
+		// Write 2+ nodes -> list nodes / list udp_nodes, unset singular node / udp_node
+		primaryOpt.write('pool', primaryOpt.formvalue('pool'));
+		udpOpt.write('pool', udpOpt.formvalue('pool'));
+		assert.equal(h.uci.get('steer', 'pool', 'node'), undefined);
+		assert.deepEqual(h.uci.get('steer', 'pool', 'nodes'), [ 'n_hy2', 'n_vless', 'n_tuic' ]);
+		assert.equal(h.uci.get('steer', 'pool', 'udp_node'), undefined);
+		assert.deepEqual(h.uci.get('steer', 'pool', 'udp_nodes'), [ 'n_hy2', 'n_tuic' ]);
+		assert.equal(primaryOpt.textvalue('pool'), 'lax-01 Hysteria2 +2');
+		assert.equal(udpOpt.textvalue('pool'), 'UDP: lax-01 Hysteria2 +1');
+
+		// Removal guard must protect nodes referenced in list nodes / list udp_nodes
+		nSec.handleRemove('n_tuic');
+		assert.ok(h.uci.get('steer', 'n_tuic'), 'node referenced in list nodes/udp_nodes cannot be removed');
+
+		// Removing a primary node prunes it from live UDP subset
+		const items2 = findElements(pWidget, (c) => String(c.attributes?.class || '').includes('steer-pool-item'));
+		const tuicRemoveBtn = findElements(items2[2], (c) => c.tag == 'button' && c.title == 'Remove')[0];
+		tuicRemoveBtn.attributes.click();
+		assert.deepEqual(primaryOpt.formvalue('pool'), [ 'n_hy2', 'n_vless' ]);
+		assert.deepEqual(udpOpt.formvalue('pool'), [ 'n_hy2' ]);
+
+		// Normalizing 1 node -> option node/udp_node + unset list; 0 UDP -> unset both
+		primaryOpt.write('pool', [ 'n_vless' ]);
+		assert.equal(h.uci.get('steer', 'pool', 'node'), 'n_vless');
+		assert.equal(h.uci.get('steer', 'pool', 'nodes'), undefined);
+		udpOpt.write('pool', [ 'n_hy2' ]);
+		assert.equal(h.uci.get('steer', 'pool', 'udp_node'), 'n_hy2');
+		assert.equal(h.uci.get('steer', 'pool', 'udp_nodes'), undefined);
+		assert.equal(udpOpt.textvalue('pool'), 'UDP: lax-01 Hysteria2');
+		udpOpt.write('pool', []);
+		assert.equal(h.uci.get('steer', 'pool', 'udp_node'), undefined);
+		assert.equal(h.uci.get('steer', 'pool', 'udp_nodes'), undefined);
+		assert.equal(udpOpt.textvalue('pool'), 'Same as Primary');
+	}
+
 	// 3. settings.js checks
 	{
 		const h = createHarness({
@@ -538,6 +633,36 @@ async function runTests() {
 		assert.ok(dds2.includes('Cloudflare DoH (HK Route)'), 'steer-dns-* tag must map cleanly');
 	}
 
+	// 4b. connections.js Phase 2 pool & UDP tag mapping checks
+	{
+		const conns = [
+			{ id: 'c1', host: 'tcp.example', destination_port: '443', network: 'TCP', source_ip: '192.168.1.10', rule: 'final', rule_payload: '', chains: [ 'steer-route-pool', 'steer-route-pool-auto', 'steer-route-pool-node-n1' ], download: 512, upload: 256 },
+			{ id: 'c2', host: 'udp.example', destination_port: '443', network: 'UDP', source_ip: '192.168.1.11', rule: 'final', rule_payload: '', chains: [ 'steer-route-pool-udp', 'steer-route-pool-udp-auto', 'steer-route-pool-udp-node-u1' ], download: 256, upload: 128 }
+		];
+		const h = createHarness({
+			node: [
+				{ '.name': 'n1', name: 'lax-01 Reality', type: 'vless' },
+				{ '.name': 'u1', name: 'lax-01 Hysteria2', type: 'hysteria2' },
+				{ '.name': 'u2', name: 'lax-02 Hysteria2', type: 'hysteria2' }
+			],
+			route: [
+				{ '.name': 'direct', kind: 'direct' },
+				{ '.name': 'pool', name: 'LAX Pool', kind: 'single', nodes: [ 'n1', 'u1', 'u2' ], udp_nodes: [ 'u1', 'u2' ] }
+			]
+		}, {
+			telemetry: () => ({ available: true, connections: conns })
+		});
+		const view = h.loadView('connections.js');
+		const data = await view.load();
+		const root = view.render(data);
+		const dds1 = findElements(root, (c) => c.tag == 'dd').map((d) => d.textContent);
+		assert.ok(dds1.includes('LAX Pool → Auto (Best) → lax-01 Reality'), `expected mapped primary pool chain, got ${JSON.stringify(dds1)}`);
+		const rows = findElements(root, (c) => c.tag == 'tr' && String(c.attributes?.class || '').includes('steer-conn-row'));
+		rows[1].attributes.click();
+		const dds2 = findElements(root, (c) => c.tag == 'dd').map((d) => d.textContent);
+		assert.ok(dds2.includes('LAX Pool (UDP) → Auto (UDP) → lax-01 Hysteria2'), `expected mapped UDP pool chain, got ${JSON.stringify(dds2)}`);
+	}
+
 	// 5. overview.js & rules.js checks
 	{
 		const h = createHarness({
@@ -573,6 +698,106 @@ async function runTests() {
 		const ruleSec = rulesMap.sections.find((s) => s.sectiontype == 'rule' && s.type == 'GridSection');
 		const routeValues = ruleSec.options.find((o) => o.option == 'route').values.map((v) => v[1]).join(' | ');
 		assert.ok(!routeValues.includes('cfg01'), `rules.js must not leak raw route/node IDs: ${routeValues}`);
+	}
+
+	// 5b. overview.js live selector hot-switch checks
+	{
+		const selectCalls = [];
+		let currentPrimary = 'steer-route-pool-auto';
+		let currentUDP = 'steer-route-pool-udp-node-u1';
+		let telemetryFetches = 0;
+		const h = createHarness({
+			steer: [ { '.name': 'main', enabled: '1' } ],
+			node: [
+				{ '.name': 'n1', name: 'lax-01 Reality', type: 'vless', server: '1.1.1.1', server_port: '443' },
+				{ '.name': 'n2', name: 'lax-02 Reality', type: 'vless', server: '2.2.2.2', server_port: '443' },
+				{ '.name': 'u1', name: 'lax-01 Hysteria2', type: 'hysteria2', server: '3.3.3.3', server_port: '443' },
+				{ '.name': 'u2', name: 'lax-02 Hysteria2', type: 'hysteria2', server: '4.4.4.4', server_port: '443' }
+			],
+			route: [
+				{ '.name': 'direct', kind: 'direct' },
+				{ '.name': 'single_only', name: 'Single Route', kind: 'single', node: 'n1' },
+				{ '.name': 'pool', name: 'LAX Pool', kind: 'single', nodes: [ 'n1', 'n2', 'u1', 'u2' ], udp_nodes: [ 'u1', 'u2' ] }
+			]
+		}, {
+			overview_state: () => ({ active: { healthy: true } }),
+			telemetry: () => {
+				telemetryFetches++;
+				return {
+					connections: [],
+					proxies: {
+						'steer-route-single_only': { name: 'steer-route-single_only', type: 'VLESS' },
+						'steer-route-pool': {
+							name: 'steer-route-pool',
+							type: 'Selector',
+							now: currentPrimary,
+							all: [ 'steer-route-pool-node-n1', 'steer-route-pool-node-n2', 'steer-route-pool-auto' ]
+						},
+						'steer-route-pool-auto': {
+							name: 'steer-route-pool-auto',
+							type: 'URLTest',
+							now: 'steer-route-pool-node-n1',
+							all: [ 'steer-route-pool-node-n1', 'steer-route-pool-node-n2' ]
+						},
+						'steer-route-pool-udp': {
+							name: 'steer-route-pool-udp',
+							type: 'Selector',
+							now: currentUDP,
+							all: [ 'steer-route-pool-udp-node-u1', 'steer-route-pool-udp-node-u2', 'steer-route-pool-udp-auto' ]
+						}
+					}
+				};
+			},
+			select_proxy: (group, target) => {
+				selectCalls.push([ group, target ]);
+				if (target == 'steer-route-pool-node-n2') {
+					currentPrimary = target;
+					return { ok: true };
+				}
+				return { ok: false, error: 'switch rejected' };
+			}
+		});
+
+		const overviewView = h.loadView('overview.js');
+		const ovData = await overviewView.load();
+		const ovRoot = overviewView.render(ovData);
+		const selects = findElements(ovRoot, (c) => c.tag == 'select');
+		assert.equal(selects.length, 2, 'only selector groups with all.length > 1 render inline selects');
+
+		const [ primarySelect, udpSelect ] = selects;
+		assert.equal(primarySelect.value, 'steer-route-pool-auto');
+		assert.deepEqual(
+			primarySelect.children.map((o) => [ o.attributes.value, o.textContent ]),
+			[
+				[ 'steer-route-pool-node-n1', 'lax-01 Reality' ],
+				[ 'steer-route-pool-node-n2', 'lax-02 Reality' ],
+				[ 'steer-route-pool-auto', 'Auto (Best)' ]
+			]
+		);
+		assert.equal(udpSelect.value, 'steer-route-pool-udp-node-u1');
+		assert.deepEqual(
+			udpSelect.children.map((o) => [ o.attributes.value, o.textContent ]),
+			[
+				[ 'steer-route-pool-udp-node-u1', 'lax-01 Hysteria2' ],
+				[ 'steer-route-pool-udp-node-u2', 'lax-02 Hysteria2' ],
+				[ 'steer-route-pool-udp-auto', 'Auto (UDP)' ]
+			]
+		);
+
+		const fetchesBefore = telemetryFetches;
+		primarySelect.value = 'steer-route-pool-node-n2';
+		await primarySelect.attributes.change({ target: primarySelect });
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(selectCalls[0], [ 'steer-route-pool', 'steer-route-pool-node-n2' ]);
+		assert.ok(telemetryFetches > fetchesBefore, 'successful select_proxy refreshes telemetry');
+		assert.equal(primarySelect.value, 'steer-route-pool-node-n2');
+
+		// Failed select_proxy reverts selection and notifies user
+		udpSelect.value = 'steer-route-pool-udp-auto';
+		await udpSelect.attributes.change({ target: udpSelect });
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(udpSelect.value, 'steer-route-pool-udp-node-u1', 'failed select_proxy must revert to previous selection');
+		assert.equal(h.notifications.at(-1).level, 'danger');
 	}
 
 	console.log('LuCI 5-tab view syntax and contract checks passed');

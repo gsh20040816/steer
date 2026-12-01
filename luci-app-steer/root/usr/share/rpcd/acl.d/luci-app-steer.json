@@ -9,7 +9,7 @@
 		},
 		"write": {
 			"ubus": {
-				"luci.steer": [ "commit_candidate", "discard_candidate", "apply_saved", "set_enabled", "subscription_update", "subscription_clean", "subscription_node_set", "node_speedtest", "route_speedtest", "overview_probe", "node_import", "close_connection" ]
+				"luci.steer": [ "commit_candidate", "discard_candidate", "apply_saved", "set_enabled", "subscription_update", "subscription_clean", "subscription_node_set", "node_speedtest", "route_speedtest", "overview_probe", "node_import", "close_connection", "select_proxy" ]
 			},
 			"uci": [ "steer" ]
 		}

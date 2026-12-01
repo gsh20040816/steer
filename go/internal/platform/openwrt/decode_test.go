@@ -302,3 +302,39 @@ config node 'lax'
 		t.Fatalf("domain_strategy list was accepted: %v", err)
 	}
 }
+
+func TestDecodeRouteUDPNodesList(t *testing.T) {
+	config := strings.Replace(minimalConfig, "config route 'direct'", `config node 'n1'
+	option type 'socks'
+	option server '192.0.2.10'
+	option server_port '1080'
+
+config node 'n2'
+	option type 'socks'
+	option server '192.0.2.11'
+	option server_port '1080'
+
+config route 'pool'
+	option kind 'single'
+	list nodes 'n1'
+	list nodes 'n2'
+	list udp_nodes 'n1'
+	list udp_nodes 'n2'
+
+config route 'direct'`, 1)
+	intent, err := Decode(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intent.Routes) != 2 || !reflect.DeepEqual(intent.Routes[0].Nodes, []string{"n1", "n2"}) || !reflect.DeepEqual(intent.Routes[0].UDPNodes, []string{"n1", "n2"}) {
+		t.Fatalf("udp_nodes list did not survive UCI decode: %#v", intent.Routes)
+	}
+	if validation := model.Validate(intent); !validation.OK {
+		t.Fatalf("decoded udp_nodes route failed validation: %#v", validation.Errors)
+	}
+
+	asOption := strings.Replace(config, "list udp_nodes 'n1'\n\tlist udp_nodes 'n2'", "option udp_nodes 'n1'", 1)
+	if _, err := Decode(strings.NewReader(asOption)); err == nil || !strings.Contains(err.Error(), "must use list") {
+		t.Fatalf("option udp_nodes was accepted instead of list: %v", err)
+	}
+}

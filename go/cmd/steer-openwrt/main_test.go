@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -340,5 +342,67 @@ func TestSubscriptionNodeCommandsUseTheNodeStore(t *testing.T) {
 	}
 	if err := runSubscription(append([]string{"node", "--id", "feed", "--node", "feed_free", "--enabled", "yes"}, flags...)); err == nil {
 		t.Fatal("an invalid --enabled value was accepted")
+	}
+}
+
+func TestSelectProxyCommand(t *testing.T) {
+	var gotPath, gotMethod string
+	var gotBody map[string]string
+	var statusToReturn = http.StatusNoContent
+	clash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.EscapedPath()
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = nil
+		_ = json.Unmarshal(raw, &gotBody)
+		w.WriteHeader(statusToReturn)
+	}))
+	defer clash.Close()
+	addr := strings.TrimPrefix(clash.URL, "http://")
+
+	// Success outputs {"ok": true}.
+	output := captureStdout(t, func() error {
+		return runSelectProxyWithAddr([]string{"steer-route-proxy", "steer-route-proxy-auto"}, addr)
+	})
+	var okResp struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(output, &okResp); err != nil || !okResp.OK || okResp.Error != "" {
+		t.Fatalf("unexpected select-proxy success output: err=%v resp=%#v raw=%s", err, okResp, output)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/proxies/steer-route-proxy" || gotBody["name"] != "steer-route-proxy-auto" {
+		t.Fatalf("unexpected Clash request: method=%q path=%q body=%#v", gotMethod, gotPath, gotBody)
+	}
+
+	// Upstream error outputs {"ok": false, "error": "..."} and returns an error.
+	statusToReturn = http.StatusBadRequest
+	var runErr error
+	output = captureStdout(t, func() error {
+		runErr = runSelectProxyWithAddr([]string{"steer-route-proxy", "missing"}, addr)
+		return nil
+	})
+	if runErr == nil {
+		t.Fatal("expected runSelectProxyWithAddr to return an error on HTTP 400")
+	}
+	var errResp struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(output, &errResp); err != nil || errResp.OK || !strings.Contains(errResp.Error, "400") {
+		t.Fatalf("unexpected select-proxy error output: err=%v resp=%#v raw=%s", err, errResp, output)
+	}
+
+	// Invalid arg count via run([]string{"select-proxy", ...}) outputs {"ok": false, "error": "..."} and returns error.
+	var argErr error
+	output = captureStdout(t, func() error {
+		argErr = run([]string{"select-proxy", "only-group"})
+		return nil
+	})
+	if argErr == nil {
+		t.Fatal("expected error for missing target argument")
+	}
+	if err := json.Unmarshal(output, &errResp); err != nil || errResp.OK || errResp.Error == "" {
+		t.Fatalf("unexpected usage error JSON: err=%v resp=%#v raw=%s", err, errResp, output)
 	}
 }

@@ -673,11 +673,12 @@ private struct ControlResponse: Decodable {
     let payload: JSONValue?
     let validation: ValidationResult?
     let applyResult: RuntimeApplyResult?
+    let telemetry: TelemetrySnapshot?
     let errorCode: String?
     let error: String?
 
     enum CodingKeys: String, CodingKey {
-        case ok, status, saved, applied, revision, payload, validation, error
+        case ok, status, saved, applied, revision, payload, validation, telemetry, error
         case applyResult = "apply_result"
         case errorCode = "error_code"
     }
@@ -746,6 +747,89 @@ enum RuleDraftPolicy {
         pinned["default"] = .bool(true)
         for key in matchKeys { pinned.removeValue(forKey: key) }
         return pinned
+    }
+}
+
+enum RouteNodePool {
+    static let udpPreferredProtocols: Set<String> = ["hysteria2", "hysteria", "tuic", "shadowsocks"]
+
+    static func primaryNodeIDs(in object: [String: JSONValue]) -> [String] {
+        let array = (object["nodes"]?.arrayValue ?? [])
+            .compactMap(\.stringValue)
+            .filter { !$0.isEmpty }
+        if !array.isEmpty {
+            return uniquePreservingOrder(array)
+        }
+        if let single = object["node"]?.stringValue, !single.isEmpty {
+            return [single]
+        }
+        return []
+    }
+
+    static func udpNodeIDs(in object: [String: JSONValue]) -> [String] {
+        let array = (object["udp_nodes"]?.arrayValue ?? [])
+            .compactMap(\.stringValue)
+            .filter { !$0.isEmpty }
+        if !array.isEmpty {
+            return uniquePreservingOrder(array)
+        }
+        if let single = object["udp_node"]?.stringValue, !single.isEmpty {
+            return [single]
+        }
+        return []
+    }
+
+    static func shouldAutoEnableUDP(protocolType: String) -> Bool {
+        udpPreferredProtocols.contains(protocolType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    static func normalize(
+        _ object: inout [String: JSONValue],
+        primaryIDs: [String],
+        udpSelection: Set<String>,
+        externalLegacyUDPNodeID: String? = nil
+    ) {
+        let primary = uniquePreservingOrder(primaryIDs.filter { !$0.isEmpty })
+        object.removeValue(forKey: "node")
+        object.removeValue(forKey: "nodes")
+        if primary.count == 1 {
+            object["node"] = .string(primary[0])
+        } else if primary.count > 1 {
+            object["nodes"] = .array(primary.map(JSONValue.string))
+        }
+
+        let orderedPoolUDP = primary.filter { udpSelection.contains($0) }
+        object.removeValue(forKey: "udp_node")
+        object.removeValue(forKey: "udp_nodes")
+        if orderedPoolUDP.count == 1 {
+            object["udp_node"] = .string(orderedPoolUDP[0])
+        } else if orderedPoolUDP.count > 1 {
+            object["udp_nodes"] = .array(orderedPoolUDP.map(JSONValue.string))
+        } else if let legacy = externalLegacyUDPNodeID, !legacy.isEmpty, !primary.contains(legacy) {
+            object["udp_node"] = .string(legacy)
+        }
+    }
+
+    static func normalizeStoredRouteObject(_ object: inout [String: JSONValue]) {
+        guard object["kind"]?.stringValue == "single" else {
+            object.removeValue(forKey: "node")
+            object.removeValue(forKey: "nodes")
+            object.removeValue(forKey: "udp_node")
+            object.removeValue(forKey: "udp_nodes")
+            object.removeValue(forKey: "detour")
+            return
+        }
+        let primary = primaryNodeIDs(in: object)
+        let udp = udpNodeIDs(in: object)
+        let primarySet = Set(primary)
+        let poolUDPSet = Set(udp.filter { primarySet.contains($0) })
+        let legacyExternal = poolUDPSet.isEmpty ? udp.first(where: { !primarySet.contains($0) }) : nil
+        normalize(&object, primaryIDs: primary, udpSelection: poolUDPSet, externalLegacyUDPNodeID: legacyExternal)
+    }
+
+    private static func uniquePreservingOrder(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0).inserted }
     }
 }
 
@@ -1140,6 +1224,48 @@ struct HelperBackendClient: BackendClient {
             throw BackendClientError.processFailed(response.error ?? "状态获取失败")
         }
         return try JSONDecoder().decode(OverviewLifecycleState.self, from: JSONEncoder().encode(payload))
+    }
+
+    static func fetchTelemetry() async throws -> TelemetrySnapshot {
+        let response = try await runTelemetryControl(["telemetry"])
+        guard response.ok, let telemetry = response.telemetry else {
+            throw BackendClientError.processFailed(response.error ?? "遥测数据获取失败")
+        }
+        return telemetry
+    }
+
+    static func closeTelemetryConnection(id: String?) async throws {
+        var arguments = ["close-connection"]
+        if let id = id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            arguments += ["--connection-id", id]
+        }
+        let response = try await runTelemetryControl(arguments)
+        guard response.ok else {
+            throw BackendClientError.processFailed(response.error ?? "断开连接失败")
+        }
+    }
+
+    static func selectTelemetryProxy(group: String, target: String) async throws {
+        let cleanGroup = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanGroup.isEmpty, !cleanTarget.isEmpty else {
+            throw BackendClientError.processFailed("目标分组或节点不能为空")
+        }
+        let response = try await runTelemetryControl([
+            "select-proxy", "--group", cleanGroup, "--target", cleanTarget,
+        ])
+        guard response.ok else {
+            throw BackendClientError.processFailed(response.error ?? "切换出口节点失败")
+        }
+    }
+
+    private static func runTelemetryControl(_ arguments: [String]) async throws -> ControlResponse {
+        let helper = URL(fileURLWithPath: installedHelperPath)
+        guard FileManager.default.isExecutableFile(atPath: helper.path) else {
+            throw BackendClientError.helperUnavailable
+        }
+        let result = try await execute(helper, ["control", "--operation"] + arguments)
+        return try decodeControlResponse(result)
     }
 
     func logs() async throws -> String {
@@ -2026,6 +2152,97 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private enum RouteCompilerTag {
+        case primary(routeID: String)
+        case auto(routeID: String)
+        case udp(routeID: String)
+        case udpAuto(routeID: String)
+        case member(routeID: String, nodeID: String, isUDP: Bool)
+    }
+
+    private func parseRouteCompilerTag(_ rest: String, knownRouteIDs: [String]) -> RouteCompilerTag {
+        let sortedKnownIDs = knownRouteIDs.sorted { $0.count > $1.count }
+        for routeID in sortedKnownIDs {
+            if rest == routeID { return .primary(routeID: routeID) }
+            if rest == "\(routeID)-udp-auto" { return .udpAuto(routeID: routeID) }
+            if rest == "\(routeID)-auto" { return .auto(routeID: routeID) }
+            if rest == "\(routeID)-udp" { return .udp(routeID: routeID) }
+            if rest.hasPrefix("\(routeID)-udp-node-") {
+                let nodeID = String(rest.dropFirst("\(routeID)-udp-node-".count))
+                return .member(routeID: routeID, nodeID: nodeID, isUDP: true)
+            }
+            if rest.hasPrefix("\(routeID)-node-") {
+                let nodeID = String(rest.dropFirst("\(routeID)-node-".count))
+                return .member(routeID: routeID, nodeID: nodeID, isUDP: false)
+            }
+        }
+        if rest.hasSuffix("-udp-auto") {
+            return .udpAuto(routeID: String(rest.dropLast("-udp-auto".count)))
+        }
+        if rest.hasSuffix("-auto") {
+            return .auto(routeID: String(rest.dropLast("-auto".count)))
+        }
+        if let udpNodeRange = rest.range(of: "-udp-node-") {
+            return .member(
+                routeID: String(rest[..<udpNodeRange.lowerBound]),
+                nodeID: String(rest[udpNodeRange.upperBound...]),
+                isUDP: true
+            )
+        }
+        if let nodeRange = rest.range(of: "-node-") {
+            return .member(
+                routeID: String(rest[..<nodeRange.lowerBound]),
+                nodeID: String(rest[nodeRange.upperBound...]),
+                isUDP: false
+            )
+        }
+        if rest.hasSuffix("-udp") {
+            return .udp(routeID: String(rest.dropLast("-udp".count)))
+        }
+        return .primary(routeID: rest)
+    }
+
+    private func lookupNodeNameInDraftOrSubscription(id: String, root: [String: JSONValue]?) -> String? {
+        if let items = root?["nodes"]?.arrayValue {
+            for item in items {
+                guard let obj = item.objectValue, obj["id"]?.stringValue == id else { continue }
+                if let name = obj["name"]?.stringValue, !name.isEmpty { return name }
+                let kind = obj["type"]?.stringValue ?? ""
+                return draftItemFallbackTitle(key: "nodes", kind: kind)
+            }
+        }
+        for sub in subscriptionNodeInventory.subscriptions {
+            for node in sub.nodes where node.id == id {
+                if let name = node.object["name"]?.stringValue, !name.isEmpty { return name }
+                return "未命名节点"
+            }
+        }
+        return nil
+    }
+
+    func nodeDisplayTitle(forID identifier: String) -> String {
+        referencedTitle(key: "nodes", identifier: identifier)
+    }
+
+    func displayMemberName(forSelectorMemberTag raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        guard trimmed.hasPrefix("steer-route-") else {
+            return displayName(forCompilerTag: trimmed)
+        }
+        let root = parseDraft()?.objectValue
+        let knownRouteIDs = (root?["routes"]?.arrayValue ?? []).compactMap { $0.objectValue?["id"]?.stringValue }
+        let rest = String(trimmed.dropFirst("steer-route-".count))
+        switch parseRouteCompilerTag(rest, knownRouteIDs: knownRouteIDs) {
+        case .auto, .udpAuto:
+            return "自动选优"
+        case let .member(_, nodeID, _):
+            return lookupNodeNameInDraftOrSubscription(id: nodeID, root: root) ?? "未命名节点"
+        case .primary, .udp:
+            return displayName(forCompilerTag: trimmed)
+        }
+    }
+
     func displayName(forCompilerTag raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -2058,14 +2275,7 @@ final class AppModel: ObservableObject {
             return nil
         }
         func lookupNodeName(id: String) -> String? {
-            if let manual = lookupName(collection: "nodes", id: id) { return manual }
-            for sub in subscriptionNodeInventory.subscriptions {
-                for node in sub.nodes where node.id == id {
-                    if let name = node.object["name"]?.stringValue, !name.isEmpty { return name }
-                    return "未命名节点"
-                }
-            }
-            return nil
+            lookupNodeNameInDraftOrSubscription(id: id, root: root)
         }
         func lookupRouteName(id: String) -> String {
             if let found = lookupName(collection: "routes", id: id) { return found }
@@ -2075,20 +2285,22 @@ final class AppModel: ObservableObject {
         }
 
         if trimmed.hasPrefix("steer-route-") {
+            let knownRouteIDs = (root?["routes"]?.arrayValue ?? []).compactMap { $0.objectValue?["id"]?.stringValue }
             let rest = String(trimmed.dropFirst("steer-route-".count))
-            if let nodeRange = rest.range(of: "-node-") {
-                let routeID = String(rest[..<nodeRange.lowerBound])
-                let nodeID = String(rest[nodeRange.upperBound...])
+            switch parseRouteCompilerTag(rest, knownRouteIDs: knownRouteIDs) {
+            case .auto:
+                return "自动选优"
+            case .udpAuto:
+                return "自动选优 (UDP)"
+            case let .member(routeID, nodeID, isUDP):
                 let rName = lookupRouteName(id: routeID)
                 let nName = lookupNodeName(id: nodeID) ?? "未命名节点"
-                return "\(rName) / \(nName)"
+                return isUDP ? "\(rName) / \(nName) (UDP)" : "\(rName) / \(nName)"
+            case let .udp(routeID):
+                return "\(lookupRouteName(id: routeID)) (UDP)"
+            case let .primary(routeID):
+                return lookupRouteName(id: routeID)
             }
-            if rest.hasSuffix("-udp") {
-                let routeID = String(rest.dropLast(4))
-                let rName = lookupRouteName(id: routeID)
-                return "\(rName) (UDP)"
-            }
-            return lookupRouteName(id: rest)
         }
         if trimmed.hasPrefix("steer-node-") {
             let id = String(trimmed.dropFirst("steer-node-".count))
@@ -3138,8 +3350,11 @@ final class AppModel: ObservableObject {
             guard let route = routes[current] else { return "路由不存在" }
             guard route["kind"]?.stringValue == "single" else { return "前置路由不是单节点路由" }
             guard route["enabled"]?.boolValue ?? true else { return "前置路由已停用" }
-            let node = route["node"]?.stringValue ?? ""
-            guard nodes.contains(node) else { return "路由节点缺失或已停用" }
+            let primary = RouteNodePool.primaryNodeIDs(in: route)
+            let udp = RouteNodePool.udpNodeIDs(in: route)
+            guard !primary.isEmpty,
+                  primary.allSatisfy(nodes.contains),
+                  udp.allSatisfy(nodes.contains) else { return "路由节点缺失或已停用" }
             current = route["detour"]?.stringValue ?? ""
         }
         return nil
@@ -3775,12 +3990,22 @@ final class AppModel: ObservableObject {
             if kind == "wireguard" { return referencedTitle(key:"wireguard_tunnels", identifier:object["tunnel"]?.stringValue) }
             if kind == "direct" { return "系统直连" }
             if kind == "block" { return "拒绝连接" }
-            let node = referencedTitle(key: "nodes", identifier: object["node"]?.stringValue)
-            let udpNode = referencedTitle(key: "nodes", identifier: object["udp_node"]?.stringValue)
+            let primaryIDs = RouteNodePool.primaryNodeIDs(in: object)
+            let udpIDs = RouteNodePool.udpNodeIDs(in: object)
             let detour = referencedTitle(key: "routes", identifier: object["detour"]?.stringValue)
-            let primary = node.isEmpty ? "未选择节点" : node
+            let primary: String
+            if primaryIDs.isEmpty {
+                primary = "未选择节点"
+            } else {
+                let first = referencedTitle(key: "nodes", identifier: primaryIDs[0])
+                primary = primaryIDs.count == 1 ? first : "\(first) +\(primaryIDs.count - 1)"
+            }
             var summary = detour.isEmpty ? primary : "\(detour) → \(primary)"
-            if !udpNode.isEmpty { summary += " · UDP \(udpNode)" }
+            if !udpIDs.isEmpty {
+                let firstUDP = referencedTitle(key: "nodes", identifier: udpIDs[0])
+                let udpSummary = udpIDs.count == 1 ? firstUDP : "\(firstUDP) +\(udpIDs.count - 1)"
+                summary += " · UDP \(udpSummary)"
+            }
             return summary
         }
         if key == "rules" {

@@ -3,6 +3,8 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,5 +56,55 @@ func TestParseNFTBypassCounters(t *testing.T) {
 	stat := parseNFTBypassCounters(raw)
 	if !stat.Available || stat.Packets != 110 || stat.Bytes != 54000 {
 		t.Fatalf("unexpected nft bypass counters: %+v", stat)
+	}
+}
+
+func TestSelectProxy(t *testing.T) {
+	var (
+		gotMethod      string
+		gotEscapedPath string
+		gotContentType string
+		gotBody        map[string]string
+		statusToReturn = http.StatusNoContent
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotEscapedPath = r.URL.EscapedPath()
+		gotContentType = r.Header.Get("Content-Type")
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = nil
+		_ = json.Unmarshal(raw, &gotBody)
+		w.WriteHeader(statusToReturn)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	// Empty groupTag or targetTag is rejected before issuing any HTTP request.
+	if err := SelectProxy(context.Background(), addr, "", "steer-route-proxy-auto"); err == nil {
+		t.Fatal("expected error for empty groupTag")
+	}
+	if err := SelectProxy(context.Background(), addr, "steer-route-proxy", "  "); err == nil {
+		t.Fatal("expected error for empty targetTag")
+	}
+	if gotMethod != "" {
+		t.Fatalf("validation failure should not hit server, got %s %s", gotMethod, gotEscapedPath)
+	}
+
+	// Valid request escapes groupTag and sends JSON body {"name": targetTag}.
+	if err := SelectProxy(context.Background(), addr, "steer/route group", "steer-route-proxy-auto"); err != nil {
+		t.Fatalf("SelectProxy failed: %v", err)
+	}
+	if gotMethod != http.MethodPut || gotEscapedPath != "/proxies/steer%2Froute%20group" {
+		t.Fatalf("unexpected request: method=%q path=%q", gotMethod, gotEscapedPath)
+	}
+	if gotContentType != "application/json" || gotBody["name"] != "steer-route-proxy-auto" {
+		t.Fatalf("unexpected payload: content-type=%q body=%#v", gotContentType, gotBody)
+	}
+
+	// Non-2xx returns an error.
+	statusToReturn = http.StatusBadRequest
+	if err := SelectProxy(context.Background(), addr, "steer-route-proxy", "missing"); err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatalf("expected HTTP 400 error, got %v", err)
 	}
 }

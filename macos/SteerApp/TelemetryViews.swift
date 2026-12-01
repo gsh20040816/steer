@@ -22,6 +22,158 @@ struct LiveConnectionItem: Identifiable, Hashable {
     }
 }
 
+struct TelemetryProxyInfo: Decodable, Hashable, Sendable {
+    let name: String
+    let type: String
+    let now: String
+    let all: [String]
+    let delayMS: Int
+
+    enum CodingKeys: String, CodingKey {
+        case name, type, now, all
+        case delayMS = "delay_ms"
+    }
+
+    init(
+        name: String = "",
+        type: String = "",
+        now: String = "",
+        all: [String] = [],
+        delayMS: Int = 0
+    ) {
+        self.name = name
+        self.type = type
+        self.now = now
+        self.all = all
+        self.delayMS = delayMS
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        type = try container.decodeIfPresent(String.self, forKey: .type) ?? ""
+        now = try container.decodeIfPresent(String.self, forKey: .now) ?? ""
+        all = try container.decodeIfPresent([String].self, forKey: .all) ?? []
+        delayMS = try container.decodeIfPresent(Int.self, forKey: .delayMS) ?? 0
+    }
+}
+
+struct TelemetrySnapshot: Decodable, Sendable {
+    let available: Bool
+    let downloadTotal: UInt64
+    let uploadTotal: UInt64
+    let connections: [RawConnection]
+    let proxies: [String: TelemetryProxyInfo]
+
+    struct RawConnection: Decodable, Sendable {
+        let id: String
+        let host: String
+        let destinationIP: String
+        let destinationPort: String
+        let sourceIP: String
+        let network: String
+        let rule: String
+        let rulePayload: String
+        let chains: [String]
+        let upload: UInt64
+        let download: UInt64
+        let start: String
+
+        enum CodingKeys: String, CodingKey {
+            case id, host, network, rule, chains, upload, download, start
+            case destinationIP = "destination_ip"
+            case destinationPort = "destination_port"
+            case sourceIP = "source_ip"
+            case rulePayload = "rule_payload"
+        }
+
+        init(
+            id: String,
+            host: String = "",
+            destinationIP: String = "",
+            destinationPort: String = "",
+            sourceIP: String = "",
+            network: String = "",
+            rule: String = "",
+            rulePayload: String = "",
+            chains: [String] = [],
+            upload: UInt64 = 0,
+            download: UInt64 = 0,
+            start: String = ""
+        ) {
+            self.id = id
+            self.host = host
+            self.destinationIP = destinationIP
+            self.destinationPort = destinationPort
+            self.sourceIP = sourceIP
+            self.network = network
+            self.rule = rule
+            self.rulePayload = rulePayload
+            self.chains = chains
+            self.upload = upload
+            self.download = download
+            self.start = start
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            host = try container.decodeIfPresent(String.self, forKey: .host) ?? ""
+            destinationIP = try container.decodeIfPresent(String.self, forKey: .destinationIP) ?? ""
+            destinationPort = try container.decodeIfPresent(String.self, forKey: .destinationPort) ?? ""
+            sourceIP = try container.decodeIfPresent(String.self, forKey: .sourceIP) ?? ""
+            network = try container.decodeIfPresent(String.self, forKey: .network) ?? ""
+            rule = try container.decodeIfPresent(String.self, forKey: .rule) ?? ""
+            rulePayload = try container.decodeIfPresent(String.self, forKey: .rulePayload) ?? ""
+            chains = try container.decodeIfPresent([String].self, forKey: .chains) ?? []
+            upload = try container.decodeIfPresent(UInt64.self, forKey: .upload) ?? 0
+            download = try container.decodeIfPresent(UInt64.self, forKey: .download) ?? 0
+            start = try container.decodeIfPresent(String.self, forKey: .start) ?? ""
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available, connections, proxies
+        case downloadTotal = "download_total"
+        case uploadTotal = "upload_total"
+    }
+
+    init(
+        available: Bool,
+        downloadTotal: UInt64 = 0,
+        uploadTotal: UInt64 = 0,
+        connections: [RawConnection] = [],
+        proxies: [String: TelemetryProxyInfo] = [:]
+    ) {
+        self.available = available
+        self.downloadTotal = downloadTotal
+        self.uploadTotal = uploadTotal
+        self.connections = connections
+        self.proxies = proxies
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        available = try container.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        downloadTotal = try container.decodeIfPresent(UInt64.self, forKey: .downloadTotal) ?? 0
+        uploadTotal = try container.decodeIfPresent(UInt64.self, forKey: .uploadTotal) ?? 0
+        connections = try container.decodeIfPresent([RawConnection].self, forKey: .connections) ?? []
+        proxies = try container.decodeIfPresent([String: TelemetryProxyInfo].self, forKey: .proxies) ?? [:]
+    }
+}
+
+struct TelemetryBackendClient: Sendable {
+    let fetchTelemetry: @Sendable () async throws -> TelemetrySnapshot
+    let closeConnection: @Sendable (String?) async throws -> Void
+    let selectProxy: @Sendable (String, String) async throws -> Void
+
+    static let live = TelemetryBackendClient(
+        fetchTelemetry: { try await HelperBackendClient.fetchTelemetry() },
+        closeConnection: { try await HelperBackendClient.closeTelemetryConnection(id: $0) },
+        selectProxy: { try await HelperBackendClient.selectTelemetryProxy(group: $0, target: $1) }
+    )
+}
+
 @MainActor
 final class TelemetryMonitor: ObservableObject {
     static let shared = TelemetryMonitor()
@@ -34,36 +186,55 @@ final class TelemetryMonitor: ObservableObject {
     @Published var downHistoryKBps: [Double] = Array(repeating: 0, count: 30)
     @Published var upHistoryKBps: [Double] = Array(repeating: 0, count: 30)
     @Published var connections: [LiveConnectionItem] = []
+    @Published var proxies: [String: TelemetryProxyInfo] = [:]
 
     private var timer: Timer?
     private var prevDown: UInt64?
     private var prevUp: UInt64?
-    private let clashBaseURL = URL(string: "http://127.0.0.1:9099")!
+    private var prevPollTime: Date?
+    private var pollSequence: UInt64 = 0
+    private var isTimerPollInFlight = false
+    private var activeSelectCount = 0
+    private let client: TelemetryBackendClient
+
+    init(client: TelemetryBackendClient = .live) {
+        self.client = client
+    }
 
     func start() {
         guard timer == nil else { return }
         poll()
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.poll()
+                guard let self, !self.isTimerPollInFlight, self.activeSelectCount == 0 else { return }
+                self.poll(isTimerTick: true)
             }
         }
     }
 
     func poll() {
-        let url = clashBaseURL.appendingPathComponent("connections")
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 1.5
-        Task {
+        poll(isTimerTick: false)
+    }
+
+    private func poll(isTimerTick: Bool) {
+        pollSequence &+= 1
+        let sequence = pollSequence
+        if isTimerTick { isTimerPollInFlight = true }
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if isTimerTick { self.isTimerPollInFlight = false }
+            }
             do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+                let snapshot = try await self.client.fetchTelemetry()
+                guard sequence == self.pollSequence, self.activeSelectCount == 0 else { return }
+                if snapshot.available {
+                    self.apply(snapshot)
+                } else {
                     self.resetUnavailableState()
-                    return
                 }
-                let decoded = try JSONDecoder().decode(ClashConnectionsPayload.self, from: data)
-                self.apply(decoded)
             } catch {
+                guard sequence == self.pollSequence, self.activeSelectCount == 0 else { return }
                 self.resetUnavailableState()
             }
         }
@@ -74,86 +245,86 @@ final class TelemetryMonitor: ObservableObject {
         downRateBps = 0
         upRateBps = 0
         connections = []
+        proxies = [:]
         prevDown = nil
         prevUp = nil
+        prevPollTime = nil
     }
 
     func closeConnection(id: String?) {
-        let target: URL
-        if let id, !id.isEmpty {
-            target = clashBaseURL.appendingPathComponent("connections").appendingPathComponent(id)
-        } else {
-            target = clashBaseURL.appendingPathComponent("connections")
-        }
-        var req = URLRequest(url: target)
-        req.httpMethod = "DELETE"
-        req.timeoutInterval = 2.0
-        Task {
-            _ = try? await URLSession.shared.data(for: req)
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.client.closeConnection(id)
             self.poll()
         }
     }
 
-    private func apply(_ payload: ClashConnectionsPayload) {
+    func selectProxy(group: String, target: String) {
+        let cleanGroup = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanGroup.isEmpty, !cleanTarget.isEmpty else { return }
+
+        pollSequence &+= 1
+        if let existing = proxies[cleanGroup], existing.now != cleanTarget {
+            proxies[cleanGroup] = TelemetryProxyInfo(
+                name: existing.name,
+                type: existing.type,
+                now: cleanTarget,
+                all: existing.all,
+                delayMS: existing.delayMS
+            )
+        }
+        activeSelectCount += 1
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.client.selectProxy(cleanGroup, cleanTarget)
+            self.activeSelectCount = max(0, self.activeSelectCount - 1)
+            if self.activeSelectCount == 0 {
+                self.poll()
+            }
+        }
+    }
+
+    private func apply(_ payload: TelemetrySnapshot) {
         available = true
+        let now = Date()
+        let interval = prevPollTime.map { max(0.5, now.timeIntervalSince($0)) } ?? 2.0
         if let pd = prevDown, let pu = prevUp,
            payload.downloadTotal >= pd, payload.uploadTotal >= pu {
-            downRateBps = Double(payload.downloadTotal - pd) / 2.0
-            upRateBps = Double(payload.uploadTotal - pu) / 2.0
+            downRateBps = Double(payload.downloadTotal - pd) / interval
+            upRateBps = Double(payload.uploadTotal - pu) / interval
         } else {
             downRateBps = 0
             upRateBps = 0
         }
         prevDown = payload.downloadTotal
         prevUp = payload.uploadTotal
+        prevPollTime = now
         downloadTotal = payload.downloadTotal
         uploadTotal = payload.uploadTotal
+        proxies = payload.proxies
 
         downHistoryKBps.removeFirst()
         downHistoryKBps.append(downRateBps / 1024.0)
         upHistoryKBps.removeFirst()
         upHistoryKBps.append(upRateBps / 1024.0)
 
-        connections = (payload.connections ?? []).map { raw in
+        connections = payload.connections.map { raw in
             LiveConnectionItem(
                 id: raw.id,
-                host: raw.metadata.host ?? "",
-                destinationIP: raw.metadata.destinationIP ?? "",
-                destinationPort: raw.metadata.destinationPort ?? "",
-                sourceIP: raw.metadata.sourceIP ?? "",
-                network: (raw.metadata.network ?? "").uppercased(),
-                rule: raw.rule ?? "",
-                rulePayload: raw.rulePayload ?? "",
-                chains: raw.chains ?? [],
+                host: raw.host,
+                destinationIP: raw.destinationIP,
+                destinationPort: raw.destinationPort,
+                sourceIP: raw.sourceIP,
+                network: raw.network.uppercased(),
+                rule: raw.rule,
+                rulePayload: raw.rulePayload,
+                chains: raw.chains,
                 download: raw.download,
                 upload: raw.upload,
-                start: raw.start ?? ""
+                start: raw.start
             )
         }
-    }
-}
-
-private struct ClashConnectionsPayload: Decodable {
-    let downloadTotal: UInt64
-    let uploadTotal: UInt64
-    let connections: [RawConn]?
-
-    struct RawConn: Decodable {
-        let id: String
-        let metadata: Meta
-        let upload: UInt64
-        let download: UInt64
-        let start: String?
-        let chains: [String]?
-        let rule: String?
-        let rulePayload: String?
-    }
-    struct Meta: Decodable {
-        let network: String?
-        let sourceIP: String?
-        let destinationIP: String?
-        let destinationPort: String?
-        let host: String?
     }
 }
 

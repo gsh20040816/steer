@@ -545,16 +545,36 @@ private struct RouteDraftForm: View {
     private var kind: String { draftString(object, "kind") }
     private var isSystemRoute: Bool { ["direct", "block"].contains(originalKind) }
     private var routeID: String { draftString(object, "id") }
-    private var selectedNodeID: String { draftString(object, "node") }
-    private var selectedUDPNodeID: String { draftString(object, "udp_node") }
+    private var primaryNodeIDs: [String] { RouteNodePool.primaryNodeIDs(in: object) }
+    private var udpNodeIDs: [String] { RouteNodePool.udpNodeIDs(in: object) }
+    private var poolUDPSet: Set<String> {
+        let primary = Set(primaryNodeIDs)
+        return Set(udpNodeIDs.filter { primary.contains($0) })
+    }
+    private var legacyExternalUDPNodeID: String {
+        guard poolUDPSet.isEmpty else { return "" }
+        let primary = Set(primaryNodeIDs)
+        return udpNodeIDs.first(where: { !primary.contains($0) }) ?? ""
+    }
     private var selectedDetourID: String { draftString(object, "detour") }
     private var selectableNodeGroups: [(id: String, title: String, items: [DraftItem])] {
         model.routeNodeCandidateGroups
     }
+    private var addableNodeGroups: [(id: String, title: String, items: [DraftItem])] {
+        let selected = Set(primaryNodeIDs)
+        return selectableNodeGroups.compactMap { group in
+            let available = group.items.filter { !selected.contains($0.identifier) }
+            return available.isEmpty ? nil : (id: group.id, title: group.title, items: available)
+        }
+    }
     private var selectableDetours: [DraftItem] { model.routeDetourCandidates(editingRouteID: routeID) }
 
+    private func nodeItem(for identifier: String) -> DraftItem? {
+        model.nodeItems.first(where: { $0.identifier == identifier })
+    }
+
     private func nodeLabel(_ identifier: String) -> String {
-        guard let item = model.nodeItems.first(where: { $0.identifier == identifier }) else {
+        guard let item = nodeItem(for: identifier) else {
             return "未知节点"
         }
         return model.draftReferenceLabel(item, in: "nodes")
@@ -570,6 +590,17 @@ private struct RouteDraftForm: View {
     private var selectedTunnelID: String { draftString(object, "tunnel") }
     private var enabledTunnels: [DraftItem] {
         model.draftItems(for: "wireguard_tunnels").filter(\.enabled)
+    }
+
+    private var poolSummaryText: String {
+        if primaryNodeIDs.isEmpty { return "未选节点" }
+        if !poolUDPSet.isEmpty {
+            return "已选 \(primaryNodeIDs.count) 个节点 · UDP \(poolUDPSet.count) 个"
+        }
+        if !legacyExternalUDPNodeID.isEmpty {
+            return "已选 \(primaryNodeIDs.count) 个节点 · 独立 UDP 1 个"
+        }
+        return "已选 \(primaryNodeIDs.count) 个节点"
     }
 
     var body: some View {
@@ -616,51 +647,52 @@ private struct RouteDraftForm: View {
             }
         }
         if kind == "single" {
+            Section {
+                if primaryNodeIDs.isEmpty {
+                    Label("尚未选择候选节点，请至少添加一个节点。", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                } else {
+                    ForEach(Array(primaryNodeIDs.enumerated()), id: \.element) { index, nodeID in
+                        candidateNodeRow(index: index, nodeID: nodeID, total: primaryNodeIDs.count)
+                    }
+                }
+
+                HStack {
+                    Menu {
+                        ForEach(addableNodeGroups, id: \.id) { group in
+                            Section(group.title) {
+                                ForEach(group.items) { item in
+                                    Button {
+                                        addCandidateNode(item)
+                                    } label: {
+                                        let proto = item.kind.isEmpty ? "" : " (\(item.kind.uppercased()))"
+                                        Text("\(model.draftReferenceLabel(item, in: "nodes"))\(proto)")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("添加节点", systemImage: "plus.circle.fill")
+                    }
+                    .disabled(addableNodeGroups.isEmpty)
+
+                    Spacer()
+
+                    Text(poolSummaryText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !legacyExternalUDPNodeID.isEmpty {
+                    legacyExternalUDPRow
+                }
+            } header: {
+                Text("候选节点池")
+            } footer: {
+                Text("按从上到下的优先顺序展示；包含 2 个及以上节点时支持实时热切换与「自动选优」；勾选 UDP 的节点将作为独立 UDP 节点池（未勾选时 UDP 默认跟随主节点）。")
+            }
+
             Section("出口关系") {
-                Picker("节点", selection: stringBinding($object, "node", required: true)) {
-                    Text("请选择节点").tag("")
-                    ForEach(selectableNodeGroups, id: \.id) { group in
-                        Section(group.title) {
-                            ForEach(group.items) { item in
-                                Text(model.draftReferenceLabel(item, in: "nodes")).tag(item.identifier)
-                            }
-                        }
-                    }
-                    if !selectedNodeID.isEmpty,
-                       !selectableNodeGroups.contains(where: { group in
-                           group.items.contains { $0.identifier == selectedNodeID }
-                       }) {
-                        Text("\(nodeLabel(selectedNodeID)) · \(model.nodeReferenceProblem(selectedNodeID) ?? "无效")")
-                            .foregroundStyle(.red)
-                            .tag(selectedNodeID)
-                    }
-                }
-                if let problem = model.nodeReferenceProblem(selectedNodeID), !selectedNodeID.isEmpty {
-                    Label("当前节点：\(problem)", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                }
-                Picker("UDP 独立节点", selection: stringBinding($object, "udp_node")) {
-                    Text("同主节点（默认）").tag("")
-                    ForEach(selectableNodeGroups, id: \.id) { group in
-                        Section(group.title) {
-                            ForEach(group.items) { item in
-                                Text(model.draftReferenceLabel(item, in: "nodes")).tag(item.identifier)
-                            }
-                        }
-                    }
-                    if !selectedUDPNodeID.isEmpty,
-                       !selectableNodeGroups.contains(where: { group in
-                           group.items.contains { $0.identifier == selectedUDPNodeID }
-                       }) {
-                        Text("\(nodeLabel(selectedUDPNodeID)) · \(model.nodeReferenceProblem(selectedUDPNodeID) ?? "无效")")
-                            .foregroundStyle(.red)
-                            .tag(selectedUDPNodeID)
-                    }
-                }
-                if let problem = model.nodeReferenceProblem(selectedUDPNodeID), !selectedUDPNodeID.isEmpty {
-                    Label("UDP 节点：\(problem)", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                }
                 Picker("前置路由", selection: stringBinding($object, "detour")) {
                     Text("直连（无前置）").tag("")
                     ForEach(selectableDetours) { item in
@@ -682,6 +714,240 @@ private struct RouteDraftForm: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    @ViewBuilder
+    private func candidateNodeRow(index: Int, nodeID: String, total: Int) -> some View {
+        let item = nodeItem(for: nodeID)
+        let problem = model.nodeReferenceProblem(nodeID)
+        HStack(spacing: 10) {
+            Text("\(index + 1).")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 22, alignment: .trailing)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(nodeLabel(nodeID))
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                    if let proto = item?.kind, !proto.isEmpty {
+                        Text(proto.uppercased())
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Spacer()
+
+            Toggle("UDP", isOn: udpToggleBinding(for: nodeID))
+                .toggleStyle(.checkbox)
+                .help("将该节点加入此路由的独立 UDP 节点池")
+
+            HStack(spacing: 4) {
+                Button {
+                    moveCandidateNode(at: index, offset: -1)
+                } label: {
+                    Image(systemName: "arrow.up")
+                }
+                .buttonStyle(.borderless)
+                .disabled(index == 0)
+                .help("上移")
+
+                Button {
+                    moveCandidateNode(at: index, offset: 1)
+                } label: {
+                    Image(systemName: "arrow.down")
+                }
+                .buttonStyle(.borderless)
+                .disabled(index + 1 >= total)
+                .help("下移")
+
+                Button(role: .destructive) {
+                    removeCandidateNode(at: index)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("移除")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var legacyExternalUDPRow: some View {
+        let legacyID = legacyExternalUDPNodeID
+        let legacyProblem = model.nodeReferenceProblem(legacyID)
+        let canJoinPool = nodeItem(for: legacyID)?.enabled == true && !primaryNodeIDs.contains(legacyID)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Picker("独立 UDP 节点（旧版）", selection: legacyUDPNodeBinding) {
+                    Text("同主节点（清除）").tag("")
+                    ForEach(selectableNodeGroups, id: \.id) { group in
+                        Section(group.title) {
+                            ForEach(group.items) { item in
+                                Text(model.draftReferenceLabel(item, in: "nodes")).tag(item.identifier)
+                            }
+                        }
+                    }
+                    if !legacyID.isEmpty,
+                       !selectableNodeGroups.contains(where: { group in
+                           group.items.contains { $0.identifier == legacyID }
+                       }) {
+                        Text("\(nodeLabel(legacyID)) · \(legacyProblem ?? "无效")")
+                            .foregroundStyle(.red)
+                            .tag(legacyID)
+                    }
+                }
+                if canJoinPool {
+                    Button("加入节点池") {
+                        promoteLegacyUDPNode(legacyID)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("将此节点加入主候选节点池并启用其 UDP 开关")
+                }
+            }
+            if let legacyProblem {
+                Label("UDP 节点：\(legacyProblem)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            } else {
+                Text("当前路由使用池外的旧版独立 UDP 节点；可继续保留、切换、清除或加入上方候选池。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var legacyUDPNodeBinding: Binding<String> {
+        Binding(
+            get: { legacyExternalUDPNodeID },
+            set: { newValue in
+                var updated = object
+                if newValue.isEmpty {
+                    RouteNodePool.normalize(
+                        &updated,
+                        primaryIDs: primaryNodeIDs,
+                        udpSelection: poolUDPSet,
+                        externalLegacyUDPNodeID: nil
+                    )
+                } else if primaryNodeIDs.contains(newValue) {
+                    RouteNodePool.normalize(
+                        &updated,
+                        primaryIDs: primaryNodeIDs,
+                        udpSelection: [newValue],
+                        externalLegacyUDPNodeID: nil
+                    )
+                } else {
+                    RouteNodePool.normalize(
+                        &updated,
+                        primaryIDs: primaryNodeIDs,
+                        udpSelection: [],
+                        externalLegacyUDPNodeID: newValue
+                    )
+                }
+                object = updated
+            }
+        )
+    }
+
+    private func addCandidateNode(_ item: DraftItem) {
+        var nextPrimary = primaryNodeIDs
+        guard !nextPrimary.contains(item.identifier) else { return }
+        nextPrimary.append(item.identifier)
+        var nextUDP = poolUDPSet
+        let promoteLegacy = item.identifier == legacyExternalUDPNodeID
+        if promoteLegacy || (legacyExternalUDPNodeID.isEmpty && RouteNodePool.shouldAutoEnableUDP(protocolType: item.kind)) {
+            nextUDP.insert(item.identifier)
+        }
+        var updated = object
+        RouteNodePool.normalize(
+            &updated,
+            primaryIDs: nextPrimary,
+            udpSelection: nextUDP,
+            externalLegacyUDPNodeID: (nextUDP.isEmpty && !promoteLegacy) ? legacyExternalUDPNodeID : nil
+        )
+        object = updated
+    }
+
+    private func promoteLegacyUDPNode(_ nodeID: String) {
+        var nextPrimary = primaryNodeIDs
+        if !nextPrimary.contains(nodeID) {
+            nextPrimary.append(nodeID)
+        }
+        var nextUDP = poolUDPSet
+        nextUDP.insert(nodeID)
+        var updated = object
+        RouteNodePool.normalize(
+            &updated,
+            primaryIDs: nextPrimary,
+            udpSelection: nextUDP,
+            externalLegacyUDPNodeID: nil
+        )
+        object = updated
+    }
+
+    private func moveCandidateNode(at index: Int, offset: Int) {
+        let destination = index + offset
+        guard primaryNodeIDs.indices.contains(index), primaryNodeIDs.indices.contains(destination) else { return }
+        var nextPrimary = primaryNodeIDs
+        nextPrimary.swapAt(index, destination)
+        var updated = object
+        RouteNodePool.normalize(
+            &updated,
+            primaryIDs: nextPrimary,
+            udpSelection: poolUDPSet,
+            externalLegacyUDPNodeID: poolUDPSet.isEmpty ? legacyExternalUDPNodeID : nil
+        )
+        object = updated
+    }
+
+    private func removeCandidateNode(at index: Int) {
+        guard primaryNodeIDs.indices.contains(index) else { return }
+        var nextPrimary = primaryNodeIDs
+        let removed = nextPrimary.remove(at: index)
+        var nextUDP = poolUDPSet
+        nextUDP.remove(removed)
+        var updated = object
+        RouteNodePool.normalize(
+            &updated,
+            primaryIDs: nextPrimary,
+            udpSelection: nextUDP,
+            externalLegacyUDPNodeID: nextUDP.isEmpty ? legacyExternalUDPNodeID : nil
+        )
+        object = updated
+    }
+
+    private func udpToggleBinding(for nodeID: String) -> Binding<Bool> {
+        Binding(
+            get: { poolUDPSet.contains(nodeID) },
+            set: { enabled in
+                var nextUDP = poolUDPSet
+                if enabled {
+                    nextUDP.insert(nodeID)
+                } else {
+                    nextUDP.remove(nodeID)
+                }
+                var updated = object
+                RouteNodePool.normalize(
+                    &updated,
+                    primaryIDs: primaryNodeIDs,
+                    udpSelection: nextUDP,
+                    externalLegacyUDPNodeID: enabled ? nil : (nextUDP.isEmpty ? legacyExternalUDPNodeID : nil)
+                )
+                object = updated
+            }
+        )
     }
 }
 
@@ -1262,6 +1528,7 @@ func localizedFieldOptionLabel(_ key: String, fallback: String? = nil) -> String
         "node": "主节点",
         "nodes": "节点列表",
         "udp_node": "UDP 独立节点",
+        "udp_nodes": "UDP 节点列表",
         "detour": "前置路由",
         "tunnel": "WireGuard 隧道",
         "protocol": "协议",
@@ -1336,11 +1603,8 @@ func normalizedObject(_ source: [String: JSONValue], key: String) -> [String: JS
         }
     }
 
-    if key == "routes", draftString(object, "kind") != "single" {
-        object.removeValue(forKey: "node")
-        object.removeValue(forKey: "nodes")
-        object.removeValue(forKey: "udp_node")
-        object.removeValue(forKey: "detour")
+    if key == "routes" {
+        RouteNodePool.normalizeStoredRouteObject(&object)
     }
     if key == "routes", draftString(object,"kind") != "wireguard" { object.removeValue(forKey:"tunnel") }
     if key == "nodes", draftString(object, "type") == "tor" {

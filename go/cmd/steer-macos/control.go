@@ -27,6 +27,7 @@ import (
 	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
 	"github.com/gsh20040816/steer/go/internal/probe"
 	"github.com/gsh20040816/steer/go/internal/subscription"
+	"github.com/gsh20040816/steer/go/internal/telemetry"
 )
 
 const (
@@ -36,6 +37,7 @@ const (
 	maxControlMessage       = 8 << 20
 	maxControlConnections   = 8
 	controlDeadline         = 2 * time.Minute
+	telemetryTimeout        = 2500 * time.Millisecond
 	controlRevisionConflict = "REVISION_CONFLICT"
 	controlRevisionRequired = "EXPECTED_REVISION_REQUIRED"
 )
@@ -49,6 +51,9 @@ type controlRequest struct {
 	Kind             string `json:"kind,omitempty"`
 	NodeID           string `json:"node_id,omitempty"`
 	RouteID          string `json:"route_id,omitempty"`
+	ConnectionID     string `json:"connection_id,omitempty"`
+	Group            string `json:"group,omitempty"`
+	Target           string `json:"target,omitempty"`
 	Download         bool   `json:"download,omitempty"`
 	Enabled          *bool  `json:"enabled,omitempty"`
 }
@@ -62,37 +67,45 @@ type controlResponse struct {
 	Status        *macosplatform.Status `json:"status,omitempty"`
 	Validation    *model.Validation     `json:"validation,omitempty"`
 	ApplyResult   *coreapply.Result     `json:"apply_result,omitempty"`
+	Telemetry     *telemetry.Snapshot   `json:"telemetry,omitempty"`
 	Payload       json.RawMessage       `json:"payload,omitempty"`
 	ErrorCode     string                `json:"error_code,omitempty"`
 	Error         string                `json:"error,omitempty"`
 }
 
 type controlService struct {
-	configPath string
-	adminGID   int
-	options    macosplatform.BackendOptions
-	mu         sync.Mutex
-	write      func(string, []byte, int) error
-	revision   func(string) (string, error)
-	apply      func(model.Intent, macosplatform.BackendOptions) (coreapply.Result, error)
-	status     func(macosplatform.BackendOptions) macosplatform.Status
-	probe      func(context.Context, string, macosplatform.BackendOptions, probeSelection) (probeResponse, error)
+	configPath       string
+	adminGID         int
+	options          macosplatform.BackendOptions
+	mu               sync.Mutex
+	write            func(string, []byte, int) error
+	revision         func(string) (string, error)
+	apply            func(model.Intent, macosplatform.BackendOptions) (coreapply.Result, error)
+	status           func(macosplatform.BackendOptions) macosplatform.Status
+	probe            func(context.Context, string, macosplatform.BackendOptions, probeSelection) (probeResponse, error)
+	collectTelemetry func(context.Context, string) telemetry.Snapshot
+	closeConnection  func(context.Context, string, string) error
+	selectProxy      func(context.Context, string, string, string) error
 }
 
 func runControlClient(args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("control", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	socketPath := flags.String("socket", defaultControlSocket, "root control service socket")
-	operation := flags.String("operation", "", "restricted operation: save or apply")
+	operation := flags.String("operation", "", "restricted control operation")
 	inputPath := flags.String("input", "", "canonical JSON input file")
 	expectedRevision := flags.String("expected-revision", "", "expected Saved configuration revision")
 	id := flags.String("id", "", "subscription ID for a restricted subscription operation")
 	enabledText := flags.String("enabled", "", "desired enabled state: true or false")
 	nodeID := flags.String("node", "", "stale node ID for a restricted subscription operation")
+	connectionID := flags.String("connection-id", "", "connection ID to close (empty closes all)")
+	group := flags.String("group", "", "selector group tag for select-proxy")
+	target := flags.String("target", "", "target proxy tag for select-proxy")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	allowed := *operation == "status" || *operation == "state" || *operation == "set-enabled" || *operation == "save" || *operation == "apply" ||
+		*operation == "telemetry" || *operation == "close-connection" || *operation == "select-proxy" ||
 		*operation == "subscription-update" || *operation == "subscription-clean" || *operation == "subscription-nodes" || *operation == "subscription-node-set"
 	if flags.NArg() != 0 || !allowed {
 		return errors.New("control requires a supported restricted operation")
@@ -107,6 +120,8 @@ func runControlClient(args []string, stdout io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("read control input: %w", err)
 		}
+	} else if *operation == "select-proxy" && (strings.TrimSpace(*group) == "" || strings.TrimSpace(*target) == "") {
+		return errors.New("control select-proxy requires --group and --target")
 	} else if (*operation == "subscription-update" || *operation == "subscription-clean" || *operation == "subscription-node-set") &&
 		(*id == "" || (*operation != "subscription-update" && *nodeID == "")) {
 		return errors.New("control subscription operation requires --id; clean and node-set also require --node")
@@ -114,6 +129,7 @@ func runControlClient(args []string, stdout io.Writer) error {
 	request := controlRequest{
 		SchemaVersion: controlSchemaVersion, Operation: *operation, Document: string(document),
 		ExpectedRevision: *expectedRevision, ID: *id, NodeID: *nodeID,
+		ConnectionID: *connectionID, Group: *group, Target: *target,
 	}
 	if *operation == "set-enabled" || *operation == "subscription-node-set" {
 		if *enabledText != "true" && *enabledText != "false" {
@@ -266,6 +282,8 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		return response
 	}
 	switch request.Operation {
+	case "telemetry", "close-connection", "select-proxy":
+		return service.handleTelemetryOperation(request)
 	case "status", "state", "set-enabled", "save", "apply", "probe", "diagnostics", "probe-results",
 		"subscription-update", "subscription-clean", "subscription-nodes", "subscription-node-set":
 	default:
@@ -288,7 +306,7 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		return response
 	}
 	if request.Operation == "status" || request.Operation == "state" || request.Operation == "set-enabled" {
-		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.Download {
+		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.Download {
 			response.Error = "unexpected operation arguments"
 			return response
 		}
@@ -324,7 +342,7 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		return service.saveConfiguration(response, value, encoded.Bytes(), true)
 	}
 	if request.Operation == "diagnostics" {
-		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.Download {
+		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.Download {
 			response.Error = "diagnostics accepts no operation arguments"
 			return response
 		}
@@ -339,7 +357,7 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		return response
 	}
 	if request.Operation == "probe-results" {
-		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.Download {
+		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.Download {
 			response.Error = "probe-results accepts no operation arguments"
 			return response
 		}
@@ -354,7 +372,7 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		return response
 	}
 	if request.Operation == "probe" {
-		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" {
+		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" {
 			response.Error = "probe accepts only kind, node_id, route_id and download"
 			return response
 		}
@@ -397,6 +415,10 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 	}
 	if strings.HasPrefix(request.Operation, "subscription-") {
 		return service.handleSubscription(request)
+	}
+	if request.ConnectionID != "" || request.Group != "" || request.Target != "" {
+		response.Error = "unexpected operation arguments"
+		return response
 	}
 	if len(request.Document) == 0 || len(request.Document) > maxControlDocument {
 		response.Error = "canonical configuration is empty or exceeds the size limit"
@@ -482,7 +504,7 @@ func (service *controlService) saveConfiguration(response controlResponse, confi
 func (service *controlService) handleSubscription(request controlRequest) controlResponse {
 	response := controlResponse{SchemaVersion: controlSchemaVersion}
 	nodeOperation := request.Operation == "subscription-clean" || request.Operation == "subscription-node-set"
-	if request.Document != "" || request.ExpectedRevision != "" || request.Kind != "" || request.RouteID != "" || request.Download ||
+	if request.Document != "" || request.ExpectedRevision != "" || request.Kind != "" || request.RouteID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.Download ||
 		(nodeOperation && (request.ID == "" || request.NodeID == "")) ||
 		(!nodeOperation && request.NodeID != "") || (request.Operation == "subscription-node-set" && request.Enabled == nil) {
 		response.Error = "unexpected operation arguments"
@@ -591,6 +613,70 @@ func (service *controlService) setDefaults() {
 	}
 	if service.probe == nil {
 		service.probe = performProbe
+	}
+	if service.collectTelemetry == nil {
+		service.collectTelemetry = telemetry.Collect
+	}
+	if service.closeConnection == nil {
+		service.closeConnection = telemetry.CloseConnection
+	}
+	if service.selectProxy == nil {
+		service.selectProxy = telemetry.SelectProxy
+	}
+}
+
+func (service *controlService) handleTelemetryOperation(request controlRequest) controlResponse {
+	response := controlResponse{SchemaVersion: controlSchemaVersion}
+	if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" ||
+		request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.Download || request.Enabled != nil {
+		response.Error = "unexpected operation arguments"
+		return response
+	}
+	service.mu.Lock()
+	service.setDefaults()
+	collectFn := service.collectTelemetry
+	closeFn := service.closeConnection
+	selectFn := service.selectProxy
+	service.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), telemetryTimeout)
+	defer cancel()
+
+	switch request.Operation {
+	case "telemetry":
+		if request.ConnectionID != "" || request.Group != "" || request.Target != "" {
+			response.Error = "telemetry accepts no operation arguments"
+			return response
+		}
+		snap := collectFn(ctx, telemetry.DefaultClashAddr)
+		response.OK = true
+		response.Telemetry = &snap
+		return response
+	case "close-connection":
+		if request.Group != "" || request.Target != "" {
+			response.Error = "close-connection accepts only connection_id"
+			return response
+		}
+		if err := closeFn(ctx, telemetry.DefaultClashAddr, request.ConnectionID); err != nil {
+			response.Error = err.Error()
+			return response
+		}
+		response.OK = true
+		return response
+	case "select-proxy":
+		if request.ConnectionID != "" {
+			response.Error = "select-proxy accepts only group and target"
+			return response
+		}
+		if err := selectFn(ctx, telemetry.DefaultClashAddr, request.Group, request.Target); err != nil {
+			response.Error = err.Error()
+			return response
+		}
+		response.OK = true
+		return response
+	default:
+		response.Error = "unsupported control operation"
+		return response
 	}
 }
 

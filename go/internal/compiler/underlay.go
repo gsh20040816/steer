@@ -60,8 +60,8 @@ func CollectUnderlay(intent model.Intent) Underlay {
 		for _, nodeID := range route.PrimaryNodes() {
 			activeNodes[nodeID] = true
 		}
-		if route.UDPNode != "" {
-			activeNodes[route.UDPNode] = true
+		for _, nodeID := range route.UDPNodePool() {
+			activeNodes[nodeID] = true
 		}
 	}
 	for nodeID := range activeNodes {
