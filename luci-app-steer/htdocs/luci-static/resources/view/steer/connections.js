@@ -4,7 +4,19 @@
 'require view';
 'require poll';
 'require dom';
-'require steer';
+'require rpc';
+'require steer as steer';
+
+const callTelemetry = rpc.declare({ object: 'luci.steer', method: 'telemetry', expect: { '': {} } });
+const callCloseConnection = rpc.declare({ object: 'luci.steer', method: 'close_connection', params: [ 'id' ], expect: { '': {} } });
+
+function fetchTelemetry() {
+	return L.resolveDefault(callTelemetry(), {});
+}
+
+function requestCloseConnection(id) {
+	return L.resolveDefault(callCloseConnection(id || ''), {});
+}
 
 function formatBytes(bytes) {
 	const v = Number(bytes) || 0;
@@ -59,11 +71,11 @@ return view.extend({
 	handleReset: null,
 
 	load: function() {
-		return steer.telemetry();
+		return fetchTelemetry();
 	},
 
 	render: function(initial) {
-		steer.ensureStylesheet();
+		steer.loadStyle(this);
 		const state = {
 			downHist: new Array(30).fill(0),
 			upHist: new Array(30).fill(0),
@@ -99,7 +111,7 @@ return view.extend({
 
 		const closeAllBtn = E('button', {
 			'class': 'cbi-button cbi-button-remove',
-			'click': () => steer.closeConnection('').then(() => steer.telemetry()).then(applySnapshot)
+			'click': () => requestCloseConnection('').then(() => fetchTelemetry()).then(applySnapshot)
 		}, _('Close All'));
 
 		const renderInspector = (conn) => {
@@ -120,7 +132,7 @@ return view.extend({
 				]),
 				E('button', {
 					'class': 'cbi-button cbi-button-remove',
-					'click': () => steer.closeConnection(conn.id).then(() => steer.telemetry()).then(applySnapshot)
+					'click': () => requestCloseConnection(conn.id).then(() => fetchTelemetry()).then(applySnapshot)
 				}, _('Close Connection'))
 			]);
 		};
@@ -195,7 +207,7 @@ return view.extend({
 		};
 
 		applySnapshot(initial);
-		poll.add(() => steer.telemetry().then(applySnapshot), 2);
+		poll.add(() => fetchTelemetry().then(applySnapshot), 2);
 
 		return E('div', { 'class': 'cbi-map steer-telemetry-page' }, [
 			E('h2', {}, _('Traffic & Live Connections')),
