@@ -120,9 +120,11 @@ func emitBypassChain(lines *[]string, name, hook, ifaceDir string, cfg Config, m
 	add := func(values ...string) { *lines = append(*lines, values...) }
 	add("\tchain "+name+" {",
 		"\t\t"+hook,
-		fmt.Sprintf("\t\t%s %q return", ifaceDir, cfg.TunInterface),
-		fmt.Sprintf("\t\tmeta mark %s return", markHex),
 	)
+	if ifaceDir == "iifname" {
+		add(fmt.Sprintf("\t\tiifname %q return", cfg.TunInterface))
+	}
+	add(fmt.Sprintf("\t\tmeta mark %s return", markHex))
 	if includeNTP {
 		add(fmt.Sprintf("\t\tmeta l4proto udp udp dport 123 counter meta mark set %s return", markHex))
 	}
