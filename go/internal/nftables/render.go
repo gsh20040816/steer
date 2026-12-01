@@ -130,9 +130,9 @@ func emitBypassChain(lines *[]string, name, hook, ifaceDir string, cfg Config, m
 		add("\t\tmeta l4proto icmp ip daddr @wg_allowed_v4 return")
 	}
 	if len(wgV6) > 0 {
-		add("\t\tmeta l4proto ipv6-icmp ip6 daddr @wg_allowed_v6 return")
+		add("\t\tmeta l4proto icmpv6 ip6 daddr @wg_allowed_v6 return")
 	}
-	add(fmt.Sprintf("\t\tmeta l4proto { icmp, ipv6-icmp } meta mark set %s return", markHex),
+	add(fmt.Sprintf("\t\tmeta l4proto { icmp, icmpv6 } meta mark set %s return", markHex),
 		"\t\tmeta l4proto { tcp, udp } th dport 53 return",
 	)
 	if len(cfg.Bypass.Interfaces) > 0 {

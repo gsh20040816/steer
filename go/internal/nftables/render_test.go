@@ -32,7 +32,7 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 	required := []string{
 		"type filter hook prerouting priority mangle - 2;",
 		"type route hook output priority mangle - 3;",
-		"meta l4proto { icmp, ipv6-icmp } meta mark set 0x2024 return",
+		"meta l4proto { icmp, icmpv6 } meta mark set 0x2024 return",
 		"meta l4proto { tcp, udp } th dport 53 return",
 		`iifname { "docker0" } meta mark set 0x2024 return`,
 		"ip daddr @proxy_override_v4 return",
