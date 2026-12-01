@@ -1419,8 +1419,6 @@ msgstr "不允许导入节点"
 msgid "Node link copied"
 msgstr "节点链接已复制"
 
-msgid "Not tested"
-msgstr "尚未测试"
 
 msgid "Order"
 msgstr "顺序"
@@ -1434,8 +1432,6 @@ msgstr "解析并预览"
 msgid "Parsing and validating nodes…"
 msgstr "正在解析并校验节点…"
 
-msgid "Paste node share links or Base64 subscriptions to import, and test committed nodes or routes."
-msgstr "粘贴节点分享链接或 Base64 订阅内容即可导入，并支持对已提交的节点或路由进行测速。"
 
 msgid "Paste one node link per line, or paste a Base64 subscription document. You can preview the parsed nodes before adding them."
 msgstr "每行粘贴一个节点分享链接，也可粘贴 Base64 订阅内容；添加前可以预览解析结果。"

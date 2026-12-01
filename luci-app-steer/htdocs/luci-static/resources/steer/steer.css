@@ -517,21 +517,24 @@
 }
 
 .steer-probe-action {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: .25rem;
+	display: inline-flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: .45rem;
+	white-space: nowrap;
 }
 
 .steer-probe-latest {
-	font-size: .74rem;
+	font-size: .78rem;
 	font-family: var(--steer-mono);
+	font-variant-numeric: tabular-nums;
 	color: var(--steer-muted);
-	line-height: 1.3;
+	line-height: 1.2;
 }
 
-.steer-probe-latest.is-stale { color: var(--steer-warn); }
-.steer-probe-latest.is-error { color: var(--steer-err); }
+.steer-probe-latest.is-ok { color: var(--steer-ok); font-weight: 500; }
+.steer-probe-latest.is-stale { color: var(--steer-warn); font-weight: 500; }
+.steer-probe-latest.is-error { color: var(--steer-err); font-weight: 500; }
 
 .steer-node-sort-header {
 	display: inline-flex;

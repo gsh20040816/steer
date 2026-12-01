@@ -194,16 +194,16 @@ function setSpeedtestButton(button, state, label, detail) {
 
 function latestProbePresentation(result) {
 	if (!result)
-		return { text: _('Not tested'), ok: null, stale: false };
+		return null;
 	const tested = new Date(result.tested_at);
 	const testedAt = Number.isNaN(tested.getTime()) ? '—' : tested.toLocaleString();
-	return {
-		text: [ _('Tested at'), testedAt, result.stale ? _('Outdated') : '',
-			result.ok ? _('Succeeded') : _('Failed'), result.ok ? result.summary : result.error_summary ]
-			.filter(Boolean).join(' · '),
-		ok: result.ok,
-		stale: result.stale === true
-	};
+	const base = result.ok ? (result.summary || _('Succeeded')) : _('Failed');
+	const compact = result.stale ? '%s (%s)'.format(base, _('Outdated')) : base;
+	const detail = [
+		_('Tested at'), testedAt, result.stale ? _('Outdated') : '',
+		result.ok ? _('Succeeded') : _('Failed'), result.ok ? result.summary : result.error_summary
+	].filter(Boolean).join(' · ');
+	return { compact, detail, ok: result.ok === true, stale: result.stale === true };
 }
 
 function findLatestProbe(probeResults, scope, objectId, kind) {
@@ -214,8 +214,17 @@ function findLatestProbe(probeResults, scope, objectId, kind) {
 function renderLatestProbe(output, result) {
 	if (!output) return;
 	const latest = latestProbePresentation(result);
-	output.className = 'steer-probe-latest' + (latest.stale ? ' is-stale' : (latest.ok === false ? ' is-error' : ''));
-	output.replaceChildren(latest.text);
+	if (!latest) {
+		output.className = 'steer-probe-latest';
+		output.title = '';
+		output.style.display = 'none';
+		output.replaceChildren();
+		return;
+	}
+	output.style.display = '';
+	output.className = 'steer-probe-latest' + (latest.stale ? ' is-stale' : (latest.ok ? ' is-ok' : ' is-error'));
+	output.title = latest.detail;
+	output.replaceChildren(latest.compact);
 }
 
 function nodeProbeMetric(result, mode) {
@@ -334,6 +343,7 @@ function decorateProbeOption(option, scope, kind, probeResults, disabledReasonFo
 		renderLatestProbe(output, result);
 		if (button) {
 			const disabledReason = disabledReasonFor?.(sectionId) || '';
+			button._steerProbeLabel = button.textContent || _('Test');
 			button._steerProbeOutput = output;
 			button._steerProbeScope = scope;
 			button._steerProbeObjectID = sectionId;
@@ -372,15 +382,15 @@ function routeProbeDisabledReason(sectionId) {
 function runSpeedtest(sectionId, download, button, gate, refreshAfter = true, disabledReason = nodeProbeDisabledReason(sectionId)) {
 	return gate.allow(disabledReason).then((allowed) => {
 		if (!allowed) return false;
+		const idleLabel = button?._steerProbeLabel || _('Test');
 		setSpeedtestButton(button, 'testing', _('Testing…'));
 		return steer.speedtest(sectionId, download).then((result) => {
-			setSpeedtestButton(button, result.ok ? 'success' : 'error',
-				result.ok ? (result.summary || _('Succeeded')) : _('Failed'),
+			setSpeedtestButton(button, result.ok ? 'success' : 'error', idleLabel,
 				result.ok ? _('Succeeded') : (result.error_summary || steer.rpcErrorText(result) || _('See diagnostic logs for details.')));
 			renderLatestProbe(button?._steerProbeOutput, result);
 			return result.ok === true;
 		}).catch(() => {
-			setSpeedtestButton(button, 'error', _('Failed'), _('See diagnostic logs for details.'));
+			setSpeedtestButton(button, 'error', idleLabel, _('See diagnostic logs for details.'));
 			return refreshLatestProbe(button).then((latest) => latest?.ok === true).catch(() => false);
 		});
 	}).then((result) => refreshAfter ? gate.refresh().then(() => {
@@ -392,15 +402,15 @@ function runSpeedtest(sectionId, download, button, gate, refreshAfter = true, di
 function runRouteSpeedtest(sectionId, download, button, gate) {
 	return gate.allow(routeProbeDisabledReason(sectionId)).then((allowed) => {
 		if (!allowed) return false;
+		const idleLabel = button?._steerProbeLabel || _('Test');
 		setSpeedtestButton(button, 'testing', _('Testing…'));
 		return steer.routeSpeedtest(sectionId, download).then((result) => {
-			setSpeedtestButton(button, result.ok ? 'success' : 'error',
-				result.ok ? (result.summary || _('Succeeded')) : _('Failed'),
+			setSpeedtestButton(button, result.ok ? 'success' : 'error', idleLabel,
 				result.ok ? _('Succeeded') : (result.error_summary || steer.rpcErrorText(result) || _('See diagnostic logs for details.')));
 			renderLatestProbe(button?._steerProbeOutput, result);
 			return result.ok === true;
 		}).catch(() => {
-			setSpeedtestButton(button, 'error', _('Failed'), _('See diagnostic logs for details.'));
+			setSpeedtestButton(button, 'error', idleLabel, _('See diagnostic logs for details.'));
 			return refreshLatestProbe(button).then((latest) => latest?.ok === true).catch(() => false);
 		});
 	}).then((result) => gate.refresh().then(() => result));
@@ -1606,8 +1616,7 @@ const nodesView = view.extend({
 					const manualBatch = renderBatchSpeedtests(enabledManualIds, nodeProbeGate, () => nodeSectionEl);
 					const toolbar = E('section', { 'class': 'steer-node-toolbar' }, [
 						E('div', { 'class': 'steer-node-toolbar__info' }, [
-							E('h3', {}, _('Import & Speedtest')),
-							E('p', {}, _('Paste node share links or Base64 subscriptions to import, and test committed nodes or routes.'))
+							E('h3', {}, _('Import & Speedtest'))
 						]),
 						E('div', { 'class': 'steer-btn-group' }, [
 							importBtn,

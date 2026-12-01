@@ -642,8 +642,12 @@ async function runTests() {
 		assert.ok(nConnOpt && nDownOpt && nExportOpt, 'node section must expose speedtest and export options');
 		const nDownWidget = nDownOpt.renderWidget('node_1', 0, null);
 		const nDownBtn = findElements(nDownWidget, (c) => c.tag == 'button')[0];
+		const nDownOut = findElements(nDownWidget, (c) => c.tag == 'small')[0];
+		assert.equal(nDownOut.style.display, 'none', 'untested probe cell must stay clean without verbose text');
 		await nDownOpt.onclick({ currentTarget: nDownBtn }, 'node_1');
 		assert.deepEqual(speedtestCalls[0], [ 'node_1', true ]);
+		assert.equal(nDownOut.textContent, '88.5 Mbps');
+		assert.equal(nDownBtn.textContent, 'Test', 'button label must remain concise and not duplicate metric');
 		await nExportOpt.onclick({}, 'node_1');
 		assert.equal(h.modals.at(-1).title, 'Export Node link');
 
