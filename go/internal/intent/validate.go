@@ -99,9 +99,15 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 	if intent.Main.DNSCacheCapacity != 0 && (intent.Main.DNSCacheCapacity < 1024 || intent.Main.DNSCacheCapacity > 10_000_000) {
 		err("INVALID_CACHE_CAPACITY", "steer", intent.Main.ID, "dns_cache_capacity", "DNS cache capacity must be 1024..10000000")
 	}
-	if !oneOf(intent.Main.DirectBypass, "", "off", "static", "dns") {
-		err("INVALID_DIRECT_BYPASS", "steer", intent.Main.ID, "direct_bypass", "direct bypass must be off, static or dns")
+	if intent.Main.DefaultInterface != "" && !validIfaceName(intent.Main.DefaultInterface) {
+		err("INVALID_INTERFACE", "steer", intent.Main.ID, "default_interface", "invalid network interface name: "+intent.Main.DefaultInterface)
 	}
+	for _, domain := range intent.Main.InfraDomains {
+		if !validDomain(domain) {
+			err("INVALID_INFRA_DOMAIN", "steer", intent.Main.ID, "infra_domains", "invalid infrastructure domain: "+domain)
+		}
+	}
+	validateBypass(intent.Main.ID, intent.Main.Bypass, err)
 	validateProbeURL(intent.Main.ProbeDirectURL, intent.Main.ID, "probe_direct", err)
 	validateProbeURL(intent.Main.ProbeProxyURL, intent.Main.ID, "probe_proxy", err)
 	validateProbeURL(intent.Main.SpeedtestProxyURL, intent.Main.ID, "speedtest_proxy", err)
@@ -171,11 +177,41 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 			directRouteCount++
 		}
 		if route.Kind == "single" {
-			node, exists := nodes[route.Node]
-			if !exists {
+			if route.Node != "" && len(route.Nodes) > 0 {
+				err("AMBIGUOUS_ROUTE_NODES", "route", route.ID, "nodes", "route cannot specify both node and nodes")
+			}
+			nodeIDs := route.Nodes
+			nodeOption := "nodes"
+			if len(nodeIDs) == 0 {
+				nodeOption = "node"
+				if route.Node != "" {
+					nodeIDs = []string{route.Node}
+				}
+			}
+			if len(nodeIDs) == 0 {
 				err("DANGLING_NODE", "route", route.ID, "node", "referenced node does not exist")
-			} else if !node.Enabled {
-				err("DISABLED_NODE", "route", route.ID, "node", "referenced node is disabled")
+			}
+			seenNodes := map[string]bool{}
+			for _, nodeID := range nodeIDs {
+				if seenNodes[nodeID] {
+					err("DUPLICATE_ROUTE_NODE", "route", route.ID, "nodes", "duplicate node in route: "+nodeID)
+					continue
+				}
+				seenNodes[nodeID] = true
+				node, exists := nodes[nodeID]
+				if !exists {
+					err("DANGLING_NODE", "route", route.ID, nodeOption, "referenced node does not exist")
+				} else if !node.Enabled {
+					err("DISABLED_NODE", "route", route.ID, nodeOption, "referenced node is disabled")
+				}
+			}
+			if route.UDPNode != "" {
+				udpNode, exists := nodes[route.UDPNode]
+				if !exists {
+					err("DANGLING_NODE", "route", route.ID, "udp_node", "referenced UDP node does not exist")
+				} else if !udpNode.Enabled {
+					err("DISABLED_NODE", "route", route.ID, "udp_node", "referenced UDP node is disabled")
+				}
 			}
 			if route.Detour != "" {
 				detour, exists := routes[route.Detour]
@@ -188,10 +224,19 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 					err("INVALID_DETOUR_KIND", "route", route.ID, "detour", "detour route must be a single-node route")
 				}
 			}
-		} else if route.Node != "" {
-			err("UNEXPECTED_NODE", "route", route.ID, "node", "only single routes accept a node")
-		} else if route.Detour != "" {
-			err("UNEXPECTED_DETOUR", "route", route.ID, "detour", "only single routes accept a detour")
+		} else {
+			if route.Node != "" {
+				err("UNEXPECTED_NODE", "route", route.ID, "node", "only single routes accept a node")
+			}
+			if len(route.Nodes) > 0 {
+				err("UNEXPECTED_NODE", "route", route.ID, "nodes", "only single routes accept nodes")
+			}
+			if route.UDPNode != "" {
+				err("UNEXPECTED_NODE", "route", route.ID, "udp_node", "only single routes accept a udp_node")
+			}
+			if route.Detour != "" {
+				err("UNEXPECTED_DETOUR", "route", route.ID, "detour", "only single routes accept a detour")
+			}
 		}
 	}
 	validateRouteDetourCycles(routes, intent.Routes, err)
@@ -342,7 +387,7 @@ func validateBootstrap(value Bootstrap, err issueFn) {
 		err("BOOTSTRAP_NOT_IP", "bootstrap", value.ID, "server", "bootstrap server must be an IP literal")
 	}
 	validPort(value.ServerPort, "bootstrap", value.ID, "server_port", err)
-	if !validStrategy(value.Strategy) {
+	if value.Strategy != "" && !validStrategy(value.Strategy) {
 		err("INVALID_BOOTSTRAP_STRATEGY", "bootstrap", value.ID, "strategy", "invalid bootstrap strategy")
 	}
 }
@@ -634,6 +679,9 @@ func validateDNSProfile(value DNSProfile, err, warn issueFn) {
 		err("INVALID_DNS_SERVER", "dns_profile", value.ID, "server", "invalid DNS server")
 	}
 	validPort(value.ServerPort, "dns_profile", value.ID, "server_port", err)
+	if value.DomainStrategy != "" && !validStrategy(value.DomainStrategy) {
+		err("INVALID_DOMAIN_STRATEGY", "dns_profile", value.ID, "domain_strategy", "domain strategy must be prefer_ipv4, prefer_ipv6, ipv4_only or ipv6_only")
+	}
 	if supported && !encrypted && value.TLSServerName != "" {
 		err("UNSUPPORTED_DNS_OPTION", "dns_profile", value.ID, "tls_server_name", "TLS server name is only supported by encrypted DNS protocols")
 	}
@@ -863,4 +911,41 @@ func validPortRange(value string) bool {
 		last, lastErr = strconv.Atoi(parts[1])
 	}
 	return firstErr == nil && lastErr == nil && first >= 1 && last <= 65535 && first <= last
+}
+
+func validIfaceName(value string) bool {
+	if value == "" || len(value) > 15 {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '/' || r == '"' || r == '\\' || r == '{' || r == '}' || r == ';' {
+			return false
+		}
+	}
+	return true
+}
+
+func validateBypass(objectID string, bypass Bypass, err issueFn) {
+	for _, iface := range bypass.Interfaces {
+		if !validIfaceName(iface) {
+			err("INVALID_BYPASS_INTERFACE", "steer", objectID, "bypass.interfaces", "invalid bypass interface name: "+iface)
+		}
+	}
+	validateCIDRList := func(option string, values []string) {
+		for _, raw := range values {
+			if _, parseErr := netip.ParsePrefix(raw); parseErr == nil {
+				continue
+			}
+			if _, parseErr := netip.ParseAddr(raw); parseErr == nil {
+				continue
+			}
+			err("INVALID_BYPASS_CIDR", "steer", objectID, option, "invalid IP or CIDR: "+raw)
+		}
+	}
+	validateCIDRList("bypass.source_cidrs", bypass.SourceCIDRs)
+	validateCIDRList("bypass.dest_cidrs", bypass.DestCIDRs)
+	validateCIDRList("bypass.proxy_override_ips", bypass.ProxyOverrideIPs)
+	for _, port := range bypass.Ports {
+		validPort(port, "steer", objectID, "bypass.ports", err)
+	}
 }

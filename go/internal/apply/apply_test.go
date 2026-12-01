@@ -106,6 +106,28 @@ func TestRunKeepsActivationFactWhenHealthFails(t *testing.T) {
 	}
 }
 
+type rollbackBackend struct {
+	recordingBackend
+	rollbackErr error
+}
+
+func (b *rollbackBackend) Rollback(context.Context) error {
+	b.calls = append(b.calls, "rollback")
+	return b.rollbackErr
+}
+
+func TestRunRollsBackOnHealthFailure(t *testing.T) {
+	healthyErr := errors.New("probe failed")
+	backend := &rollbackBackend{recordingBackend: recordingBackend{healthyErr: healthyErr}}
+	result, err := Run(context.Background(), validIntent(true), compiler.Options{}, backend)
+	if !errors.Is(err, healthyErr) || !result.RolledBack || result.Activated || result.Generation != "" || result.OK {
+		t.Fatalf("expected automatic rollback clearing activated state: %#v %v", result, err)
+	}
+	if !reflect.DeepEqual(backend.calls, []string{"prepare", "activate", "healthy", "rollback"}) {
+		t.Fatalf("unexpected rollback lifecycle: %#v", backend.calls)
+	}
+}
+
 func TestRunDisablesWithoutPreparingGeneration(t *testing.T) {
 	backend := &recordingBackend{}
 	result, err := Run(context.Background(), validIntent(false), compiler.Options{}, backend)

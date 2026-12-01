@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -31,8 +32,8 @@ func TestExportPackagedFreshDefaultsAsCanonicalIntent(t *testing.T) {
 	if validation := model.Validate(value); !validation.OK {
 		t.Fatalf("fresh Canonical export is invalid: %#v", validation.Errors)
 	}
-	if len(value.Routes) != 2 || value.Routes[0] != (model.Route{ID: "direct", Enabled: true, Kind: "direct"}) ||
-		value.Routes[1] != (model.Route{ID: "block", Enabled: false, Kind: "block"}) {
+	if len(value.Routes) != 2 || !reflect.DeepEqual(value.Routes[0], model.Route{ID: "direct", Enabled: true, Kind: "direct"}) ||
+		!reflect.DeepEqual(value.Routes[1], model.Route{ID: "block", Enabled: false, Kind: "block"}) {
 		t.Fatalf("unexpected fresh Canonical routes: %#v", value.Routes)
 	}
 	var document map[string]any

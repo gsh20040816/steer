@@ -228,13 +228,25 @@ func TestDecodeRejectsCanonicalIDThatOpenWrtUCICannotAddress(t *testing.T) {
 	}
 }
 
-func TestDecodeDirectBypass(t *testing.T) {
-	for _, mode := range []string{"off", "static", "dns"} {
-		config := strings.Replace(minimalConfig, "option log_level 'warn'", "option log_level 'warn'\n option direct_bypass '"+mode+"'", 1)
-		value, err := Decode(strings.NewReader(config))
-		if err != nil || value.Main.DirectBypass != mode {
-			t.Fatalf("mode %q: value=%#v err=%v", mode, value.Main, err)
-		}
+func TestDecodeVNextBypassAndInterface(t *testing.T) {
+	extra := strings.Join([]string{
+		"option log_level 'warn'",
+		"\toption default_interface 'eth1'",
+		"\toption bypass_geoip_cn '1'",
+		"\tlist bypass_iface 'docker0'",
+		"\tlist bypass_source_cidr '172.18.0.0/16'",
+		"\tlist bypass_port '51413'",
+		"\tlist proxy_override_ip '1.1.1.1'",
+	}, "\n")
+	config := strings.Replace(minimalConfig, "option log_level 'warn'", extra, 1)
+	value, err := Decode(strings.NewReader(config))
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if value.Main.DefaultInterface != "eth1" || !value.Main.Bypass.GeoIPCN ||
+		len(value.Main.Bypass.Interfaces) != 1 || value.Main.Bypass.Interfaces[0] != "docker0" ||
+		len(value.Main.Bypass.Ports) != 1 || value.Main.Bypass.Ports[0] != 51413 {
+		t.Fatalf("unexpected decoded bypass/interface: %#v", value.Main)
 	}
 }
 

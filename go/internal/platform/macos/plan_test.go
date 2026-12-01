@@ -125,8 +125,8 @@ func TestPlanCompilerOutputRetainsDedicatedDNSHijack(t *testing.T) {
 		t.Fatalf("macOS DNS hijack accidentally matches the reusable UDP source port: %#v", first)
 	}
 	icmp := rules[1].(map[string]any)
-	if icmp["action"] != "bypass" || !reflect.DeepEqual(icmp["network"], []string{"icmp"}) || icmp["outbound"] != "steer-route-direct" {
-		t.Fatalf("ICMP must leave the capture path before private Direct: %#v", rules)
+	if icmp["action"] != "route" || !reflect.DeepEqual(icmp["network"], []string{"icmp"}) || icmp["outbound"] != "steer-route-direct" {
+		t.Fatalf("ICMP must route Direct before private Direct on macOS: %#v", rules)
 	}
 	direct := rules[2].(map[string]any)
 	if direct["action"] != "route" || direct["outbound"] != "steer-route-direct" ||

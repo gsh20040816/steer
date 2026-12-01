@@ -263,6 +263,11 @@ func buildRule(task buildTask, geoSitePath, geoIPPath, singBoxBinary, outputDire
 	if err := os.WriteFile(jsonPath, append(encoded, '\n'), 0o600); err != nil {
 		return nil, err
 	}
+	if task.Kind == "geoip" && task.Category == "cn" {
+		if err := writeGeoIPCNSet(encoded, filepath.Join(outputDirectory, "rules", tag+".nft")); err != nil {
+			return nil, fmt.Errorf("write %s nftables set: %w", tag, err)
+		}
+	}
 	relativePath := filepath.ToSlash(filepath.Join("rules", tag+".srs"))
 	outputPath := filepath.Join(outputDirectory, filepath.FromSlash(relativePath))
 	if output, err := exec.Command(singBoxBinary, "rule-set", "compile", "--output", outputPath, jsonPath).CombinedOutput(); err != nil {
@@ -281,6 +286,23 @@ func buildRule(task buildTask, geoSitePath, geoIPPath, singBoxBinary, outputDire
 		SHA256: digest, Size: info.Size(),
 	}
 	return rule, nil
+}
+
+func writeGeoIPCNSet(ruleSetJSON []byte, outputPath string) error {
+	var parsed struct {
+		Rules []struct {
+			IPCIDR []string `json:"ip_cidr"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(ruleSetJSON, &parsed); err != nil {
+		return err
+	}
+	var cidrs []string
+	for _, r := range parsed.Rules {
+		cidrs = append(cidrs, r.IPCIDR...)
+	}
+	rendered := geodata.RenderGeoIPNFT("steer", "geoip_cn_v4", "geoip_cn_v6", cidrs)
+	return os.WriteFile(outputPath, []byte(rendered), 0o644)
 }
 
 func fileDigest(path string) (string, error) {

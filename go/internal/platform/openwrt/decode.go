@@ -19,19 +19,20 @@ func DecodeBytes(config []byte) (model.Intent, error) {
 }
 
 var optionNames = map[string]map[string]bool{
-	"steer":        set("schema_version", "enabled", "log_level", "probe_direct", "probe_proxy", "speedtest_proxy", "dns_cache_capacity", "dns_cache_persist", "dns_optimistic_cache", "direct_bypass"),
+	"steer":        set("schema_version", "enabled", "log_level", "probe_direct", "probe_proxy", "speedtest_proxy", "dns_cache_capacity", "dns_cache_persist", "dns_optimistic_cache", "direct_bypass", "default_interface", "infra_domain", "bypass_geoip_cn", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_port", "proxy_override_ip"),
 	"bootstrap":    set("protocol", "server", "server_port", "strategy"),
 	"node":         set("enabled", "name", "type", "server", "server_port", "domain_strategy", "uuid", "username", "flow", "packet_encoding", "password", "method", "plugin", "plugin_options", "security", "alter_id", "version", "network", "transport", "transport_path", "transport_host", "service_name", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "quic", "quic_congestion_control", "insecure_concurrency", "private_key", "host_key", "executable_path", "data_directory", "host_key_algorithms", "server_ports", "extra_args", "alpn", "hop_interval", "obfs_type", "obfs_password", "up_mbps", "down_mbps", "tls_server_name", "insecure", "reality_public_key", "reality_short_id", "utls_fingerprint", "source_subscription", "source_fingerprint", "pinned_stale"),
 	"subscription": set("enabled", "name", "url", "update_interval"),
-	"route":        set("enabled", "name", "kind", "node", "detour"),
-	"dns_profile":  set("enabled", "name", "protocol", "server", "server_port", "tls_server_name", "path", "insecure"),
+	"route":        set("enabled", "name", "kind", "node", "nodes", "udp_node", "detour"),
+	"dns_profile":  set("enabled", "name", "protocol", "server", "server_port", "domain_strategy", "tls_server_name", "path", "insecure"),
 	"local_proxy":  set("enabled", "name", "protocol", "listen", "listen_port", "username", "password"),
 	"rule":         set("enabled", "default", "name", "dns_profile", "route", "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"),
 }
 
 var listNames = map[string]map[string]bool{
-	"steer": {},
+	"steer": set("infra_domain", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_port", "proxy_override_ip"),
 	"node":  set("server_ports", "host_key_algorithms", "extra_args", "alpn"),
+	"route": set("nodes"),
 	"rule":  set("inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"),
 }
 
@@ -143,13 +144,35 @@ func decodeMain(s uci.Section) (model.Main, error) {
 	if err != nil {
 		return model.Main{}, err
 	}
+	geoIPCN, err := boolean(s, "bypass_geoip_cn", false)
+	if err != nil {
+		return model.Main{}, err
+	}
+	bypassPorts := make([]int, 0, len(s.Lists["bypass_port"]))
+	for _, raw := range s.Lists["bypass_port"] {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil {
+			return model.Main{}, fmt.Errorf("bypass_port must be an integer: %q", raw)
+		}
+		bypassPorts = append(bypassPorts, parsed)
+	}
 	return model.Main{ID: s.ID, SchemaVersion: schema, Enabled: enabled,
 		LogLevel:          value(s, "log_level", "warn"),
 		ProbeDirectURL:    s.Options["probe_direct"],
 		ProbeProxyURL:     s.Options["probe_proxy"],
 		SpeedtestProxyURL: s.Options["speedtest_proxy"],
 		DNSCacheCapacity:  capacity, DNSCachePersist: persist,
-		DNSOptimisticCache: optimistic, DirectBypass: s.Options["direct_bypass"]}, nil
+		DNSOptimisticCache: optimistic,
+		DefaultInterface:   s.Options["default_interface"],
+		InfraDomains:       clone(s.Lists["infra_domain"]),
+		Bypass: model.Bypass{
+			GeoIPCN:          geoIPCN,
+			Interfaces:       clone(s.Lists["bypass_iface"]),
+			SourceCIDRs:      clone(s.Lists["bypass_source_cidr"]),
+			DestCIDRs:        clone(s.Lists["bypass_dest_cidr"]),
+			Ports:            bypassPorts,
+			ProxyOverrideIPs: clone(s.Lists["proxy_override_ip"]),
+		}}, nil
 }
 
 func decodeBootstrap(s uci.Section) (model.Bootstrap, error) {
@@ -230,7 +253,10 @@ func decodeRoute(s uci.Section) (model.Route, error) {
 	if err != nil {
 		return model.Route{}, err
 	}
-	return model.Route{ID: s.ID, Enabled: enabled, Name: s.Options["name"], Kind: s.Options["kind"], Node: s.Options["node"], Detour: s.Options["detour"]}, nil
+	return model.Route{
+		ID: s.ID, Enabled: enabled, Name: s.Options["name"], Kind: s.Options["kind"],
+		Node: s.Options["node"], Nodes: clone(s.Lists["nodes"]), UDPNode: s.Options["udp_node"], Detour: s.Options["detour"],
+	}, nil
 }
 
 func decodeDNSProfile(s uci.Section) (model.DNSProfile, error) {
@@ -247,7 +273,7 @@ func decodeDNSProfile(s uci.Section) (model.DNSProfile, error) {
 		return model.DNSProfile{}, err
 	}
 	return model.DNSProfile{ID: s.ID, Enabled: enabled, Name: s.Options["name"], Protocol: s.Options["protocol"], Server: s.Options["server"], ServerPort: port,
-		TLSServerName: s.Options["tls_server_name"], Path: s.Options["path"], Insecure: insecure}, nil
+		DomainStrategy: s.Options["domain_strategy"], TLSServerName: s.Options["tls_server_name"], Path: s.Options["path"], Insecure: insecure}, nil
 }
 
 func decodeLocalProxy(s uci.Section) (model.LocalProxy, error) {

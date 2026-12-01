@@ -39,7 +39,14 @@ func NewBackend(runner Runner, value model.Intent, options BackendOptions) *Back
 		runner = ExecRunner{}
 	}
 	options = normalizeBackendOptions(options)
-	return &Backend{runner: runner, options: options, plan: NewPlan(value)}
+	plan := NewPlan(value)
+	if plan.Resources.Bypass.GeoIPCN {
+		candidateNFT := filepath.Join(options.GeoDataDirectory, "rules", "steer-geoip-cn.nft")
+		if _, err := os.Stat(candidateNFT); err == nil {
+			plan.Resources.GeoIPCNFile = candidateNFT
+		}
+	}
+	return &Backend{runner: runner, options: options, plan: plan}
 }
 
 func (backend *Backend) CompilerOptions() compiler.Options {

@@ -66,6 +66,7 @@ start_service() {
 	procd_open_instance sing-box
 	procd_set_param command "$CONTROL" _supervise --core "$SING_BOX" --config "$RUN_DIRECTORY/current/sing-box.json"
 	procd_set_param file "$RUN_DIRECTORY/current/sing-box.json"
+	procd_set_param limits nofile="65536 65536"
 	procd_set_param respawn
 	procd_set_param term_timeout 10
 	procd_set_param stdout 1

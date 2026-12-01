@@ -20,8 +20,6 @@ func TestWireGuardIsolationAndOrdering(t *testing.T) {
 	v := wgIntent()
 	opts := testOptions()
 	opts.Target.DirectRouteAddress = []string{"10.0.0.0/8"}
-	v.Main.DirectBypass = "static"
-	opts.Target.BypassInboundTags = []string{"steer-tun"}
 	out := Compile(v, opts)
 	if valid := model.Validate(v); !valid.OK {
 		t.Fatalf("invalid fixture: %+v", valid.Errors)

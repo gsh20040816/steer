@@ -7,6 +7,7 @@ package apply
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	"github.com/gsh20040816/steer/go/internal/generation"
@@ -20,6 +21,7 @@ type Result struct {
 	Generation          string            `json:"generation,omitempty"`
 	Activated           bool              `json:"activated"`
 	Restarted           bool              `json:"restarted"`
+	RolledBack          bool              `json:"rolled_back,omitempty"`
 	IntentDigest        string            `json:"intent_digest,omitempty"`
 	RuntimeDigest       string            `json:"runtime_digest,omitempty"`
 	Validation          *model.Validation `json:"validation,omitempty"`
@@ -40,6 +42,13 @@ type Backend interface {
 	Healthy(context.Context, generation.Candidate) error
 	Finalize(context.Context, generation.Candidate) error
 	Disable(context.Context) error
+}
+
+// RollbackBackend is an optional extension implemented by backends that retain
+// a last-known-good runtime and can restore it automatically when post-activate
+// health checks fail.
+type RollbackBackend interface {
+	Rollback(context.Context) error
 }
 
 func Run(ctx context.Context, value model.Intent, options compiler.Options, backend Backend) (Result, error) {
@@ -65,6 +74,14 @@ func Run(ctx context.Context, value model.Intent, options compiler.Options, back
 	result.Generation = candidate.Directory
 	result.Activated = true
 	if err := backend.Healthy(ctx, candidate); err != nil {
+		if rb, ok := backend.(RollbackBackend); ok {
+			if rbErr := rb.Rollback(ctx); rbErr != nil {
+				return result, fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
+			}
+			result.RolledBack = true
+			result.Activated = false
+			result.Generation = ""
+		}
 		return result, err
 	}
 	if err := backend.Finalize(ctx, candidate); err != nil {

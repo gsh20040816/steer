@@ -18,17 +18,30 @@ type Intent struct {
 }
 
 type Main struct {
-	ID                 string `json:"id"`
-	SchemaVersion      int    `json:"schema_version"`
-	Enabled            bool   `json:"enabled"`
-	LogLevel           string `json:"log_level"`
-	ProbeDirectURL     string `json:"probe_direct"`
-	ProbeProxyURL      string `json:"probe_proxy"`
-	SpeedtestProxyURL  string `json:"speedtest_proxy"`
-	DNSCacheCapacity   int    `json:"dns_cache_capacity,omitempty"`
-	DNSCachePersist    bool   `json:"dns_cache_persist,omitempty"`
-	DirectBypass       string `json:"direct_bypass,omitempty"`
-	DNSOptimisticCache bool   `json:"dns_optimistic_cache,omitempty"`
+	ID                 string   `json:"id"`
+	SchemaVersion      int      `json:"schema_version"`
+	Enabled            bool     `json:"enabled"`
+	LogLevel           string   `json:"log_level"`
+	ProbeDirectURL     string   `json:"probe_direct"`
+	ProbeProxyURL      string   `json:"probe_proxy"`
+	SpeedtestProxyURL  string   `json:"speedtest_proxy"`
+	DNSCacheCapacity   int      `json:"dns_cache_capacity,omitempty"`
+	DNSCachePersist    bool     `json:"dns_cache_persist,omitempty"`
+	DNSOptimisticCache bool     `json:"dns_optimistic_cache,omitempty"`
+	DefaultInterface   string   `json:"default_interface,omitempty"`
+	InfraDomains       []string `json:"infra_domains,omitempty"`
+	Bypass             Bypass   `json:"bypass,omitempty"`
+}
+
+// Bypass configures kernel-level L3/interface static bypass primitives
+// (rendered into platform nftables 0x2024 sets on OpenWrt/Linux).
+type Bypass struct {
+	GeoIPCN          bool     `json:"geoip_cn,omitempty"`
+	Interfaces       []string `json:"interfaces,omitempty"`
+	SourceCIDRs      []string `json:"source_cidrs,omitempty"`
+	DestCIDRs        []string `json:"dest_cidrs,omitempty"`
+	Ports            []int    `json:"ports,omitempty"`
+	ProxyOverrideIPs []string `json:"proxy_override_ips,omitempty"`
 }
 
 type Bootstrap struct {
@@ -131,25 +144,40 @@ type Subscription struct {
 }
 
 type Route struct {
-	ID      string `json:"id"`
-	Enabled bool   `json:"enabled"`
-	Name    string `json:"name,omitempty"`
-	Kind    string `json:"kind"`
-	Tunnel  string `json:"tunnel,omitempty"`
-	Node    string `json:"node,omitempty"`
-	Detour  string `json:"detour,omitempty"`
+	ID      string   `json:"id"`
+	Enabled bool     `json:"enabled"`
+	Name    string   `json:"name,omitempty"`
+	Kind    string   `json:"kind"`
+	Tunnel  string   `json:"tunnel,omitempty"`
+	Node    string   `json:"node,omitempty"`
+	Nodes   []string `json:"nodes,omitempty"`
+	UDPNode string   `json:"udp_node,omitempty"`
+	Detour  string   `json:"detour,omitempty"`
+}
+
+// PrimaryNodes returns the ordered list of primary nodes configured for a
+// single/failover route, normalizing the legacy Node field and Nodes list.
+func (r Route) PrimaryNodes() []string {
+	if len(r.Nodes) > 0 {
+		return r.Nodes
+	}
+	if r.Node != "" {
+		return []string{r.Node}
+	}
+	return nil
 }
 
 type DNSProfile struct {
-	ID            string `json:"id"`
-	Enabled       bool   `json:"enabled"`
-	Name          string `json:"name,omitempty"`
-	Protocol      string `json:"protocol"`
-	Server        string `json:"server"`
-	ServerPort    int    `json:"server_port"`
-	TLSServerName string `json:"tls_server_name,omitempty"`
-	Path          string `json:"path,omitempty"`
-	Insecure      bool   `json:"insecure,omitempty"`
+	ID             string `json:"id"`
+	Enabled        bool   `json:"enabled"`
+	Name           string `json:"name,omitempty"`
+	Protocol       string `json:"protocol"`
+	Server         string `json:"server"`
+	ServerPort     int    `json:"server_port"`
+	DomainStrategy string `json:"domain_strategy,omitempty"`
+	TLSServerName  string `json:"tls_server_name,omitempty"`
+	Path           string `json:"path,omitempty"`
+	Insecure       bool   `json:"insecure,omitempty"`
 }
 
 type LocalProxy struct {

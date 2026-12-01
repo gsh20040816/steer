@@ -679,19 +679,73 @@ func warningForObject(validation Validation, code, objectID string) bool {
 	return false
 }
 
-func TestValidateDirectBypassMode(t *testing.T) {
-	for _, mode := range []string{"", "off", "static", "dns", "always"} {
+func TestValidateVNextPrimitives(t *testing.T) {
+	t.Run("bypass and default interface", func(t *testing.T) {
 		value := validIntent()
-		value.Main.DirectBypass = mode
-		result := Validate(value)
-		found := false
-		for _, issue := range result.Errors {
-			if issue.Code == "INVALID_DIRECT_BYPASS" {
-				found = true
+		value.Main.DefaultInterface = "eth1"
+		value.Main.InfraDomains = []string{"time.cloudflare.com", "ntp.aliyun.com"}
+		value.Main.Bypass = Bypass{
+			GeoIPCN:          true,
+			Interfaces:       []string{"docker0", "wg0"},
+			SourceCIDRs:      []string{"172.18.0.0/16", "fd00:b7::/64"},
+			DestCIDRs:        []string{"202.120.0.0/16", "2001:da8:8000::/48"},
+			Ports:            []int{51413, 6881},
+			ProxyOverrideIPs: []string{"1.1.1.1", "223.5.5.5/32"},
+		}
+		value.Bootstrap.Strategy = ""
+		if result := Validate(value); !result.OK {
+			t.Fatalf("expected valid intent, got %#v", result.Errors)
+		}
+
+		bad := validIntent()
+		bad.Main.DefaultInterface = "eth 1"
+		bad.Main.InfraDomains = []string{"bad host!"}
+		bad.Main.Bypass = Bypass{
+			Interfaces:       []string{"br;lan"},
+			SourceCIDRs:      []string{"not-a-cidr"},
+			Ports:            []int{70000},
+			ProxyOverrideIPs: []string{"invalid"},
+		}
+		res := Validate(bad)
+		for _, code := range []string{"INVALID_INTERFACE", "INVALID_INFRA_DOMAIN", "INVALID_BYPASS_INTERFACE", "INVALID_BYPASS_CIDR", "INVALID_PORT"} {
+			if !hasIssue(res, code) {
+				t.Fatalf("expected error %s, got %#v", code, res.Errors)
 			}
 		}
-		if found != (mode == "always") {
-			t.Fatalf("mode %q: %#v", mode, result.Errors)
+	})
+
+	t.Run("route nodes failover and udp_node", func(t *testing.T) {
+		value := validIntent()
+		primaryID := value.Nodes[0].ID
+		backup := value.Nodes[0]
+		backup.ID = "node_backup"
+		udp := value.Nodes[0]
+		udp.ID = "node_udp"
+		value.Nodes = append(value.Nodes, backup, udp)
+		value.Routes[1].Node = ""
+		value.Routes[1].Nodes = []string{primaryID, "node_backup"}
+		value.Routes[1].UDPNode = "node_udp"
+		if result := Validate(value); !result.OK {
+			t.Fatalf("expected valid failover+udp route, got %#v", result.Errors)
 		}
-	}
+
+		ambiguous := value
+		ambiguous.Routes = append([]Route(nil), value.Routes...)
+		ambiguous.Routes[1].Node = primaryID
+		if res := Validate(ambiguous); !hasIssue(res, "AMBIGUOUS_ROUTE_NODES") {
+			t.Fatalf("expected AMBIGUOUS_ROUTE_NODES, got %#v", res.Errors)
+		}
+	})
+
+	t.Run("dns profile domain_strategy", func(t *testing.T) {
+		value := validIntent()
+		value.DNSProfiles[0].DomainStrategy = "prefer_ipv6"
+		if res := Validate(value); !res.OK {
+			t.Fatalf("expected valid dns domain_strategy, got %#v", res.Errors)
+		}
+		value.DNSProfiles[0].DomainStrategy = "bogus"
+		if res := Validate(value); !hasIssue(res, "INVALID_DOMAIN_STRATEGY") {
+			t.Fatalf("expected INVALID_DOMAIN_STRATEGY, got %#v", res.Errors)
+		}
+	})
 }

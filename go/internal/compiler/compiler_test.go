@@ -251,21 +251,15 @@ func TestCompileNativeMACRulesAndNoForbiddenFeatures(t *testing.T) {
 	}
 }
 
-func TestCompileDoesNotHijackICMP(t *testing.T) {
+func TestCompileOmitsICMPAndBypassRules(t *testing.T) {
 	bundle := Compile(representativeIntent(), testOptions())
-	rules := bundle.SingBox["route"].(map[string]any)["rules"].([]any)
-	icmp := icmpBypassRule(rules)
-	if icmp == nil {
-		t.Fatalf("ICMP must leave the capture path before sniff: %#v", rules)
+	encoded, _ := json.Marshal(bundle.SingBox["route"].(map[string]any)["rules"])
+	text := string(encoded)
+	if strings.Contains(text, `"action":"bypass"`) {
+		t.Fatalf("compiled sing-box rules must not emit NFQUEUE bypass rules: %s", text)
 	}
-	if icmp["action"] != "bypass" || !reflect.DeepEqual(icmp["network"], []string{"icmp"}) || icmp["outbound"] != "steer-route-direct" {
-		t.Fatalf("ICMP bypass is wrong: %#v", icmp)
-	}
-	if _, exists := icmp["inbound"]; exists {
-		t.Fatalf("ICMP bypass must apply to auto_redirect pre-match, not only TUN: %#v", icmp)
-	}
-	if icmpIndex(rules) >= sniffIndex(rules) {
-		t.Fatalf("ICMP bypass must run before sniff: %#v", rules)
+	if strings.Contains(text, `"icmp"`) {
+		t.Fatalf("compiled sing-box rules must not duplicate ICMP rules (handled by kernel nftables): %s", text)
 	}
 }
 

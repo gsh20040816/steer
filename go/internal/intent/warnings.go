@@ -98,8 +98,15 @@ func reachableRuntimeObjects(value Intent) map[string]bool {
 		if route.Kind != "single" {
 			return
 		}
-		if node, exists := nodes[route.Node]; exists && node.Enabled {
-			mark("node", node.ID)
+		for _, nodeID := range route.PrimaryNodes() {
+			if node, exists := nodes[nodeID]; exists && node.Enabled {
+				mark("node", node.ID)
+			}
+		}
+		if route.UDPNode != "" {
+			if node, exists := nodes[route.UDPNode]; exists && node.Enabled {
+				mark("node", node.ID)
+			}
 		}
 		if route.Detour != "" {
 			visitRoute(route.Detour)

@@ -27,6 +27,7 @@ type Output struct {
 	RuntimeDigest        string         `json:"runtime_digest"`
 	RequiredCapabilities []string       `json:"required_capabilities"`
 	GeoRuleSets          []GeoRuleSet   `json:"geo_rule_sets"`
+	Underlay             Underlay       `json:"underlay"`
 	SingBox              map[string]any `json:"sing_box"`
 }
 
@@ -45,9 +46,9 @@ type Target struct {
 	Inbounds             []any      `json:"inbounds"`
 	DNSInboundTags       []string   `json:"dns_inbound_tags"`
 	DNSCapture           DNSCapture `json:"dns_capture"`
-	BypassInboundTags    []string   `json:"bypass_inbound_tags,omitempty"`
 	SniffInboundTags     []string   `json:"sniff_inbound_tags"`
 	DirectRouteAddress   []string   `json:"direct_route_address"`
+	ICMPDirectFallback   bool       `json:"icmp_direct_fallback,omitempty"`
 	RequiredCapabilities []string   `json:"required_capabilities"`
 }
 
@@ -95,12 +96,14 @@ func Compile(intent model.Intent, options Options) Output {
 	}
 	geoSets := collectGeoRuleSets(intent, options.GeoDataDirectory, options.GeoDataBaseURL)
 	dnsPaths := collectDNSPaths(intent)
+	underlay := CollectUnderlay(intent)
 	output := Output{
 		IntentDigest:         IntentDigest(intent),
 		RequiredCapabilities: requiredCapabilities(intent, options.Target),
 		GeoRuleSets:          geoSets,
+		Underlay:             underlay,
 	}
-	output.SingBox = compileSingBox(expandWireGuardRules(intent), options.Target, dnsPaths, geoSets, options.StateDirectory)
+	output.SingBox = compileSingBox(expandWireGuardRules(intent), options.Target, dnsPaths, geoSets, underlay, options.StateDirectory)
 	output.RuntimeDigest = RuntimeDigest(intent, output.SingBox)
 	return output
 }
@@ -120,10 +123,12 @@ func RuntimeDigest(intent model.Intent, singBox map[string]any) string {
 		ProbeDirect    string         `json:"probe_direct"`
 		ProbeProxy     string         `json:"probe_proxy"`
 		ProbeSpeedtest string         `json:"probe_speedtest"`
+		Bypass         model.Bypass   `json:"bypass,omitempty"`
 		SingBox        map[string]any `json:"sing_box"`
 	}{
 		Enabled: intent.Main.Enabled, ProbeDirect: intent.Main.ProbeDirectURL,
-		ProbeProxy: intent.Main.ProbeProxyURL, ProbeSpeedtest: intent.Main.SpeedtestProxyURL, SingBox: singBox,
+		ProbeProxy: intent.Main.ProbeProxyURL, ProbeSpeedtest: intent.Main.SpeedtestProxyURL,
+		Bypass: intent.Main.Bypass, SingBox: singBox,
 	})
 }
 
@@ -219,7 +224,7 @@ func addGeoSet(result *[]GeoRuleSet, seen map[string]bool, seedDirectory, baseUR
 	})
 }
 
-func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoRuleSets []GeoRuleSet, stateDirectory string) map[string]any {
+func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoRuleSets []GeoRuleSet, underlay Underlay, stateDirectory string) map[string]any {
 	profiles := indexDNSProfiles(intent.DNSProfiles)
 	routes := indexRoutes(intent.Routes)
 
@@ -254,7 +259,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		case "wireguard":
 			outbounds = append(outbounds, map[string]any{"type": "selector", "tag": routeTag(route.ID), "outbounds": []string{wireGuardTag(route.Tunnel)}})
 		case "single":
-			outbounds = append(outbounds, compileRouteOutbound(route, nodes))
+			outbounds = append(outbounds, compileRouteOutbounds(route, nodes)...)
 		}
 	}
 
@@ -291,73 +296,120 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 			"inbound": capture.TUNInboundTags, "network": []string{"tcp", "udp"}, "port": []uint16{53}, "action": "hijack-dns",
 		})
 	}
-	routeRules = append(routeRules, compileICMPRules(intent, target)...)
-	if len(target.DirectRouteAddress) > 0 {
-		for _, route := range intent.Routes {
-			if route.Enabled && route.Kind == "direct" {
-				direct := map[string]any{
-					"ip_cidr": target.DirectRouteAddress, "action": "route", "outbound": routeTag(route.ID),
-				}
-				if len(target.SniffInboundTags) > 0 {
-					direct["inbound"] = target.SniffInboundTags
-				}
-				if len(endpoints) > 0 {
-					privateFallback = append(privateFallback, direct)
-				} else {
-					routeRules = append(routeRules, direct)
-				}
-				break
-			}
+	directID := enabledDirectRouteID(intent)
+	if target.ICMPDirectFallback && directID != "" {
+		routeRules = append(routeRules, map[string]any{
+			"network": []string{"icmp"}, "action": "route", "outbound": routeTag(directID),
+		})
+	}
+	if len(target.DirectRouteAddress) > 0 && directID != "" {
+		direct := map[string]any{
+			"ip_cidr": target.DirectRouteAddress, "action": "route", "outbound": routeTag(directID),
+		}
+		if len(target.SniffInboundTags) > 0 {
+			direct["inbound"] = target.SniffInboundTags
+		}
+		if len(endpoints) > 0 {
+			privateFallback = append(privateFallback, direct)
+		} else {
+			routeRules = append(routeRules, direct)
 		}
 	}
-	routeRules = append(routeRules, compileDirectBypass(intent, target)...)
 	routeRules = append(routeRules, map[string]any{"inbound": sniffInboundTags, "action": "sniff", "timeout": "300ms"})
 	// Keep server unset so sing-box reuses the DNS Router rules below to select
 	// the rule-specific (DNS Profile, Route) path. Resolve is a non-final action
 	// and sing-box only performs its lookup for domain destinations, leaving the
 	// already-addressed TUN path as a no-op before normal route evaluation.
 	routeRules = append(routeRules, map[string]any{"inbound": sniffInboundTags, "action": "resolve"})
-	dnsRules := []any{}
-	for _, t := range intent.WireGuardTunnels {
-		if t.Enabled {
-			for _, p := range t.Peers {
-				if p.Server != "" {
-					dnsRules = append(dnsRules, map[string]any{"domain": []string{p.Server}, "action": "route", "server": BootstrapDNSServerTag, "disable_cache": true})
-				}
-			}
+	if len(intent.Main.InfraDomains) > 0 && directID != "" {
+		infra := make([]string, len(intent.Main.InfraDomains))
+		for i, d := range intent.Main.InfraDomains {
+			infra[i] = strings.ToLower(strings.TrimSpace(d))
 		}
+		sort.Strings(infra)
+		routeRules = append(routeRules, map[string]any{
+			"domain": unique(infra), "action": "route", "outbound": routeTag(directID),
+		})
 	}
+
+	dnsRules := []any{}
+	for _, domain := range underlay.WireGuardDomain {
+		dnsRules = append(dnsRules, map[string]any{"domain": []string{domain}, "action": "route", "server": BootstrapDNSServerTag, "disable_cache": true})
+	}
+	if len(underlay.Domains) > 0 {
+		dnsRules = append(dnsRules, map[string]any{"domain": underlay.Domains, "action": "route", "server": BootstrapDNSServerTag})
+	}
+
 	var defaultRule model.Rule
 	for _, rule := range intent.Rules {
-		if !rule.Enabled {
-			continue
-		}
-		if rule.Default {
+		if rule.Enabled && rule.Default {
 			defaultRule = rule
+			break
+		}
+	}
+
+	for _, rule := range intent.Rules {
+		if !rule.Enabled || rule.Default {
 			continue
 		}
-		routeMatch := compileRuleMatch(rule, false)
-		if routes[rule.Route].Kind == "block" {
+		targetRoute := routes[rule.Route]
+		if targetRoute.Kind == "block" {
+			routeMatch := compileRuleMatch(rule, false)
 			routeMatch["action"] = "reject"
+			routeRules = append(routeRules, routeMatch)
 		} else {
-			routeMatch["action"] = "route"
-			routeMatch["outbound"] = routeTag(rule.Route)
+			if targetRoute.UDPNode != "" && ruleAllowsUDP(rule.Network) {
+				if isUDPOnly(rule.Network) {
+					udpMatch := compileRuleMatch(rule, false)
+					udpMatch["action"] = "route"
+					udpMatch["outbound"] = routeUDPTag(rule.Route)
+					routeRules = append(routeRules, udpMatch)
+				} else {
+					udpRule := rule
+					udpRule.Network = []string{"udp"}
+					udpMatch := compileRuleMatch(udpRule, false)
+					udpMatch["action"] = "route"
+					udpMatch["outbound"] = routeUDPTag(rule.Route)
+					routeRules = append(routeRules, udpMatch)
+
+					routeMatch := compileRuleMatch(rule, false)
+					routeMatch["action"] = "route"
+					routeMatch["outbound"] = routeTag(rule.Route)
+					routeRules = append(routeRules, routeMatch)
+				}
+			} else {
+				routeMatch := compileRuleMatch(rule, false)
+				routeMatch["action"] = "route"
+				routeMatch["outbound"] = routeTag(rule.Route)
+				routeRules = append(routeRules, routeMatch)
+			}
 		}
-		routeRules = append(routeRules, routeMatch)
 		if dnsMatch := compileRuleMatch(rule, true); len(dnsMatch) > 0 {
-			if routes[rule.Route].Kind == "block" {
+			if targetRoute.Kind == "block" {
 				if len(model.DNSProjectionUnsupportedConditions(rule)) > 0 {
 					continue
 				}
 				dnsMatch["action"] = "reject"
+				dnsRules = append(dnsRules, dnsMatch)
 			} else {
+				if shouldDowngradeECH(rule, defaultRule.Route) {
+					echMatch := combine([]map[string]any{{"query_type": []string{"HTTPS"}}, compileRuleMatch(rule, true)}, "and")
+					echMatch["action"] = "predefined"
+					echMatch["rcode"] = "NOERROR"
+					dnsRules = append(dnsRules, echMatch)
+				}
 				dnsMatch["action"] = "route"
 				dnsMatch["server"] = dnsPathTag(rule.DNSProfile, rule.Route)
+				dnsRules = append(dnsRules, dnsMatch)
 			}
-			dnsRules = append(dnsRules, dnsMatch)
 		}
 	}
 	routeRules = append(routeRules, privateFallback...)
+	if routes[defaultRule.Route].UDPNode != "" {
+		routeRules = append(routeRules, map[string]any{
+			"network": []string{"udp"}, "action": "route", "outbound": routeUDPTag(defaultRule.Route),
+		})
+	}
 	finalDNS := BootstrapDNSServerTag
 	if routes[defaultRule.Route].Kind == "block" {
 		dnsRules = append(dnsRules, map[string]any{"action": "reject"})
@@ -387,16 +439,19 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 	finalRoute := routeTag(defaultRule.Route)
 	if routes[defaultRule.Route].Kind == "block" {
 		routeRules = append(routeRules, map[string]any{"action": "reject"})
-		for _, route := range intent.Routes {
-			if route.Enabled && route.Kind == "direct" {
-				finalRoute = routeTag(route.ID)
-				break
-			}
+		if directID != "" {
+			finalRoute = routeTag(directID)
 		}
 	}
+	defaultResolver := clean(map[string]any{"server": BootstrapDNSServerTag, "strategy": intent.Bootstrap.Strategy})
 	routeOptions := map[string]any{
-		"rules": routeRules, "rule_set": ruleSets, "final": finalRoute, "auto_detect_interface": true,
-		"default_domain_resolver": map[string]any{"server": BootstrapDNSServerTag, "strategy": intent.Bootstrap.Strategy},
+		"rules": routeRules, "rule_set": ruleSets, "final": finalRoute,
+		"default_domain_resolver": defaultResolver,
+	}
+	if intent.Main.DefaultInterface != "" {
+		routeOptions["default_interface"] = intent.Main.DefaultInterface
+	} else {
+		routeOptions["auto_detect_interface"] = true
 	}
 	result := map[string]any{
 		"log":       map[string]any{"level": intent.Main.LogLevel, "timestamp": true},
@@ -603,19 +658,51 @@ func CompileRouteChainOutbounds(intent model.Intent, routeID string) []any {
 	outbounds := make([]any, 0, len(included))
 	for _, route := range intent.Routes {
 		if included[route.ID] {
-			outbounds = append(outbounds, compileRouteOutbound(route, nodes))
+			outbounds = append(outbounds, compileRouteOutbounds(route, nodes)...)
 		}
 	}
 	return outbounds
 }
 
-func compileRouteOutbound(route model.Route, nodes map[string]model.Node) map[string]any {
-	outbound := compileNode(nodes[route.Node])
-	outbound["tag"] = routeTag(route.ID)
-	if route.Detour != "" {
-		outbound["detour"] = routeTag(route.Detour)
+func compileRouteOutbounds(route model.Route, nodes map[string]model.Node) []any {
+	primaryNodes := route.PrimaryNodes()
+	var result []any
+	if len(primaryNodes) == 1 {
+		outbound := compileNode(nodes[primaryNodes[0]])
+		outbound["tag"] = routeTag(route.ID)
+		if route.Detour != "" {
+			outbound["detour"] = routeTag(route.Detour)
+		}
+		result = append(result, outbound)
+	} else if len(primaryNodes) > 1 {
+		memberTags := make([]string, 0, len(primaryNodes))
+		for _, nodeID := range primaryNodes {
+			tag := routeMemberTag(route.ID, nodeID)
+			outbound := compileNode(nodes[nodeID])
+			outbound["tag"] = tag
+			if route.Detour != "" {
+				outbound["detour"] = routeTag(route.Detour)
+			}
+			result = append(result, outbound)
+			memberTags = append(memberTags, tag)
+		}
+		result = append(result, map[string]any{
+			"type":      "urltest",
+			"tag":       routeTag(route.ID),
+			"outbounds": memberTags,
+			"interval":  "3m",
+			"tolerance": 50,
+		})
 	}
-	return outbound
+	if route.UDPNode != "" {
+		udpOutbound := compileNode(nodes[route.UDPNode])
+		udpOutbound["tag"] = routeUDPTag(route.ID)
+		if route.Detour != "" {
+			udpOutbound["detour"] = routeTag(route.Detour)
+		}
+		result = append(result, udpOutbound)
+	}
+	return result
 }
 
 func compileTLSIfConfigured(node model.Node) map[string]any {
@@ -664,13 +751,17 @@ func compileTLS(serverName string, insecure bool, fingerprint, publicKey, shortI
 	return clean(result)
 }
 
-func compileDNSPath(profile model.DNSProfile, route model.Route, path DNSPath, domainResolverStrategy string) map[string]any {
+func compileDNSPath(profile model.DNSProfile, route model.Route, path DNSPath, defaultStrategy string) map[string]any {
 	result := map[string]any{"type": profile.Protocol, "tag": path.Tag, "server": profile.Server, "server_port": profile.ServerPort}
 	if route.Kind == "single" || route.Kind == "wireguard" {
 		result["detour"] = routeTag(path.Route)
 	}
 	if _, err := netip.ParseAddr(profile.Server); err != nil {
-		result["domain_resolver"] = map[string]any{"server": BootstrapDNSServerTag, "strategy": domainResolverStrategy}
+		strategy := profile.DomainStrategy
+		if strategy == "" {
+			strategy = defaultStrategy
+		}
+		result["domain_resolver"] = clean(map[string]any{"server": BootstrapDNSServerTag, "strategy": strategy})
 	}
 	if profile.Protocol == "tls" || profile.Protocol == "https" || profile.Protocol == "quic" || profile.Protocol == "h3" {
 		result["tls"] = map[string]any{"enabled": true, "server_name": profile.TLSServerName, "insecure": profile.Insecure}
@@ -834,9 +925,54 @@ func enabledDirectRouteID(intent model.Intent) string {
 }
 
 func routeTag(id string) string               { return "steer-route-" + id }
+func routeMemberTag(route, node string) string { return "steer-route-" + route + "-node-" + node }
+func routeUDPTag(id string) string            { return "steer-route-" + id + "-udp" }
 func nodeTag(id string) string                { return "steer-node-" + id }
 func localProxyTag(id string) string          { return "steer-local-" + id }
 func dnsPathTag(profile, route string) string { return "steer-dns-" + profile + "-via-" + route }
+
+func shouldDowngradeECH(rule model.Rule, defaultRouteID string) bool {
+	if len(rule.DomainMatch) == 0 || rule.Route == defaultRouteID {
+		return false
+	}
+	return !isLocalOrCNDomainMatch(rule.DomainMatch)
+}
+
+func isLocalOrCNDomainMatch(expressions []string) bool {
+	if len(expressions) == 0 {
+		return false
+	}
+	for _, expr := range expressions {
+		lower := strings.ToLower(strings.TrimSpace(expr))
+		switch lower {
+		case "geosite:cn", "geosite:geolocation-cn", "geosite:private", "geosite:apple-cn", "geosite:google-cn",
+			"domain:lan", "full:lan", "domain:local", "domain:home.arpa":
+			continue
+		default:
+			if strings.HasSuffix(lower, ".lan") || strings.HasSuffix(lower, ".local") {
+				continue
+			}
+			return false
+		}
+	}
+	return true
+}
+
+func ruleAllowsUDP(networks []string) bool {
+	if len(networks) == 0 {
+		return true
+	}
+	for _, n := range networks {
+		if n == "udp" {
+			return true
+		}
+	}
+	return false
+}
+
+func isUDPOnly(networks []string) bool {
+	return len(networks) == 1 && networks[0] == "udp"
+}
 func sortedKeys[V any](values map[string]V) []string {
 	result := make([]string, 0, len(values))
 	for key := range values {

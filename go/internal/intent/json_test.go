@@ -19,7 +19,7 @@ func TestJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Main != want.Main || got.Bootstrap != want.Bootstrap {
+	if !reflect.DeepEqual(got.Main, want.Main) || got.Bootstrap != want.Bootstrap {
 		t.Fatalf("round trip changed intent: %#v", got)
 	}
 }

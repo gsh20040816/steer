@@ -23,10 +23,10 @@ func ValidateWithGeoDataDirectory(value model.Intent, seedDirectory string) mode
 		IPv6WildcardDualStack: true,
 		GeoDataDirectory:      seedDirectory,
 	})
-	if value.Main.DirectBypass != "" && value.Main.DirectBypass != "off" {
+	if b := value.Main.Bypass; b.GeoIPCN || len(b.Interfaces) > 0 || len(b.SourceCIDRs) > 0 || len(b.DestCIDRs) > 0 || len(b.Ports) > 0 || len(b.ProxyOverrideIPs) > 0 {
 		validation.Errors = append(validation.Errors, model.Issue{
-			Code: "PLATFORM_UNSUPPORTED_DIRECT_BYPASS", ObjectType: "steer", ObjectID: value.Main.ID,
-			Option: "direct_bypass", Message: "macOS does not support kernel direct bypass",
+			Code: "PLATFORM_UNSUPPORTED_BYPASS", ObjectType: "steer", ObjectID: value.Main.ID,
+			Option: "bypass", Message: "macOS does not support nftables kernel bypass",
 		})
 	}
 	// The control daemon runs sing-box as root on behalf of any admin-group

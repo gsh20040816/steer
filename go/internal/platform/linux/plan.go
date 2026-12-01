@@ -5,6 +5,7 @@ package linux
 import (
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/gsh20040816/steer/go/internal/nftables"
 )
 
 const (
@@ -17,7 +18,6 @@ const (
 	AutoRedirectInputMark  = 0x2023
 	AutoRedirectOutputMark = 0x2024
 	AutoRedirectResetMark  = 0x2025
-	AutoRedirectNFQueue    = 100
 )
 
 var nonGlobalIPv4 = []string{
@@ -37,29 +37,35 @@ type Plan struct {
 }
 
 type Resources struct {
-	TunInterface           string   `json:"tun_interface"`
-	TunAddresses           []string `json:"tun_addresses"`
-	DNSPort                int      `json:"dns_port"`
-	DNSPort6               int      `json:"dns_port6"`
-	TunTable               int      `json:"tun_table"`
-	TunPriority            int      `json:"tun_priority"`
-	TunFallbackPriority    int      `json:"tun_fallback_priority"`
-	AutoRedirectInputMark  int      `json:"auto_redirect_input_mark"`
-	AutoRedirectOutputMark int      `json:"auto_redirect_output_mark"`
-	AutoRedirectResetMark  int      `json:"auto_redirect_reset_mark"`
-	AutoRedirectNFQueue    int      `json:"auto_redirect_nfqueue"`
-	ExcludeMACAddresses    []string `json:"exclude_mac_addresses,omitempty"`
+	TunInterface           string       `json:"tun_interface"`
+	TunAddresses           []string     `json:"tun_addresses"`
+	DNSPort                int          `json:"dns_port"`
+	DNSPort6               int          `json:"dns_port6"`
+	TunTable               int          `json:"tun_table"`
+	TunPriority            int          `json:"tun_priority"`
+	TunFallbackPriority    int          `json:"tun_fallback_priority"`
+	AutoRedirectInputMark  int          `json:"auto_redirect_input_mark"`
+	AutoRedirectOutputMark int          `json:"auto_redirect_output_mark"`
+	AutoRedirectResetMark  int          `json:"auto_redirect_reset_mark"`
+	UnderlayIPv4           []string     `json:"underlay_ipv4,omitempty"`
+	UnderlayIPv6           []string     `json:"underlay_ipv6,omitempty"`
+	Bypass                 model.Bypass `json:"bypass,omitempty"`
+	GeoIPCNFile            string       `json:"geoip_cn_file,omitempty"`
+	WGAllowedV4            []string     `json:"wg_allowed_v4,omitempty"`
+	WGAllowedV6            []string     `json:"wg_allowed_v6,omitempty"`
 }
 
 func NewPlan(intent model.Intent) Plan {
+	underlay := compiler.CollectUnderlay(intent)
+	wgV4, wgV6 := nftables.SplitWireGuardPrefixes(intent.WireGuardTunnels)
 	return Plan{SchemaVersion: 1, Resources: Resources{
 		TunInterface: TunInterface,
 		TunAddresses: []string{"198.18.0.1/30", "fdfe:dcba:9876::1/126"},
 		DNSPort:      DNSPort, DNSPort6: DNSPort6, TunTable: TunTable, TunPriority: TunPriority,
 		TunFallbackPriority: TunFallbackPriority, AutoRedirectInputMark: AutoRedirectInputMark,
 		AutoRedirectOutputMark: AutoRedirectOutputMark, AutoRedirectResetMark: AutoRedirectResetMark,
-		AutoRedirectNFQueue: AutoRedirectNFQueue,
-		ExcludeMACAddresses: compiler.DirectMACExclusions(intent),
+		UnderlayIPv4: underlay.IPv4, UnderlayIPv6: underlay.IPv6,
+		Bypass: intent.Main.Bypass, WGAllowedV4: wgV4, WGAllowedV6: wgV6,
 	}}
 }
 
@@ -74,7 +80,6 @@ func (plan Plan) CompilerTarget() compiler.Target {
 			"auto_redirect_input_mark":                   plan.Resources.AutoRedirectInputMark,
 			"auto_redirect_output_mark":                  plan.Resources.AutoRedirectOutputMark,
 			"auto_redirect_reset_mark":                   plan.Resources.AutoRedirectResetMark,
-			"auto_redirect_nfqueue":                      plan.Resources.AutoRedirectNFQueue,
 			"route_exclude_address":                      append(append([]string{}, nonGlobalIPv4...), nonGlobalIPv6...),
 		},
 		map[string]any{
@@ -86,13 +91,10 @@ func (plan Plan) CompilerTarget() compiler.Target {
 			"network": []string{"tcp", "udp"},
 		},
 	}
-	if len(plan.Resources.ExcludeMACAddresses) > 0 {
-		inbounds[0].(map[string]any)["exclude_mac_address"] = append([]string{}, plan.Resources.ExcludeMACAddresses...)
-	}
 
 	return compiler.Target{
 		TUNAddresses: append([]string{}, plan.Resources.TunAddresses...),
-		Inbounds:     inbounds, DNSInboundTags: []string{"steer-dns4", "steer-dns6"}, SniffInboundTags: []string{"steer-tun"}, BypassInboundTags: []string{"steer-tun"},
+		Inbounds:     inbounds, DNSInboundTags: []string{"steer-dns4", "steer-dns6"}, SniffInboundTags: []string{"steer-tun"},
 		DNSCapture:           compiler.DNSCapture{TUNInboundTags: []string{"steer-tun"}},
 		RequiredCapabilities: []string{"tun", "auto_route", "auto_redirect"},
 	}

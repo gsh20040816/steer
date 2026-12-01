@@ -78,6 +78,7 @@ func (plan Plan) CompilerTarget() compiler.Target {
 		DNSCapture:           compiler.DNSCapture{Mode: compiler.DNSCaptureTUNPort53Hijack, InboundTags: []string{"steer-tun"}},
 		SniffInboundTags:     []string{"steer-tun"},
 		DirectRouteAddress:   append([]string{}, privateRouteAddress...),
+		ICMPDirectFallback:   true,
 		RequiredCapabilities: []string{"tun", "auto_route"},
 	}
 }
