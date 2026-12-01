@@ -31,7 +31,6 @@ jobs:
         run: |
           node tests/node/luci_view_test.js
           node tests/node/steer_helper_test.js
-          node tests/node/linux_web_test.js
 
       - name: Check shared Go core and platform adapters
         working-directory: go

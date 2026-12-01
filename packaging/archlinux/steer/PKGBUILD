@@ -21,7 +21,6 @@ makedepends=(
 )
 backup=(
   'etc/steer/config.json'
-  'etc/steer/web.json'
 )
 install=steer.install
 source=(
@@ -44,22 +43,29 @@ build() {
     -ldflags="-s -w -X main.version=$pkgver" \
     -o steer \
     ./cmd/steer-linux
+  CGO_ENABLED=0 go build \
+    -trimpath \
+    -ldflags="-s -w" \
+    -o steerd \
+    ./cmd/steerd
 }
 
 package() {
   cd "$pkgname"
 
   install -Dm755 go/steer "$pkgdir/usr/bin/steer"
+  install -Dm755 go/steerd "$pkgdir/usr/bin/steerd"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -dm700 "$pkgdir/etc/steer"
   install -m600 linux/config.example.json "$pkgdir/etc/steer/config.json"
-  install -m600 linux/web.example.json "$pkgdir/etc/steer/web.json"
   install -dm755 "$pkgdir/usr/share/steer"
   cp -a "$srcdir/geodata-seed" "$pkgdir/usr/share/steer/geodata-seed"
   install -Dm644 linux/systemd/steer.service \
     "$pkgdir/usr/lib/systemd/system/steer.service"
-  install -Dm644 linux/systemd/steer-web.service \
-    "$pkgdir/usr/lib/systemd/system/steer-web.service"
+  install -Dm644 linux/systemd/steerd.service \
+    "$pkgdir/usr/lib/systemd/system/steerd.service"
+  install -Dm644 linux/sysusers.d/steer.conf \
+    "$pkgdir/usr/lib/sysusers.d/steer.conf"
   install -Dm644 linux/systemd/steer-subscription.service \
     "$pkgdir/usr/lib/systemd/system/steer-subscription.service"
   install -Dm644 linux/systemd/steer-subscription.timer \

@@ -37,9 +37,10 @@ type BackendOptions struct {
 }
 
 type Backend struct {
-	runner  Runner
-	options BackendOptions
-	plan    Plan
+	runner   Runner
+	options  BackendOptions
+	plan     Plan
+	previous string
 }
 
 func NewBackend(runner Runner, value model.Intent, options BackendOptions) *Backend {
@@ -107,6 +108,7 @@ var runtimeFiles = []generation.RuntimeFile{{Name: "platform.json"}}
 func (backend *Backend) Activate(ctx context.Context, candidate generation.Candidate) (bool, error) {
 	if current, err := backend.paths().LoadCurrent(); err == nil {
 		directory := filepath.Join(backend.paths().GenerationsDirectory, current.Directory)
+		backend.previous = directory
 		if generation.Unchanged(ctx, directory, candidate, runtimeFiles, func(ctx context.Context) error {
 			return backend.checkHealthyOnce(ctx, directory)
 		}) {
@@ -123,6 +125,19 @@ func (backend *Backend) Activate(ctx context.Context, candidate generation.Candi
 		return true, err
 	}
 	return true, backend.startLaunchDaemon(ctx)
+}
+
+func (backend *Backend) Rollback(ctx context.Context) error {
+	if backend.previous == "" {
+		return fmt.Errorf("no previous macOS generation available for rollback")
+	}
+	if err := backend.stopLaunchDaemon(ctx); err != nil {
+		return err
+	}
+	if err := backend.publishCandidate(generation.Candidate{Directory: backend.previous}); err != nil {
+		return err
+	}
+	return backend.startLaunchDaemon(ctx)
 }
 
 // ActivateForServiceStart publishes a cold-start candidate without asking

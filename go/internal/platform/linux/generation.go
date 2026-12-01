@@ -29,9 +29,10 @@ type BackendOptions struct {
 }
 
 type Backend struct {
-	runner  Runner
-	options BackendOptions
-	plan    Plan
+	runner   Runner
+	options  BackendOptions
+	plan     Plan
+	previous string
 }
 
 func NewBackend(runner Runner, value model.Intent, options BackendOptions) *Backend {

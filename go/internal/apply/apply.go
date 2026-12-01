@@ -8,6 +8,7 @@ package apply
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	"github.com/gsh20040816/steer/go/internal/generation"
@@ -66,23 +67,31 @@ func Run(ctx context.Context, value model.Intent, options compiler.Options, back
 		return result, err
 	}
 	result.CandidateGeneration = candidate.Directory
-	restarted, err := backend.Activate(ctx, candidate)
-	result.Restarted = restarted
-	if err != nil {
-		return result, err
-	}
-	result.Generation = candidate.Directory
-	result.Activated = true
-	if err := backend.Healthy(ctx, candidate); err != nil {
+	rollback := func(cause error) (Result, error) {
 		if rb, ok := backend.(RollbackBackend); ok {
-			if rbErr := rb.Rollback(ctx); rbErr != nil {
-				return result, fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
+			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if rbErr := rb.Rollback(rbCtx); rbErr != nil {
+				return result, fmt.Errorf("%w (rollback failed: %v)", cause, rbErr)
 			}
 			result.RolledBack = true
 			result.Activated = false
 			result.Generation = ""
 		}
+		return result, cause
+	}
+	restarted, err := backend.Activate(ctx, candidate)
+	result.Restarted = restarted
+	if err != nil {
+		if restarted {
+			return rollback(err)
+		}
 		return result, err
+	}
+	result.Generation = candidate.Directory
+	result.Activated = true
+	if err := backend.Healthy(ctx, candidate); err != nil {
+		return rollback(err)
 	}
 	if err := backend.Finalize(ctx, candidate); err != nil {
 		return result, err

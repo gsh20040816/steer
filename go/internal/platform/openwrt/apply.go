@@ -22,6 +22,9 @@ var runtimeFiles = []generation.RuntimeFile{{Name: "platform.json"}, {Name: "fir
 
 func (backend *Backend) Activate(ctx context.Context, candidate generation.Candidate) (bool, error) {
 	current := filepath.Join(backend.options.RunDirectory, "current")
+	if resolved, err := filepath.EvalSymlinks(current); err == nil {
+		backend.previous = resolved
+	}
 	if generation.Unchanged(ctx, current, candidate, runtimeFiles, func(ctx context.Context) error {
 		return checkHealthOnce(ctx, backend.runner, backend.plan, backend.options.CheckListeners, backend.options.NFTBinary)
 	}) {
@@ -37,6 +40,22 @@ func (backend *Backend) Activate(ctx context.Context, candidate generation.Candi
 		return true, fmt.Errorf("start candidate generation: %w", err)
 	}
 	return true, nil
+}
+
+func (backend *Backend) Rollback(ctx context.Context) error {
+	if backend.previous == "" {
+		return fmt.Errorf("no previous generation available for rollback")
+	}
+	if _, err := backend.runner.Output(ctx, backend.options.InitScript, "stop"); err != nil {
+		return fmt.Errorf("stop failed generation during rollback: %w", err)
+	}
+	if err := ActivateGeneration(ctx, backend.runner, generation.Candidate{Directory: backend.previous}, backend.options.RunDirectory, backend.options.NFTBinary); err != nil {
+		return err
+	}
+	if _, err := backend.runner.Output(ctx, "/usr/bin/env", "STEER_USE_CURRENT=1", backend.options.InitScript, "start"); err != nil {
+		return fmt.Errorf("restart previous generation during rollback: %w", err)
+	}
+	return nil
 }
 
 // ActivateForServiceStart installs a prepared generation while procd is

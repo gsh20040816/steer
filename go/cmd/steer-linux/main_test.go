@@ -3,6 +3,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/gsh20040816/steer/go/internal/geodata"
+	model "github.com/gsh20040816/steer/go/internal/intent"
 	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
 )
 
@@ -105,4 +110,43 @@ func TestGeoCatalogLoadsPackageManifest(t *testing.T) {
 	if err := runGeoCatalog([]string{"-kind", "geosite", "-seed-dir", seedDirectory}); err != nil {
 		t.Fatalf("geo-catalog did not use the package manifest: %v", err)
 	}
+}
+
+func webTestIntent() model.Intent {
+	return model.Intent{
+		Main:        model.Main{ID: "main", SchemaVersion: model.SchemaVersion, Enabled: false, LogLevel: "warn", ProbeDirectURL: "https://direct.example/", ProbeProxyURL: "https://proxy.example/", SpeedtestProxyURL: "https://speed.example/"},
+		Bootstrap:   model.Bootstrap{ID: "bootstrap", Protocol: "udp", Server: "1.1.1.1", ServerPort: 53, Strategy: "prefer_ipv4"},
+		Routes:      []model.Route{{ID: "direct", Enabled: true, Kind: "direct"}},
+		DNSProfiles: []model.DNSProfile{{ID: "dns", Enabled: true, Protocol: "udp", Server: "1.1.1.1", ServerPort: 53}},
+		Rules:       []model.Rule{{ID: "default", Enabled: true, Default: true, DNSProfile: "dns", Route: "direct"}},
+	}
+}
+
+func writeWebSeed(t *testing.T, root string) string {
+	t.Helper()
+	seedDir := filepath.Join(root, "geodata-seed")
+	rulesDir := filepath.Join(seedDir, "rules")
+	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("stub-srs")
+	srsPath := filepath.Join(rulesDir, "steer-geosite-cn.srs")
+	if err := os.WriteFile(srsPath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+	manifest := geodata.Manifest{
+		SchemaVersion: geodata.ManifestSchemaVersion,
+		Upstream:      geodata.UpstreamIdentity{Repository: geodata.UpstreamRepository, Version: "test", GeoSiteSHA256: strings.Repeat("a", 64), GeoIPSHA256: strings.Repeat("b", 64)},
+		Tools:         geodata.ToolIdentity{GeoViewRef: geodata.GeoViewCommit, SingBoxVersion: "1.14.0"},
+		Rules:         []geodata.Rule{{Kind: "geosite", Category: "cn", Tag: "steer-geosite-cn", Path: "rules/steer-geosite-cn.srs", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(payload))}},
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seedDir, "manifest.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return seedDir
 }

@@ -31,10 +31,6 @@ func run(args []string) error {
 		return runGeoCatalog(args[1:])
 	case "subscription":
 		return runSubscription(args[1:])
-	case "web":
-		return runWeb(args[1:])
-	case "web-token":
-		return runWebToken(args[1:])
 	case "_run":
 		return runService(args[1:])
 	case "_migrate":
@@ -45,5 +41,5 @@ func run(args []string) error {
 }
 
 func usage() error {
-	return errors.New("usage: steer version|validate|apply|health|status|probe|cleanup|geo-catalog|subscription|web|web-token|_run [flags]")
+	return errors.New("usage: steer version|validate|apply|health|status|probe|cleanup|geo-catalog|subscription|_run [flags]")
 }

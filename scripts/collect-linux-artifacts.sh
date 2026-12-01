@@ -19,11 +19,14 @@ for target in x86_64 aarch64; do
 	binary="$binary_root/steer-linux-$target"
 	package_name="steer-linux-$target"
 	package_root="$work_dir/$package_name"
-	mkdir -p "$package_root/systemd"
+	mkdir -p "$package_root/systemd" "$package_root/sysusers.d"
 	install -m 0755 "$binary" "$package_root/steer"
+	if [ -f "$binary_root/steerd-linux-$target" ]; then
+		install -m 0755 "$binary_root/steerd-linux-$target" "$package_root/steerd"
+	fi
 	install -m 0644 "$project_root"/linux/systemd/*.service "$project_root"/linux/systemd/*.timer "$package_root/systemd/"
+	install -m 0644 "$project_root"/linux/sysusers.d/*.conf "$package_root/sysusers.d/"
 	install -m 0644 "$project_root/linux/config.example.json" "$package_root/config.example.json"
-	install -m 0644 "$project_root/linux/web.example.json" "$package_root/web.example.json"
 	install -m 0644 "$project_root/LICENSE" "$package_root/LICENSE"
 	cp -R "$seed_root" "$package_root/geodata-seed"
 	temporary_tar="$work_dir/$package_name.tar"
