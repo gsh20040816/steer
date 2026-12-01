@@ -397,6 +397,7 @@ enum NodeDisplaySorting {
 struct ProbeLatestPresentation: Identifiable, Sendable {
     let id: String
     let text: String
+    let compact: String
     let ok: Bool
     let stale: Bool
 }
@@ -2723,9 +2724,14 @@ final class AppModel: ObservableObject {
         let outcome = result.ok ? "成功" : "失败"
         let metric = result.ok ? result.summary : result.errorSummary
         let label = download ? "下载" : "连接"
+        let compact: String = {
+            let base = result.ok ? (result.summary.isEmpty ? "成功" : result.summary) : "失败"
+            return result.stale ? "\(base) (过期)" : base
+        }()
         return ProbeLatestPresentation(
             id: kind,
             text: "\(label) · 上次 \(result.localizedTestedAt) · \(result.stale ? "已过期 · " : "")\(outcome) · \(metric)",
+            compact: compact,
             ok: result.ok,
             stale: result.stale
         )

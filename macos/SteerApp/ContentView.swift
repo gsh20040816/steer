@@ -1620,15 +1620,12 @@ struct DraftCollectionView: View {
         let presentation = model.latestProbePresentation(
             scope: "nodes", objectID: item.identifier, download: download
         )
-        let prefix = download ? "下载 · " : "连接 · "
         return AnyView(
-            VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
                 probeButton(item: item, scope: "nodes", download: download)
                 if let presentation {
-                    Text(presentation.text.hasPrefix(prefix)
-                         ? String(presentation.text.dropFirst(prefix.count))
-                         : presentation.text)
-                        .font(.caption2.monospaced())
+                    Text(presentation.compact)
+                        .font(.caption.weight(.medium).monospacedDigit())
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .foregroundStyle(
