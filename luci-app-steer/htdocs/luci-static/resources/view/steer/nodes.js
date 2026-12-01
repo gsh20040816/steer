@@ -40,9 +40,16 @@ return view.extend({
 		o.value('block', _('Reject'));
 		o.value('wireguard', 'WireGuard');
 
+		const nodeLabel = {};
+		nodes.forEach((n) => { nodeLabel[n['.name']] = n.name || n['.name']; });
+
 		o = rSec.option(form.ListValue, 'node', _('Primary Node'));
 		o.value('', '—');
 		nodes.forEach((n) => o.value(n['.name'], n.name || n['.name']));
+		o.textvalue = function(sid) {
+			const v = uci.get('steer', sid, 'node');
+			return v ? (nodeLabel[v] || v) : '—';
+		};
 		o.depends('kind', 'single');
 		o.rmempty = true;
 
@@ -76,6 +83,10 @@ return view.extend({
 		o.editable = true;
 		o = subSec.option(form.Value, 'name', _('Name'));
 		o = subSec.option(form.Value, 'url', _('Subscription URL'));
+		o.textvalue = function(sid) {
+			const raw = uci.get('steer', sid, 'url') || '';
+			try { return new URL(raw).host || raw; } catch (_) { return raw; }
+		};
 		o = subSec.option(form.Value, 'update_interval', _('Update Interval'));
 		o.default = '24h';
 		o.rmempty = true;

@@ -104,10 +104,11 @@
 .steer-metric__label { color: var(--steer-muted); font-size: .76rem; }
 .steer-metric__value {
 	margin-top: .25rem;
-	font-size: 1.02rem;
+	font-size: .95rem;
 	font-weight: 600;
 	font-family: var(--steer-mono);
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 .steer-metric__value.is-ok { color: var(--steer-ok); }
 
@@ -351,12 +352,12 @@
 	}
 }
 
-/* Fix double dropdown carets under Argon */
+/* Fix double dropdown carets & narrow select wrapping under Argon */
 [data-page^="admin-services-steer-"] select,
 [data-page^="admin-services-steer-"] .cbi-input-select {
-	-webkit-appearance: none !important;
-	-moz-appearance: none !important;
-	appearance: none !important;
+	background-image: none !important;
+	min-width: 7.5rem;
+	white-space: nowrap;
 }
 
 /* Crisp button contrast and spacing */
@@ -376,12 +377,12 @@
 	cursor: pointer;
 }
 
-/* Connections table: no mid-IP/mid-domain wrapping, crisp headers */
+/* Connections table: crisp headers, never clip proto/IP/bytes, ellipsis only on long hostnames */
 .steer-conn-table {
 	width: 100%;
 	border-collapse: collapse;
 	font-size: .82rem;
-	table-layout: fixed;
+	table-layout: auto;
 }
 .steer-conn-table th {
 	padding: .5rem .6rem;
@@ -396,14 +397,14 @@
 	padding: .5rem .6rem;
 	border-bottom: 1px solid var(--steer-line);
 	white-space: nowrap;
+}
+.steer-conn-table td.col-target {
+	max-width: 240px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.steer-conn-table .col-target { width: 34%; }
-.steer-conn-table .col-proto { width: 10%; }
-.steer-conn-table .col-src { width: 18%; }
-.steer-conn-table .col-out { width: 18%; }
-.steer-conn-table .col-bytes { width: 20%; text-align: right; }
+.steer-conn-table .col-bytes { text-align: right; }
+.steer-inspector__dl dd { white-space: nowrap; }
 
 .steer-chart-wrap {
 	position: relative;
