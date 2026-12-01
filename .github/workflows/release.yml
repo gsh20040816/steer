@@ -86,43 +86,45 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: geodata-seed
           path: ${{ runner.temp }}/geodata-seed
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ${{ runner.temp }}/steer-sdk-ccache
-            ${{ runner.temp }}/steer-sdk-go-cache
-          key: openwrt-sdk-cache-v2-${{ runner.os }}-x86_64-${{ github.sha }}
-          restore-keys: openwrt-sdk-cache-v2-${{ runner.os }}-x86_64-
-
-      - name: Build OpenWrt packages & signed repository
+      - name: Build static steer-openwrt & package with OpenWrt SDK
         env:
           OPENWRT_APK_PRIVATE_KEY: ${{ secrets.OPENWRT_APK_PRIVATE_KEY }}
           SOURCE_REVISION: ${{ github.sha }}
           GEODATA_VERSION: ${{ needs.prepare.outputs.geodata_version }}
           GEODATA_MANIFEST_SHA256: ${{ needs.prepare.outputs.geodata_sha256 }}
         run: |
+          pkg_release="$(sed -n 's/^PKG_RELEASE:=//p' steer/Makefile)"
+          source_dir="$RUNNER_TEMP/steer-source"
+          mkdir -p "$source_dir/generated"
+          git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$source_dir"
+          (
+            cd go
+            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+              -ldflags "-s -w -X main.version=${STEER_VERSION}-r${pkg_release}" \
+              -o "$source_dir/generated/steer-openwrt" ./cmd/steer-openwrt
+          )
+          cp -R "$RUNNER_TEMP/geodata-seed" "$source_dir/generated/geodata-seed"
           curl -fsSL -o "$RUNNER_TEMP/sing-box-openwrt.apk" \
             "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box_${SING_BOX_VERSION}_openwrt_x86_64.apk"
-          for dir in artifacts dl ccache go-cache; do
+          for dir in artifacts dl; do
             mkdir -p "$RUNNER_TEMP/steer-sdk-$dir"
             chmod -R a+rwX "$RUNNER_TEMP/steer-sdk-$dir"
           done
           export SING_BOX_MIRROR_PACKAGE_VERSION="${SING_BOX_VERSION/-rc./_rc}-r0"
-          source_dir="$RUNNER_TEMP/steer-source"
-          mkdir -p "$source_dir/generated"
-          git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$source_dir"
-          cp -R "$RUNNER_TEMP/geodata-seed" "$source_dir/generated/geodata-seed"
           docker run --rm \
             -v "$source_dir:/feed:ro" \
             -v "$RUNNER_TEMP/steer-sdk-artifacts:/artifacts" \
             -v "$RUNNER_TEMP/steer-sdk-dl:/builder/dl" \
-            -v "$RUNNER_TEMP/steer-sdk-ccache:/builder/.ccache" \
-            -v "$RUNNER_TEMP/steer-sdk-go-cache:/go-build-cache" \
             -v "$RUNNER_TEMP/sing-box-openwrt.apk:/upstream/sing-box.apk:ro" \
             -v "$GITHUB_WORKSPACE/.github/actions/openwrt-sdk/entrypoint.sh:/entrypoint.sh:ro" \
             -e FEEDNAME=steer -e ARTIFACTS_DIR=/artifacts -e PACKAGES="steer luci-app-steer" \

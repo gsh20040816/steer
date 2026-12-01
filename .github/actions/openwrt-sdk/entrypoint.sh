@@ -4,10 +4,6 @@
 
 set -eu
 
-CCACHE_DIR=/builder/.ccache
-export CCACHE_DIR
-export CCACHE_CONFIGPATH2=staging_dir/host/etc/ccache.conf
-
 cd /builder
 
 phase() {
@@ -30,7 +26,6 @@ EOF
 cat > .config <<'EOF'
 CONFIG_ALL_KMODS=n
 CONFIG_ALL_NONSHARED=n
-CONFIG_CCACHE=y
 CONFIG_LUCI_LANG_zh_Hans=y
 EOF
 phase initial-defconfig
@@ -53,10 +48,8 @@ done
 cat >> .config <<'EOF'
 CONFIG_ALL_KMODS=n
 CONFIG_ALL_NONSHARED=n
-CONFIG_CCACHE=y
 CONFIG_PACKAGE_luci-app-steer=m
 CONFIG_LUCI_LANG_zh_Hans=y
-CONFIG_GOLANG_BUILD_CACHE_DIR="/go-build-cache"
 EOF
 phase final-defconfig
 make defconfig
@@ -81,16 +74,6 @@ awk '
   { print }
 ' "$profile_kmods" .config > "$minimal_config"
 mv "$minimal_config" .config
-
-mkdir -p "$CCACHE_DIR" /go-build-cache
-printf '%s\n' \
-  'compiler_type=gcc' \
-  'max_size=8G' \
-  'depend_mode=true' \
-  'sloppiness=file_macro,locale,time_macros,include_file_ctime,include_file_mtime' \
-  'compiler_check=string:openwrt-sdk-x86_64-25.12.5:c8a248ce2411962a89f227db444bf5cea022829b049e6326c7d1032d9762982a' \
-  > "$CCACHE_CONFIGPATH2"
-staging_dir/host/bin/ccache --zero-stats
 
 # Keep the Steer package source archives on the official serial make download
 # path. Only the actual compilation is parallelised.
@@ -127,6 +110,4 @@ staging_dir/host/bin/apk adbdump "$repository_dir/packages.adb" \
   | sed -n 's/^  - name: //p' | sort > index-packages.txt
 printf '%s\n' luci-app-steer luci-i18n-steer-zh-cn sing-box steer | cmp - index-packages.txt
 
-phase ccache-stats
-staging_dir/host/bin/ccache --show-stats
 mv bin logs "$ARTIFACTS_DIR/"

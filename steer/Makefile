@@ -8,24 +8,14 @@ PKG_LICENSE:=GPL-3.0-or-later
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=Steer contributors
 
-PKG_BUILD_DEPENDS:=golang/host
-PKG_BUILD_PARALLEL:=1
-PKG_BUILD_FLAGS:=no-mips16
-
-GO_PKG:=github.com/gsh20040816/steer/go
-GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/steer-openwrt
-GO_PKG_LDFLAGS_X:=main.version=$(PKG_VERSION)-r$(PKG_RELEASE)
-
 include $(INCLUDE_DIR)/package.mk
-include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
 
 define Package/steer
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Intent-driven transparent proxy controller for OpenWrt
   URL:=https://github.com/gsh20040816/steer
-	DEPENDS:=$(GO_ARCH_DEPENDS) +ca-bundle +firewall4 +ip \
-	+kmod-nft-queue +kmod-nft-tproxy +kmod-tun +sing-box
+  DEPENDS:=+ca-bundle +firewall4 +ip +kmod-nft-tproxy +kmod-tun +sing-box
   PROVIDES:=steer-openwrt
   CONFLICTS:=steer-openwrt
   REPLACES:=steer-openwrt
@@ -83,15 +73,17 @@ fi
 endef
 
 define Build/Prepare
-	$(call Build/Prepare/Default)
-	$(CP) $(CURDIR)/../go/. $(PKG_BUILD_DIR)/
+	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) $(CURDIR)/../LICENSE $(PKG_BUILD_DIR)/
 endef
 
+define Build/Compile
+	true
+endef
+
 define Package/steer/install
-	$(call GoPackage/Package/Install/Bin,$(PKG_INSTALL_DIR))
 	$(INSTALL_DIR) $(1)/usr/sbin
-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/steer-openwrt $(1)/usr/sbin/steer
+	$(INSTALL_BIN) $(CURDIR)/../generated/steer-openwrt $(1)/usr/sbin/steer
 
 	$(INSTALL_DIR) $(1)/usr/share/steer
 	$(CP) $(CURDIR)/../generated/geodata-seed $(1)/usr/share/steer/
@@ -109,5 +101,4 @@ define Package/steer/install
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/steer $(1)/lib/upgrade/keep.d/steer
 endef
 
-$(eval $(call GoBinPackage,steer))
 $(eval $(call BuildPackage,steer))
