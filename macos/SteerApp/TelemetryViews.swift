@@ -22,9 +22,19 @@ struct LiveConnectionItem: Identifiable, Hashable {
     }
 
     var chainsDisplay: String {
-        chains.map { t in
-            t.replacingOccurrences(of: "steer-route-", with: "")
+        chains.map { raw in
+            if let range = raw.range(of: "-node-"), raw.hasPrefix("steer-route-") {
+                return String(raw[range.upperBound...])
+            }
+            var t = raw
+                .replacingOccurrences(of: "steer-route-", with: "")
                 .replacingOccurrences(of: "steer-node-", with: "")
+                .replacingOccurrences(of: "steer-wg-", with: "")
+                .replacingOccurrences(of: "steer-local-", with: "")
+            if t.hasSuffix("-udp") {
+                t = String(t.dropLast(4)) + " (UDP)"
+            }
+            return t
         }.joined(separator: " → ")
     }
 

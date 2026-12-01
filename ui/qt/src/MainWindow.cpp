@@ -964,25 +964,40 @@ void MainWindow::rebuildRulesTable() {
 }
 
 void MainWindow::rebuildConnectionsTable() {
-    QHash<QString, QString> tagNames;
-    for (const auto& v : m_draftIntent.value("routes").toArray()) {
-        const auto o = v.toObject();
-        const QString id = o.value("id").toString();
-        const QString name = o.value("name").toString(id);
-        tagNames.insert(QStringLiteral("steer-route-") + id, name);
-        tagNames.insert(id, name);
-    }
+    QHash<QString, QString> tagNames, nodeNames, routeNames;
     for (const auto& v : m_draftIntent.value("nodes").toArray()) {
         const auto o = v.toObject();
         const QString id = o.value("id").toString();
         const QString name = o.value("name").toString(id);
+        nodeNames.insert(id, name);
         tagNames.insert(QStringLiteral("steer-node-") + id, name);
-        tagNames.insert(id, name);
+    }
+    for (const auto& v : m_draftIntent.value("wireguard_tunnels").toArray()) {
+        const auto o = v.toObject();
+        const QString id = o.value("id").toString();
+        tagNames.insert(QStringLiteral("steer-wg-") + id, o.value("name").toString(o.value("interface").toString(id)));
+    }
+    for (const auto& v : m_draftIntent.value("routes").toArray()) {
+        const auto o = v.toObject();
+        const QString id = o.value("id").toString();
+        const QString name = o.value("name").toString(id);
+        const QString udpNode = o.value("udp_node").toString();
+        routeNames.insert(id, name);
+        tagNames.insert(QStringLiteral("steer-route-") + id, name);
+        tagNames.insert(QStringLiteral("steer-route-") + id + QStringLiteral("-udp"),
+            udpNode.isEmpty() ? (name + QStringLiteral(" (UDP)")) : QStringLiteral("%1 (%2)").arg(name, nodeNames.value(udpNode, QStringLiteral("UDP"))));
     }
     auto prettyTag = [&](QString t) {
         if (tagNames.contains(t)) return tagNames.value(t);
+        const int memberIdx = t.indexOf(QStringLiteral("-node-"));
+        if (t.startsWith(QStringLiteral("steer-route-")) && memberIdx > 0) {
+            const QString nid = t.mid(memberIdx + 6);
+            return nodeNames.value(nid, nid);
+        }
         t.remove(QStringLiteral("steer-route-"));
         t.remove(QStringLiteral("steer-node-"));
+        t.remove(QStringLiteral("steer-wg-"));
+        t.remove(QStringLiteral("steer-local-"));
         return t;
     };
     const QString filter = m_connSearch ? m_connSearch->text().trimmed().toLower() : QString();

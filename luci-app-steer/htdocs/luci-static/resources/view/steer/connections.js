@@ -46,34 +46,55 @@ return view.extend({
 	render: function([ , initial, initialLogs, subNodesResp ]) {
 		steer.loadStyle();
 
-		// Map internal sing-box route/node/subscription tags to human-readable names
+		// Map all 7 compiler-generated sing-box tags to human-readable names
+		const routeNames = {};
+		const nodeNames = {};
 		const tagNames = {};
-		(uci.sections('steer', 'route') || []).forEach((r) => {
-			const label = r.name || r['.name'];
-			tagNames['steer-route-' + r['.name']] = label;
-			tagNames[r['.name']] = label;
-		});
 		(uci.sections('steer', 'node') || []).forEach((n) => {
 			const label = n.name || n['.name'];
+			nodeNames[n['.name']] = label;
 			tagNames['steer-node-' + n['.name']] = label;
-			tagNames[n['.name']] = label;
 		});
 		(subNodesResp?.subscriptions || []).forEach((sub) => {
 			(sub.nodes || []).forEach((n) => {
 				if (n.id) {
 					const label = n.name || n.id;
+					nodeNames[n.id] = label;
 					tagNames['steer-node-' + n.id] = label;
-					tagNames[n.id] = label;
 				}
 			});
 		});
-		const prettyTag = (t) => tagNames[t] || t.replace(/^steer-(?:route|node)-/, '');
+		(uci.sections('steer', 'wireguard_tunnel') || []).forEach((w) => {
+			const label = w.name || w.interface || w['.name'];
+			tagNames['steer-wg-' + w['.name']] = label;
+		});
+		(uci.sections('steer', 'local_proxy') || []).forEach((lp) => {
+			const label = lp.name || lp['.name'];
+			tagNames['steer-local-' + lp['.name']] = label;
+		});
+		(uci.sections('steer', 'route') || []).forEach((r) => {
+			const id = r['.name'];
+			const label = r.name || id;
+			routeNames[id] = label;
+			tagNames['steer-route-' + id] = label;
+			tagNames['steer-route-' + id + '-udp'] = r.udp_node
+				? `${label} (${nodeNames[r.udp_node] || 'UDP'})`
+				: `${label} (UDP)`;
+		});
+		const prettyTag = (t) => {
+			if (tagNames[t]) return tagNames[t];
+			const member = /^steer-route-(.+)-node-(.+)$/.exec(t);
+			if (member) return nodeNames[member[2]] || member[2];
+			const udp = /^steer-route-(.+)-udp$/.exec(t);
+			if (udp) return `${routeNames[udp[1]] || udp[1]} (UDP)`;
+			return t.replace(/^steer-(?:route|node|wg|local)-/, '');
+		};
 		const prettyChain = (chains) => (chains || []).map(prettyTag).join(' → ');
 		const prettyRule = (rule, payload) => {
 			let s = `${rule || ''} ${payload || ''}`.trim();
 			if (!s) return '—';
 			s = s.replace(/steer-geosite-/g, 'geosite:').replace(/steer-geoip-/g, 'geoip:');
-			s = s.replace(/\bsteer-(?:route|node)-[A-Za-z0-9_.-]+/g, (m) => prettyTag(m));
+			s = s.replace(/\bsteer-(?:route|node|wg|local)-[A-Za-z0-9_.-]+/g, (m) => prettyTag(m));
 			return s;
 		};
 
