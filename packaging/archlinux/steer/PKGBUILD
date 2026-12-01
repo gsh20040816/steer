@@ -1,9 +1,9 @@
 # Maintainer: Shenghan Gao <gsh20040816 at gmail dot com>
 
 pkgname=steer
-pkgver=0.12.3
+pkgver=0.13.0
 pkgrel=1
-_commit=cb620c7e5a3410563540d92df136ed08a9f12863
+_commit=fd59015055b07fcf790dd7c020c6b447ae10123c
 pkgdesc='Transparent proxy policy compiler and Linux systemd adapter'
 arch=('x86_64' 'aarch64')
 url='https://github.com/gsh20040816/steer'
