@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build the local feed with the official OpenWrt SDK image.
-# Download phases are intentionally serial; compilation may use all CPUs.
+# Build the local feed with the official OpenWrt SDK image without compiling
+# upstream runtime dependencies (sing-box, firewall4, kernel kmods, etc.).
 
 set -eu
 
@@ -13,79 +13,43 @@ phase() {
 (umask 077 && printf '%s\n' "$OPENWRT_APK_PRIVATE_KEY" > private-key.pem)
 
 phase feeds-update
+mkdir -p feeds/luci
+git -C feeds/luci init -q
+git -C feeds/luci remote add origin https://github.com/openwrt/luci.git
+git -C feeds/luci fetch --depth 1 origin 128a7812f4be233c5dd7f7466f534fd888785caf
+git -C feeds/luci checkout -q FETCH_HEAD
+
 cat > feeds.conf <<EOF
-src-git --root=package base https://git.openwrt.org/openwrt/openwrt.git^f0a60eee2fe051741c643ea6118718aae1ef17fb
-src-git packages https://github.com/openwrt/packages.git^5caa62e0bc9f7fb9b0c12a23267bceb7724214dd
-src-git luci https://github.com/openwrt/luci.git^128a7812f4be233c5dd7f7466f534fd888785caf
+src-link luci /builder/feeds/luci
 src-link $FEEDNAME /feed/
 EOF
-./scripts/feeds update -a
-
-# The stock SDK defconfig enables every kernel module and device profile.  Set
-# the two guards before the first defconfig, then prune profile selections.
-cat > .config <<'EOF'
-CONFIG_ALL_KMODS=n
-CONFIG_ALL_NONSHARED=n
-CONFIG_LUCI_LANG_zh_Hans=y
-EOF
-phase initial-defconfig
-make defconfig
-
-# Preserve the SDK device-profile selections as explicit make-time unsets.
-# The profile menu selects MODULE_DEFAULT_* symbols again while make builds
-# package metadata; passing these overrides keeps that firmware-only set out
-# of the single package dependency closure.
-kmod_overrides="$(grep '^CONFIG_PACKAGE_kmod-.*=[my]' .config | sed 's/=.*/=/')"
+./scripts/feeds update "$FEEDNAME"
+./scripts/feeds update -i
 
 phase feed-install
 for package in $PACKAGES; do
   ./scripts/feeds install -p "$FEEDNAME" -f "$package"
 done
 
-# Keep the SDK's non-kernel target package selections so their headers and
-# staging metadata remain available to LuCI dependencies.  Only the generic
-# device kmods are removed after the final defconfig below.
-cat >> .config <<'EOF'
+cat > .config <<'EOF'
 CONFIG_ALL_KMODS=n
 CONFIG_ALL_NONSHARED=n
+CONFIG_PACKAGE_steer=m
 CONFIG_PACKAGE_luci-app-steer=m
 CONFIG_LUCI_LANG_zh_Hans=y
 EOF
-phase final-defconfig
+phase defconfig
 make defconfig
 
-# Final defconfig selects the real package dependency closure, but it also
-# recreates the SDK's generic x86 device profile. Remove only the kmods that
-# were present before this package build; the make-time overrides below enforce
-# the same boundary during package metadata traversal.
-profile_kmods="$(mktemp)"
-printf '%s\n' "$kmod_overrides" | sed 's/=$//' > "$profile_kmods"
-minimal_config="$(mktemp)"
-awk '
-  NR == FNR { drop[$1] = 1; next }
-  /^CONFIG_PACKAGE_kmod-.*=[my]$/ {
-    symbol = $0
-    sub(/=.*/, "", symbol)
-    if (drop[symbol]) {
-      print "# " symbol " is not set"
-      next
-    }
-  }
-  { print }
-' "$profile_kmods" .config > "$minimal_config"
-mv "$minimal_config" .config
+# Build only host po2lmo for LuCI i18n compilation, then package steer and
+# luci-app-steer directly without traversing upstream runtime DEPENDS.
+phase host-po2lmo
+make package/feeds/luci/luci-base/host/compile V=s -j "$(nproc)"
 
-# Keep the Steer package source archives on the official serial make download
-# path. Only the actual compilation is parallelised.
-phase package-download
-for package in $PACKAGES; do
-  make "package/$package/download" V=s
-done
-
-# Compile one top-level dependency closure.  OpenWrt's dependency graph pulls
-# steer into the LuCI package build.
 phase package-compile
-make package/luci-app-steer/compile V=s -j "$(nproc)" CONFIG_AUTOREMOVE=y $kmod_overrides
+for package in $PACKAGES; do
+  make -C "package/feeds/$FEEDNAME/$package" TOPDIR=/builder compile V=s
+done
 
 phase mirror-sing-box
 package_arch="$(make --no-print-directory val.ARCH_PACKAGES)"
@@ -110,4 +74,5 @@ staging_dir/host/bin/apk adbdump "$repository_dir/packages.adb" \
   | sed -n 's/^  - name: //p' | sort > index-packages.txt
 printf '%s\n' luci-app-steer luci-i18n-steer-zh-cn sing-box steer | cmp - index-packages.txt
 
+mkdir -p logs
 mv bin logs "$ARTIFACTS_DIR/"
