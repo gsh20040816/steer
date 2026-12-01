@@ -251,7 +251,7 @@ func TestCompileNativeMACRulesAndNoForbiddenFeatures(t *testing.T) {
 	}
 }
 
-func TestCompileOmitsICMPAndBypassRules(t *testing.T) {
+func TestCompileOmitsBypassRulesAndPreservesICMPRouting(t *testing.T) {
 	bundle := Compile(representativeIntent(), testOptions())
 	encoded, _ := json.Marshal(bundle.SingBox["route"].(map[string]any)["rules"])
 	text := string(encoded)
@@ -259,7 +259,49 @@ func TestCompileOmitsICMPAndBypassRules(t *testing.T) {
 		t.Fatalf("compiled sing-box rules must not emit NFQUEUE bypass rules: %s", text)
 	}
 	if strings.Contains(text, `"icmp"`) {
-		t.Fatalf("compiled sing-box rules must not duplicate ICMP rules (handled by kernel nftables): %s", text)
+		t.Fatalf("compiled sing-box rules must omit ICMP rules when ICMPDirectFallback is false: %s", text)
+	}
+
+	opts := testOptions()
+	opts.Target.ICMPDirectFallback = true
+	intent := representativeIntent()
+	intent.WireGuardTunnels = []model.WireGuardTunnel{{
+		ID: "wg0", Enabled: true, Address: []string{"10.90.0.1/32"},
+		PrivateKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+		Peers:      []model.WireGuardPeer{{Server: "192.0.2.1", ServerPort: 51820, PublicKey: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=", AllowedIPs: []string{"10.90.0.0/24"}}},
+	}}
+	intent.Routes = append(intent.Routes, model.Route{ID: "wg", Enabled: true, Kind: "wireguard", Tunnel: "wg0"})
+	intent.Rules = []model.Rule{
+		{ID: "mac", Enabled: true, DNSProfile: "public", Route: "direct", SourceMACAddress: []string{"02:00:00:00:00:10"}},
+		{ID: "wg_rule", Enabled: true, DNSProfile: "public", Route: "wg", AllowedIPs: true},
+		{ID: "block_rule", Enabled: true, DNSProfile: "public", Route: "block", IPMatch: []string{"203.0.113.0/24"}},
+		{ID: "service", Enabled: true, DNSProfile: "public", Route: "proxy", DomainMatch: []string{"domain:example.com"}, Network: []string{"udp"}, Port: []int{443}},
+		{ID: "default", Enabled: true, Default: true, DNSProfile: "public", Route: "proxy"},
+	}
+
+	icmpBundle := Compile(intent, opts)
+	rules := icmpBundle.SingBox["route"].(map[string]any)["rules"].([]any)
+	icmpEnd := icmpIndex(rules)
+	if icmpEnd < 3 || icmpEnd >= sniffIndex(rules) {
+		t.Fatalf("ICMP rules must precede sniff/resolve/proxy rules: %#v", rules)
+	}
+	// Expected L3 ICMP sequence right before the unconditional ICMP fallback:
+	// mac(direct) -> wg_rule(wireguard) -> block_rule(reject) -> fallback(direct)
+	macICMP := rules[icmpEnd-3].(map[string]any)
+	wgICMP := rules[icmpEnd-2].(map[string]any)
+	blockICMP := rules[icmpEnd-1].(map[string]any)
+	fallbackICMP := rules[icmpEnd].(map[string]any)
+	if macICMP["outbound"] != "steer-route-direct" || !strings.Contains(string(mustJSON(macICMP)), `"02:00:00:00:00:10"`) || !strings.Contains(string(mustJSON(macICMP)), `"icmp"`) {
+		t.Fatalf("L3 direct rule before WireGuard lost order/predicate: %#v", macICMP)
+	}
+	if wgICMP["outbound"] != "steer-route-wg" || !strings.Contains(string(mustJSON(wgICMP)), `"10.90.0.0/24"`) || !strings.Contains(string(mustJSON(wgICMP)), `"icmp"`) {
+		t.Fatalf("WireGuard ICMP rule must route via WireGuard: %#v", wgICMP)
+	}
+	if blockICMP["action"] != "reject" || !strings.Contains(string(mustJSON(blockICMP)), `"203.0.113.0/24"`) || !strings.Contains(string(mustJSON(blockICMP)), `"icmp"`) {
+		t.Fatalf("Block ICMP rule must reject: %#v", blockICMP)
+	}
+	if fallbackICMP["action"] != "route" || fallbackICMP["outbound"] != "steer-route-direct" || !reflect.DeepEqual(fallbackICMP["network"], []string{"icmp"}) {
+		t.Fatalf("Proxy-default ICMP fallback must route Direct: %#v", fallbackICMP)
 	}
 }
 

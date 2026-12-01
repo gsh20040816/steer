@@ -43,10 +43,12 @@ func TestOpenWrtCompilerTargetUsesSharedLocalProxyResolve(t *testing.T) {
 	}) {
 		t.Fatalf("TUN DNS fallback must precede sniff and bypass: %#v", rules)
 	}
-	if len(rules) < 5 || rules[0].(map[string]any)["action"] != "hijack-dns" ||
-		rules[2].(map[string]any)["action"] != "sniff" || rules[3].(map[string]any)["action"] != "resolve" ||
-		!reflect.DeepEqual(rules[3].(map[string]any)["inbound"], []string{"steer-tun", "steer-local-local"}) ||
-		rules[4].(map[string]any)["outbound"] != "steer-route-direct" {
-		t.Fatalf("OpenWrt target lost shared sniff/resolve/route semantics: %#v", rules)
+	if len(rules) < 6 || rules[0].(map[string]any)["action"] != "hijack-dns" ||
+		rules[2].(map[string]any)["action"] != "route" || !reflect.DeepEqual(rules[2].(map[string]any)["network"], []string{"icmp"}) ||
+		rules[2].(map[string]any)["outbound"] != "steer-route-direct" ||
+		rules[3].(map[string]any)["action"] != "sniff" || rules[4].(map[string]any)["action"] != "resolve" ||
+		!reflect.DeepEqual(rules[4].(map[string]any)["inbound"], []string{"steer-tun", "steer-local-local"}) ||
+		rules[5].(map[string]any)["outbound"] != "steer-route-direct" {
+		t.Fatalf("OpenWrt target lost shared ICMP/sniff/resolve/route semantics: %#v", rules)
 	}
 }

@@ -96,6 +96,7 @@ func (plan Plan) CompilerTarget() compiler.Target {
 		TUNAddresses: append([]string{}, plan.Resources.TunAddresses...),
 		Inbounds:     inbounds, DNSInboundTags: []string{"steer-dns4", "steer-dns6"}, SniffInboundTags: []string{"steer-tun"},
 		DNSCapture:           compiler.DNSCapture{TUNInboundTags: []string{"steer-tun"}},
+		ICMPDirectFallback:   true,
 		RequiredCapabilities: []string{"tun", "auto_route", "auto_redirect"},
 	}
 }

@@ -70,6 +70,21 @@ func TestCompileAutoUnderlayAndBootstrapDNS(t *testing.T) {
 	if first["server"] != BootstrapDNSServerTag || !reflect.DeepEqual(first["domain"], wantDomains) {
 		t.Fatalf("expected underlay domains routed to bootstrap first, got %#v", first)
 	}
+
+	routeRules := out.SingBox["route"].(map[string]any)["rules"].([]any)
+	foundUnderlayIP, foundUnderlayDomain := false, false
+	for _, raw := range routeRules {
+		rule := raw.(map[string]any)
+		if rule["outbound"] == "steer-route-direct" && reflect.DeepEqual(rule["ip_cidr"], []string{"1.1.1.1/32"}) {
+			foundUnderlayIP = true
+		}
+		if rule["outbound"] == "steer-route-direct" && reflect.DeepEqual(rule["domain"], wantDomains) {
+			foundUnderlayDomain = true
+		}
+	}
+	if !foundUnderlayIP || !foundUnderlayDomain {
+		t.Fatalf("expected underlay IP and domain direct route rules (ip=%v, domain=%v) in %#v", foundUnderlayIP, foundUnderlayDomain, routeRules)
+	}
 }
 
 func TestCompileAutoLocalECHDowngrade(t *testing.T) {

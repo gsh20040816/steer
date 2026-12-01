@@ -305,9 +305,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 	}
 	directID := enabledDirectRouteID(intent)
 	if target.ICMPDirectFallback && directID != "" {
-		routeRules = append(routeRules, map[string]any{
-			"network": []string{"icmp"}, "action": "route", "outbound": routeTag(directID),
-		})
+		routeRules = append(routeRules, compileICMPRules(intent, directID)...)
 	}
 	if len(target.DirectRouteAddress) > 0 && directID != "" {
 		direct := map[string]any{
@@ -328,15 +326,32 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 	// and sing-box only performs its lookup for domain destinations, leaving the
 	// already-addressed TUN path as a no-op before normal route evaluation.
 	routeRules = append(routeRules, map[string]any{"inbound": sniffInboundTags, "action": "resolve"})
-	if len(intent.Main.InfraDomains) > 0 && directID != "" {
-		infra := make([]string, len(intent.Main.InfraDomains))
-		for i, d := range intent.Main.InfraDomains {
-			infra[i] = strings.ToLower(strings.TrimSpace(d))
+	if directID != "" {
+		var underlayIPs []string
+		for _, ip := range append(append([]string{}, underlay.IPv4...), underlay.IPv6...) {
+			if addr, err := netip.ParseAddr(ip); err == nil {
+				underlayIPs = append(underlayIPs, netip.PrefixFrom(addr, addr.BitLen()).String())
+			}
 		}
-		sort.Strings(infra)
-		routeRules = append(routeRules, map[string]any{
-			"domain": unique(infra), "action": "route", "outbound": routeTag(directID),
-		})
+		sort.Strings(underlayIPs)
+		if len(underlayIPs) > 0 {
+			routeRules = append(routeRules, map[string]any{
+				"ip_cidr": unique(underlayIPs), "action": "route", "outbound": routeTag(directID),
+			})
+		}
+		directDomains := append([]string{}, underlay.Domains...)
+		directDomains = append(directDomains, underlay.WireGuardDomain...)
+		for _, d := range intent.Main.InfraDomains {
+			if trimmed := strings.ToLower(strings.TrimSpace(d)); trimmed != "" {
+				directDomains = append(directDomains, trimmed)
+			}
+		}
+		sort.Strings(directDomains)
+		if len(directDomains) > 0 {
+			routeRules = append(routeRules, map[string]any{
+				"domain": unique(directDomains), "action": "route", "outbound": routeTag(directID),
+			})
+		}
 	}
 
 	dnsRules := []any{}
