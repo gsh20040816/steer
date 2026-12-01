@@ -6,38 +6,48 @@ import SwiftUI
 
 enum AppPage: String, CaseIterable, Identifiable {
     case overview = "Overview"
-    case connections = "Connections"
-    case general = "General"
-    case configuration = "Configuration"
     case nodes = "Nodes"
-    case wireguard = "WireGuard"
-    case routes = "Routes"
-    case dns = "DNS"
     case rules = "Rules"
-    case subscriptions = "Subscriptions"
-    case proxies = "Local Proxies"
-    case diagnostics = "Diagnostics"
+    case connections = "Connections"
     case settings = "Settings"
 
     var id: String { rawValue }
 
     var systemImage: String {
         switch self {
-        case .overview: return "circle.grid.2x2"
-        case .connections: return "arrow.up.arrow.down.circle"
-        case .general: return "switch.2"
-        case .configuration: return "doc.text"
+        case .overview: return "gauge.with.dots.needle.33percent"
         case .nodes: return "point.3.connected.trianglepath.dotted"
-        case .wireguard: return "lock.shield"
-        case .routes: return "arrow.triangle.branch"
-        case .dns: return "network"
-        case .rules: return "list.number"
-        case .subscriptions: return "arrow.down.circle"
-        case .proxies: return "rectangle.connected.to.line.below"
-        case .diagnostics: return "stethoscope"
+        case .rules: return "list.bullet.rectangle"
+        case .connections: return "arrow.up.arrow.down.circle"
         case .settings: return "gearshape"
         }
     }
+}
+
+enum NodesSubTab: String, CaseIterable, Identifiable {
+    case routes = "路由"
+    case nodes = "节点"
+    case subscriptions = "订阅"
+    case wireguard = "WireGuard"
+
+    var id: String { rawValue }
+}
+
+enum ConnectionsSubTab: String, CaseIterable, Identifiable {
+    case live = "活跃连接"
+    case diagnostics = "诊断与日志"
+
+    var id: String { rawValue }
+}
+
+enum SettingsSubTab: String, CaseIterable, Identifiable {
+    case general = "常规与引导"
+    case dns = "DNS"
+    case proxies = "本地代理"
+    case system = "系统组件"
+    case raw = "原始 JSON"
+
+    var id: String { rawValue }
 }
 
 extension JSONValue {
@@ -1544,6 +1554,9 @@ struct HelperBackendClient: BackendClient {
 @MainActor
 final class AppModel: ObservableObject {
     @Published var selectedPage: AppPage = .overview
+    @Published var nodesSubTab: NodesSubTab = .routes
+    @Published var connectionsSubTab: ConnectionsSubTab = .live
+    @Published var settingsSubTab: SettingsSubTab = .general
     @Published var rawJSON = "{\n  \"main\": {}\n}"
     @Published var runtime = RuntimeStatus()
     @Published private(set) var overviewLifecycle = OverviewLifecycleState()
@@ -1934,21 +1947,125 @@ final class AppModel: ObservableObject {
     }
 
     func focusValidationIssue(_ issue: ValidationIssue) {
-        let page: AppPage?
         switch issue.objectType {
-        case "steer", "bootstrap": page = .general
-        case "node": page = .nodes
-        case "wireguard_tunnel": page = .wireguard
-        case "route": page = .routes
-        case "dns_profile": page = .dns
-        case "local_proxy": page = .proxies
-        case "rule": page = .rules
-        case "subscription": page = .subscriptions
-        default: page = nil
+        case "steer", "bootstrap":
+            selectedPage = .settings
+            settingsSubTab = .general
+        case "node":
+            selectedPage = .nodes
+            nodesSubTab = .nodes
+        case "wireguard_tunnel":
+            selectedPage = .nodes
+            nodesSubTab = .wireguard
+        case "route":
+            selectedPage = .nodes
+            nodesSubTab = .routes
+        case "dns_profile":
+            selectedPage = .settings
+            settingsSubTab = .dns
+        case "local_proxy":
+            selectedPage = .settings
+            settingsSubTab = .proxies
+        case "rule":
+            selectedPage = .rules
+        case "subscription":
+            selectedPage = .nodes
+            nodesSubTab = .subscriptions
+        default:
+            return
         }
-        guard let page else { return }
         validationFocus = issue
-        selectedPage = page
+    }
+
+    func navigateToDestination(_ destination: String?) {
+        switch destination {
+        case "nodes":
+            selectedPage = .nodes; nodesSubTab = .nodes
+        case "routes":
+            selectedPage = .nodes; nodesSubTab = .routes
+        case "subscriptions":
+            selectedPage = .nodes; nodesSubTab = .subscriptions
+        case "wireguard":
+            selectedPage = .nodes; nodesSubTab = .wireguard
+        case "rules":
+            selectedPage = .rules
+        case "dns":
+            selectedPage = .settings; settingsSubTab = .dns
+        case "proxies":
+            selectedPage = .settings; settingsSubTab = .proxies
+        case "general":
+            selectedPage = .settings; settingsSubTab = .general
+        case "diagnostics":
+            selectedPage = .connections; connectionsSubTab = .diagnostics
+        case "system":
+            selectedPage = .settings; settingsSubTab = .system
+        default:
+            break
+        }
+    }
+
+    func displayName(forCompilerTag raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed == "direct" { return "直连" }
+        if trimmed == "reject" || trimmed == "block" { return "拒绝" }
+
+        let root = parseDraft()?.objectValue
+        func lookupName(collection: String, id: String) -> String? {
+            guard let items = root?[collection]?.arrayValue else { return nil }
+            for item in items {
+                guard let obj = item.objectValue, obj["id"]?.stringValue == id else { continue }
+                if let name = obj["name"]?.stringValue, !name.isEmpty { return name }
+                return id
+            }
+            return nil
+        }
+        func lookupNodeName(id: String) -> String? {
+            if let manual = lookupName(collection: "nodes", id: id) { return manual }
+            for sub in subscriptionNodeInventory.subscriptions {
+                for node in sub.nodes where node.id == id {
+                    if let name = node.object["name"]?.stringValue, !name.isEmpty { return name }
+                    return id
+                }
+            }
+            return nil
+        }
+
+        if trimmed.hasPrefix("steer-route-") {
+            let rest = String(trimmed.dropFirst("steer-route-".count))
+            if let nodeRange = rest.range(of: "-node-") {
+                let routeID = String(rest[..<nodeRange.lowerBound])
+                let nodeID = String(rest[nodeRange.upperBound...])
+                let rName = lookupName(collection: "routes", id: routeID) ?? routeID
+                let nName = lookupNodeName(id: nodeID) ?? nodeID
+                return "\(rName) / \(nName)"
+            }
+            if rest.hasSuffix("-udp") {
+                let routeID = String(rest.dropLast(4))
+                let rName = lookupName(collection: "routes", id: routeID) ?? routeID
+                return "\(rName) (UDP)"
+            }
+            return lookupName(collection: "routes", id: rest) ?? rest
+        }
+        if trimmed.hasPrefix("steer-node-") {
+            let id = String(trimmed.dropFirst("steer-node-".count))
+            return lookupNodeName(id: id) ?? id
+        }
+        if trimmed.hasPrefix("steer-wg-") {
+            let id = String(trimmed.dropFirst("steer-wg-".count))
+            return lookupName(collection: "wireguard_tunnels", id: id) ?? id
+        }
+        if trimmed.hasPrefix("steer-local-") {
+            let id = String(trimmed.dropFirst("steer-local-".count))
+            return lookupName(collection: "local_proxies", id: id) ?? id
+        }
+        if trimmed.hasPrefix("steer-geosite-") {
+            return "geosite:" + trimmed.dropFirst("steer-geosite-".count)
+        }
+        if trimmed.hasPrefix("steer-geoip-") {
+            return "geoip:" + trimmed.dropFirst("steer-geoip-".count)
+        }
+        return trimmed
     }
 
     func takeValidationFocus(objectType: String) -> ValidationIssue? {

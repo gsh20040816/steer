@@ -33,11 +33,20 @@ struct DraftActionButtons: View {
 struct ContentView: View {
     @ObservedObject var model: AppModel
 
+    private var showPendingBar: Bool {
+        model.isDirty || model.overviewLifecycle.pendingApply || model.draftSyntaxError != nil || (model.validation?.ok == false)
+    }
+
     var body: some View {
         NavigationSplitView {
             SidebarView(model: model)
         } detail: {
             PageView(model: model)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if showPendingBar {
+                        PendingChangesBar(model: model)
+                    }
+                }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -45,11 +54,6 @@ struct ContentView: View {
                     ProgressView()
                         .controlSize(.small)
                 }
-                Label(
-                    model.runtime.healthy ? "运行正常" : (model.runtime.generationID.isEmpty ? "未运行" : "运行异常"),
-                    systemImage: model.runtime.healthy && model.runtime.error.isEmpty ? "checkmark.circle.fill" : (model.runtime.generationID.isEmpty && model.runtime.error.isEmpty ? "circle" : "exclamationmark.triangle.fill")
-                )
-                .foregroundStyle(model.runtime.healthy && model.runtime.error.isEmpty ? .green : (model.runtime.generationID.isEmpty && model.runtime.error.isEmpty ? .secondary : .orange))
                 Toggle("Steer", isOn: Binding(
                     get: { model.savedEnabled },
                     set: { model.setEnabledAndApply($0) }
@@ -57,16 +61,12 @@ struct ContentView: View {
                 .toggleStyle(.switch)
                 .disabled(!model.canToggleEnabled)
                 .help(model.enableToggleHelp)
+
                 Button { model.refreshStatus() } label: {
-                    Label("刷新状态", systemImage: "arrow.clockwise")
+                    Label("刷新", systemImage: "arrow.clockwise")
                 }
                 .help("刷新服务运行状态")
                 .disabled(model.isBusy || model.pendingDraftAction != nil)
-                Button { model.validate() } label: {
-                    Label("校验", systemImage: "checkmark.shield")
-                }
-                .disabled(model.isBusy || model.draftSyntaxError != nil)
-                DraftActionButtons(model: model)
             }
         }
         .confirmationDialog(
@@ -115,77 +115,108 @@ struct ContentView: View {
     }
 }
 
+private struct PendingChangesBar: View {
+    @ObservedObject var model: AppModel
+
+    private var summary: String {
+        if model.draftSyntaxError != nil { return "配置存在格式错误，请修正后保存" }
+        if let v = model.validation, !v.ok { return "配置校验发现 \(v.errors.count) 个错误" }
+        if model.isDirty { return "有未保存的配置修改" }
+        return "已保存配置尚未应用到运行环境"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                Image(systemName: (model.draftSyntaxError != nil || model.validation?.ok == false) ? "exclamationmark.triangle.fill" : "circle.inset.filled")
+                    .foregroundStyle((model.draftSyntaxError != nil || model.validation?.ok == false) ? .orange : .accentColor)
+                Text(summary)
+                    .font(.callout)
+                Spacer()
+                Button("校验") { model.validate() }
+                    .disabled(model.isBusy || model.draftSyntaxError != nil)
+                if model.canSaveDraft {
+                    Button("仅保存") { model.saveDraft() }
+                        .disabled(model.isBusy)
+                }
+                if model.canSaveAndApplyDraft {
+                    Button("保存并应用") { model.saveAndApplyDraft() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.isBusy)
+                } else if model.canApplySaved {
+                    Button("立即应用") { model.applySaved() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.isBusy)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.bar)
+        }
+    }
+}
+
 private struct SidebarView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var monitor = TelemetryMonitor.shared
 
     var body: some View {
         List(selection: Binding<AppPage?>(
             get: { model.selectedPage },
             set: { if let page = $0 { model.selectedPage = page } }
         )) {
-            ForEach(SteerUISpec.contract.navigation) { group in
-                Section(groupLabel(group.key, fallback: group.label)) {
-                    ForEach(group.items) { item in
-                        if let page = AppPage(contractKey: item.key) {
-                            sidebarRow(page, count: count(for: page))
-                            if page == .nodes { sidebarRow(.wireguard, count: count(for:.wireguard)) }
-                        }
+            ForEach(AppPage.allCases) { page in
+                HStack {
+                    Label(page.navigationLabel, systemImage: page.systemImage)
+                    Spacer()
+                    if let badge = count(for: page), badge > 0 {
+                        Text(badge, format: .number)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                 }
+                .tag(page)
             }
         }
         .listStyle(.sidebar)
         .navigationTitle("Steer")
-        .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+        .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 250)
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 8) {
-                Image(systemName: model.runtime.healthy && model.runtime.error.isEmpty ? "checkmark.circle.fill" : (model.runtime.generationID.isEmpty && model.runtime.error.isEmpty ? "circle" : "exclamationmark.triangle.fill"))
-                    .foregroundStyle(model.runtime.healthy && model.runtime.error.isEmpty ? .green : (model.runtime.generationID.isEmpty && model.runtime.error.isEmpty ? .secondary : .orange))
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(model.runtimeStatusText)
                         .font(.caption.weight(.medium))
-                    Text(model.isDirty ? "有未保存修改" : "配置已保存")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if model.isDirty {
+                        Text("有未保存修改")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .background(.bar)
         }
     }
 
-    @ViewBuilder
-    private func sidebarRow(_ page: AppPage, count: Int? = nil) -> some View {
-        HStack {
-            Label(page.navigationLabel, systemImage: page.systemImage)
-            Spacer()
-            if let count {
-                Text(count, format: .number)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .tag(page)
+    private var statusColor: Color {
+        if model.runtime.healthy && model.runtime.error.isEmpty { return .green }
+        if model.runtime.generationID.isEmpty && model.runtime.error.isEmpty { return .secondary }
+        return .orange
     }
 
     private func count(for page: AppPage) -> Int? {
         switch page {
         case .nodes: return model.nodeCount
-        case .wireguard: return model.itemCount(for:"wireguard_tunnels")
-        case .routes: return model.itemCount(for: "routes")
-        case .dns: return model.itemCount(for: "dns_profiles")
-        case .proxies: return model.itemCount(for: "local_proxies")
         case .rules: return model.itemCount(for: "rules")
-        case .subscriptions: return model.itemCount(for: "subscriptions")
+        case .connections: return monitor.available ? monitor.connections.count : nil
         default: return nil
         }
-    }
-
-    private func groupLabel(_ key: String, fallback: String) -> String {
-        ["status": "状态", "configuration": "配置", "services": "服务", "advanced": "高级"][key] ?? fallback
     }
 }
 
@@ -193,242 +224,254 @@ struct PageView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            PageHeader(page: model.selectedPage)
-            Divider()
+        Group {
             switch model.selectedPage {
             case .overview:
                 OverviewView(model: model)
-            case .connections:
-                LiveConnectionsView(monitor: TelemetryMonitor.shared)
-            case .general:
-                ConfigurationFormView(model: model)
-            case .configuration:
-                ConfigurationView(model: model)
             case .nodes:
-                DraftCollectionView(model: model, descriptor: .nodes)
-            case .wireguard:
-                WireGuardPage(model:model)
-            case .routes:
-                DraftCollectionView(model: model, descriptor: .routes)
-            case .dns:
-                DraftCollectionView(model: model, descriptor: .dns)
+                NodesAndRoutesPage(model: model)
             case .rules:
                 DraftCollectionView(model: model, descriptor: .rules)
-            case .subscriptions:
-                DraftCollectionView(model: model, descriptor: .subscriptions)
-            case .proxies:
-                DraftCollectionView(model: model, descriptor: .proxies)
-            case .diagnostics:
-                DiagnosticsView(model: model)
+            case .connections:
+                ConnectionsAndLogsPage(model: model)
             case .settings:
-                SystemView(model: model)
+                SettingsAndNetworkPage(model: model)
             }
         }
         .navigationTitle(model.selectedPage.navigationLabel)
     }
 }
 
-private struct PageHeader: View {
-    let page: AppPage
+private struct NodesAndRoutesPage: View {
+    @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(page.eyebrow)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text(page.navigationLabel)
-                .font(.largeTitle.weight(.semibold))
-            Text(page.subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            HStack {
+                Picker("", selection: $model.nodesSubTab) {
+                    ForEach(NodesSubTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 420)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+
+            switch model.nodesSubTab {
+            case .routes:
+                DraftCollectionView(model: model, descriptor: .routes)
+            case .nodes:
+                DraftCollectionView(model: model, descriptor: .nodes)
+            case .subscriptions:
+                DraftCollectionView(model: model, descriptor: .subscriptions)
+            case .wireguard:
+                WireGuardPage(model: model)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 18)
-        .background(.bar)
+    }
+}
+
+private struct ConnectionsAndLogsPage: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("", selection: $model.connectionsSubTab) {
+                    ForEach(ConnectionsSubTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 260)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+
+            switch model.connectionsSubTab {
+            case .live:
+                LiveConnectionsView(monitor: TelemetryMonitor.shared, model: model)
+            case .diagnostics:
+                DiagnosticsView(model: model)
+            }
+        }
+    }
+}
+
+private struct SettingsAndNetworkPage: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("", selection: $model.settingsSubTab) {
+                    ForEach(SettingsSubTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 520)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+
+            switch model.settingsSubTab {
+            case .general:
+                ConfigurationFormView(model: model)
+            case .dns:
+                DraftCollectionView(model: model, descriptor: .dns)
+            case .proxies:
+                DraftCollectionView(model: model, descriptor: .proxies)
+            case .system:
+                SystemView(model: model)
+            case .raw:
+                ConfigurationView(model: model)
+            }
+        }
     }
 }
 
 struct OverviewView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var monitor = TelemetryMonitor.shared
 
     var body: some View {
-        List {
-            Section {
-                TelemetryOverviewCard(monitor: TelemetryMonitor.shared)
-            } header: {
-                Label("实时吞吐与流量", systemImage: "waveform.path.ecg")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                kpiStrip
+
+                GroupBox {
+                    TelemetryOverviewCard(monitor: monitor)
+                        .padding(4)
+                } label: {
+                    Label("实时吞吐与流量", systemImage: "waveform.path.ecg")
+                        .font(.headline)
+                }
+
+                if let validation = model.validation, !validation.errors.isEmpty || !validation.warningGroups.isEmpty {
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !validation.errors.isEmpty {
+                                Label("发现 \(validation.errors.count) 个配置错误，请点击下方「校验」定位修复。", systemImage: "xmark.octagon.fill")
+                                    .foregroundStyle(.red)
+                            }
+                            ForEach(validation.warningGroups) { group in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(warningGroupLabel(group)).font(.callout.weight(.medium))
+                                        Text("\(group.count) 处涉及\(warningGroupScope(group))")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if let dest = group.destination {
+                                        Button("查看") { model.navigateToDestination(dest) }
+                                            .controlSize(.small)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(4)
+                    } label: {
+                        Label("配置提醒", systemImage: "exclamationmark.triangle")
+                            .font(.headline)
+                    }
+                }
+
+                GroupBox {
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(safeLastApplySummary)
+                                .font(.callout)
+                            Text("最近应用：\(localizedLastApplyTime)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("网络诊断") { model.navigateToDestination("diagnostics") }
+                        Button("系统组件") { model.navigateToDestination("system") }
+                    }
+                    .padding(4)
+                } label: {
+                    Label("服务与系统", systemImage: "server.rack")
+                        .font(.headline)
+                }
             }
-            Section {
-                executionContent
-            } header: {
-                Label("执行模型", systemImage: "point.3.filled.connected.trianglepath.dotted")
-            }
-            Section {
-                lifecycleContent
-            } header: {
-                Label("配置生命周期", systemImage: "arrow.triangle.2.circlepath")
-            }
-            Section {
-                metricGrid
-            } header: {
-                Label("工作副本规模", systemImage: "chart.bar.xaxis")
-            }
-            Section {
-                validationContent
-            } header: {
-                Label("校验与警告摘要", systemImage: "checkmark.shield")
-            }
-            Section {
-                lastApplyContent
-            } header: {
-                Label("最近应用与快捷操作", systemImage: "clock.arrow.circlepath")
-            }
+            .padding(20)
         }
-        .listStyle(.inset)
         .onAppear {
+            monitor.start()
             if model.validation == nil, model.draftSyntaxError == nil, !model.isBusy {
                 model.validate()
             }
         }
     }
 
-    private var executionContent: some View {
-        HStack(spacing: 14) {
-            pipelineStep(value: model.itemCount(for: "rules"), title: "匹配规则", subtitle: "首条匹配即停止", symbol: "line.3.horizontal.decrease.circle")
-            pipelineArrow
-            pipelineStep(value: model.itemCount(for: "dns_profiles"), title: "DNS Profile", subtitle: "独立解析路径", symbol: "network")
-            pipelineArrow
-            pipelineStep(value: model.itemCount(for: "routes"), title: "路由", subtitle: "直连 / 拒绝 / 节点链", symbol: "arrow.triangle.branch")
-            pipelineArrow
-            pipelineStep(value: nil, title: "网络出口", subtitle: "最终建立连接", symbol: "globe")
+    private var kpiStrip: some View {
+        HStack(spacing: 12) {
+            kpiCard(
+                title: "运行状态",
+                value: model.runtime.healthy ? "运行正常" : (model.runtime.generationID.isEmpty ? "已停止" : "异常"),
+                accent: model.runtime.healthy ? .green : (model.runtime.generationID.isEmpty ? .secondary : .orange),
+                symbol: model.runtime.healthy ? "checkmark.circle.fill" : "pause.circle"
+            )
+            kpiCard(
+                title: "活跃连接",
+                value: monitor.available ? "\(monitor.connections.count)" : "—",
+                accent: .primary,
+                symbol: "arrow.up.arrow.down.circle"
+            )
+            kpiCard(
+                title: "路由 / 节点",
+                value: "\(model.itemCount(for: "routes")) / \(model.nodeCount)",
+                accent: .primary,
+                symbol: "point.3.connected.trianglepath.dotted"
+            )
+            kpiCard(
+                title: "分流规则",
+                value: "\(model.itemCount(for: "rules"))",
+                accent: .primary,
+                symbol: "list.bullet.rectangle"
+            )
         }
     }
 
-    private var lifecycleContent: some View {
-        let saved = model.overviewLifecycle.saved
-        let active = model.overviewLifecycle.active
-        return Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 12) {
-            GridRow {
-                lifecycleFact("工作副本", model.isDirty ? "有未保存修改" : "已同步")
-                lifecycleFact("已保存配置", saved.available ? (saved.enabled ? "启用" : "禁用") : "不可用")
-            }
-            GridRow {
-                lifecycleFact("等待应用", model.overviewLifecycle.pendingApply ? "是" : "否")
-                lifecycleFact("当前运行", active.generationID.isEmpty ? "已停止" : (active.healthy ? "正常" : "异常"))
-            }
-            GridRow {
-                lifecycleFact("Saved / Active", lifecycleDifference)
-                lifecycleFact("状态来源", "Draft · Saved · Active")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var lifecycleDifference: String {
-        let saved = model.overviewLifecycle.saved
-        let activeEnabled = !model.overviewLifecycle.active.generationID.isEmpty
-        if !saved.available { return "Saved 不可用" }
-        if model.overviewLifecycle.pendingApply || saved.enabled != activeEnabled { return "不一致，等待处理" }
-        return "一致"
-    }
-
-    private func lifecycleFact(_ label: String, _ value: String) -> some View {
-        LabeledContent(label, value: value)
-    }
-
-    private var metricGrid: some View {
-        Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-            GridRow {
-                metric(value: model.nodeCount, label: "节点", footnote: "手动节点与订阅节点", symbol: "point.3.connected.trianglepath.dotted")
-                metric(value: model.itemCount(for: "routes"), label: "路由", footnote: "当前工作副本", symbol: "arrow.triangle.branch")
-                metric(value: model.itemCount(for: "dns_profiles"), label: "DNS Profile", footnote: "当前工作副本", symbol: "network")
-            }
-            GridRow {
-                metric(value: model.itemCount(for: "local_proxies"), label: "本地入口", footnote: "当前工作副本", symbol: "rectangle.connected.to.line.below")
-                metric(value: model.itemCount(for: "rules"), label: "规则", footnote: "当前工作副本", symbol: "list.number")
-                metric(value: model.itemCount(for: "subscriptions"), label: "订阅", footnote: "当前工作副本", symbol: "arrow.down.circle")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var validationContent: some View {
-        if let validation = model.validation {
-            HStack(spacing: 28) {
-                Label("\(validation.errors.count) 个错误", systemImage: validation.errors.isEmpty ? "checkmark.circle" : "xmark.octagon")
-                Label("\(validation.warnings.count) 个警告", systemImage: "exclamationmark.triangle")
-                Text("当前工作副本")
+    private func kpiCard(title: String, value: String, accent: Color, symbol: String) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: symbol)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.title3.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(accent)
             }
-            if validation.warningGroups.isEmpty {
-                Text(validation.errors.isEmpty ? "当前工作副本没有聚合警告。" : "请使用工具栏“校验”定位并修复错误。")
-                    .foregroundStyle(.secondary)
-            } else {
-                warningGroups(validation.warningGroups)
-            }
-        } else {
-            Text(model.draftSyntaxError == nil ? "尚未完成当前工作副本校验。" : "请先修复工作副本格式错误。")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var lastApplyContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 10) {
-                GridRow {
-                    LabeledContent("时间", value: localizedLastApplyTime)
-                    LabeledContent("结果", value: model.runtime.lastApply?.result.ok == true ? "成功" : (model.runtime.lastApply == nil ? "—" : "失败"))
-                }
-            }
-            Text(safeLastApplySummary)
-                .foregroundStyle(model.runtime.lastApply?.result.ok == false ? Color.orange : Color.secondary)
-            if SteerUISpec.showsUnchangedRuntimeNotice(model.runtime.lastApply?.result) {
-                Label(SteerUISpec.unchangedRuntimeNotice, systemImage: "checkmark.circle")
-                    .foregroundStyle(.secondary)
-            }
-            ControlGroup {
-                Button("刷新") { model.refreshStatus() }
-                Button("打开诊断") { model.selectedPage = .diagnostics }
-                Button("系统信息") { model.selectedPage = .settings }
-            }
-            .disabled(model.isBusy)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
         }
     }
 
     private var safeLastApplySummary: String {
-        guard let result = model.runtime.lastApply?.result else { return "尚无应用记录。" }
-        if result.ok { return "已保存配置已成功切换到运行环境。" }
-        if result.activated == true { return "运行配置已变化，但应用未完成；请打开诊断查看恢复步骤。" }
-        return "运行配置未切换；已保存配置仍可重试应用。"
+        guard let result = model.runtime.lastApply?.result else { return "尚无应用记录" }
+        if result.ok { return "已保存配置已生效" }
+        if result.activated == true { return "运行配置已变更但应用未完成，请前往诊断排查" }
+        return "上次应用失败，当前配置仍可重试"
     }
 
     private var localizedLastApplyTime: String {
-        guard let record = model.runtime.lastApply else { return "—" }
-        if let date = record.appliedAt {
-            return date.formatted(date: .abbreviated, time: .standard)
-        }
-        return "时间未知"
-    }
-
-    private func warningGroups(_ groups: [ValidationWarningGroup]) -> some View {
-        ForEach(groups) { group in
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(warningGroupLabel(group))
-                        .font(.headline)
-                    Text("\(group.count) 个正在使用的\(warningGroupScope(group))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 12)
-                if let destination = warningGroupDestination(group) {
-                    Button("查看") { model.selectedPage = destination }
-                }
-            }
-            .padding(.vertical, 4)
-        }
+        guard let record = model.runtime.lastApply, let date = record.appliedAt else { return "—" }
+        return date.formatted(date: .abbreviated, time: .shortened)
     }
 
     private func warningGroupLabel(_ group: ValidationWarningGroup) -> String {
@@ -441,47 +484,7 @@ struct OverviewView: View {
     }
 
     private func warningGroupScope(_ group: ValidationWarningGroup) -> String {
-        ["node": "节点", "route": "路由", "dns_profile": "DNS Profile", "local_proxy": "本地入口", "rule": "规则"][group.objectType] ?? "对象"
-    }
-
-    private func warningGroupDestination(_ group: ValidationWarningGroup) -> AppPage? {
-        ["nodes": AppPage.nodes, "routes": .routes, "dns": .dns, "proxies": .proxies,
-         "rules": .rules, "subscriptions": .subscriptions, "general": .general][group.destination ?? ""]
-    }
-
-    private func pipelineStep(value: Int?, title: String, subtitle: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: symbol)
-                .font(.headline)
-            if let value {
-                Text(value, format: .number)
-                    .font(.title2.monospacedDigit().weight(.semibold))
-            }
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
-    }
-
-    private var pipelineArrow: some View {
-        Image(systemName: "chevron.right")
-            .foregroundStyle(.tertiary)
-    }
-
-    private func metric(value: Int, label: String, footnote: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(label, systemImage: symbol)
-                .font(.headline)
-            Text(value, format: .number)
-                .font(.title.monospacedDigit().weight(.semibold))
-            Text(footnote)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
+        ["node": "节点", "route": "路由", "dns_profile": "DNS", "local_proxy": "本地代理", "rule": "规则"][group.objectType] ?? "配置项"
     }
 }
 
@@ -1951,76 +1954,13 @@ struct SystemView: View {
 }
 
 private extension AppPage {
-    init?(contractKey: String) {
-        switch contractKey {
-        case "overview": self = .overview
-        case "connections": self = .connections
-        case "general": self = .general
-        case "nodes": self = .nodes
-        case "wireguard": self = .wireguard
-        case "routes": self = .routes
-        case "dns": self = .dns
-        case "proxies": self = .proxies
-        case "rules": self = .rules
-        case "subscriptions": self = .subscriptions
-        case "diagnostics": self = .diagnostics
-        case "system": self = .settings
-        case "advanced": self = .configuration
-        default: return nil
-        }
-    }
-
     var navigationLabel: String {
         switch self {
-        case .overview: return "概览与统计"
-        case .connections: return "实时连接"
-        case .general: return "基础设置"
-        case .configuration: return "高级配置"
-        case .nodes: return "节点"
-        case .wireguard: return "WireGuard"
-        case .routes: return "路由"
-        case .dns: return "DNS Profile"
-        case .rules: return "规则"
-        case .subscriptions: return "订阅"
-        case .proxies: return "本地代理"
-        case .diagnostics: return "诊断"
-        case .settings: return "系统"
-        }
-    }
-
-    var eyebrow: String {
-        switch self {
-        case .overview: return "Steer for macOS"
-        case .connections: return "实时监控"
-        case .general: return "配置"
-        case .configuration: return "JSON"
-        case .nodes: return "节点"
-        case .wireguard: return "WireGuard"
-        case .routes: return "路由"
-        case .dns: return "DNS Profiles"
-        case .rules: return "顺序规则"
-        case .subscriptions: return "订阅"
-        case .proxies: return "本地代理"
-        case .diagnostics: return "诊断"
-        case .settings: return "系统"
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .overview: return "实时吞吐、流量统计与服务运行态"
-        case .connections: return "活跃连接监控、规则命中排查与单条断开"
-        case .general: return "运行、连通性探测、DNS 缓存与启动解析设置"
-        case .configuration: return "高级编辑与校验；所有可视化页面共享同一份工作副本"
-        case .nodes: return "手动节点可编辑，订阅节点保持只读"
-        case .wireguard: return "双向隧道、AllowedIPs 与远端访问本机服务"
-        case .routes: return "管理直连、拒绝、代理与 WireGuard 出口"
-        case .dns: return "上游解析器与每条规则的独立 DNS 路径"
-        case .rules: return "从上到下严格匹配，Default 必须位于最后"
-        case .subscriptions: return "管理订阅源、节点更新与失效节点清理"
-        case .proxies: return "本机 SOCKS、HTTP 与 Mixed 入口"
-        case .diagnostics: return "连通性测试、最新结果、配置校验、应用结果与系统日志"
-        case .settings: return "系统组件、版本与存储路径"
+        case .overview: return "概览"
+        case .nodes: return "节点与路由"
+        case .rules: return "规则与旁路"
+        case .connections: return "连接与日志"
+        case .settings: return "网络与设置"
         }
     }
 }
@@ -2028,14 +1968,9 @@ private extension AppPage {
 private extension ValidationIssue {
     var destinationPage: AppPage? {
         switch objectType {
-        case "steer", "bootstrap": return .general
-        case "node": return .nodes
-        case "wireguard_tunnel": return .wireguard
-        case "route": return .routes
-        case "dns_profile": return .dns
-        case "local_proxy": return .proxies
+        case "steer", "bootstrap", "dns_profile", "local_proxy": return .settings
+        case "node", "wireguard_tunnel", "route", "subscription": return .nodes
         case "rule": return .rules
-        case "subscription": return .subscriptions
         default: return nil
         }
     }

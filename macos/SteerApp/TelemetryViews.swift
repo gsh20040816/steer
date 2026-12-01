@@ -262,8 +262,22 @@ struct TelemetryOverviewCard: View {
 
 struct LiveConnectionsView: View {
     @ObservedObject var monitor: TelemetryMonitor
+    @ObservedObject var model: AppModel
     @State private var searchText: String = ""
     @State private var selectedID: String?
+
+    private func formattedChains(_ conn: LiveConnectionItem) -> String {
+        let mapped = conn.chains.map { model.displayName(forCompilerTag: $0) }.filter { !$0.isEmpty }
+        return mapped.isEmpty ? "—" : mapped.joined(separator: " → ")
+    }
+
+    private func formattedRule(_ conn: LiveConnectionItem) -> String {
+        let payload = conn.rulePayload
+            .replacingOccurrences(of: "steer-geosite-", with: "geosite:")
+            .replacingOccurrences(of: "steer-geoip-", with: "geoip:")
+        let combined = "\(conn.rule) \(payload)".trimmingCharacters(in: .whitespaces)
+        return combined.isEmpty ? "—" : combined
+    }
 
     private var filtered: [LiveConnectionItem] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -271,8 +285,8 @@ struct LiveConnectionsView: View {
         return monitor.connections.filter {
             $0.targetDisplay.lowercased().contains(q)
                 || $0.sourceIP.lowercased().contains(q)
-                || $0.chainsDisplay.lowercased().contains(q)
-                || $0.rule.lowercased().contains(q)
+                || formattedChains($0).lowercased().contains(q)
+                || formattedRule($0).lowercased().contains(q)
         }
     }
 
@@ -300,7 +314,7 @@ struct LiveConnectionsView: View {
                             Text(conn.targetDisplay)
                                 .font(.callout.weight(.medium).monospaced())
                                 .lineLimit(1)
-                            Text("\(conn.sourceIP) · \(conn.ruleDisplay)")
+                            Text("\(conn.sourceIP) · \(formattedRule(conn))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -311,7 +325,7 @@ struct LiveConnectionsView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                        Text(conn.chainsDisplay)
+                        Text(formattedChains(conn))
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .frame(minWidth: 90, alignment: .trailing)
@@ -332,8 +346,8 @@ struct LiveConnectionsView: View {
                         Divider()
                         detailRow("协议", c.network)
                         detailRow("来源 IP", c.sourceIP)
-                        detailRow("命中规则", c.ruleDisplay)
-                        detailRow("出口链路", c.chainsDisplay)
+                        detailRow("命中规则", formattedRule(c))
+                        detailRow("出口链路", formattedChains(c))
                         detailRow("下载 / 上传", "\(formatSteerBytes(c.download)) / \(formatSteerBytes(c.upload))")
                         Spacer()
                         Button("断开此连接", role: .destructive) {
@@ -341,7 +355,7 @@ struct LiveConnectionsView: View {
                         }
                         .frame(maxWidth: .infinity)
                     } else {
-                        Text(monitor.available ? "暂无活跃连接" : "未检测到活跃的 sing-box Clash API (127.0.0.1:9099)")
+                        Text(monitor.available ? "暂无活跃连接" : "未检测到活跃的 sing-box 遥测接口 (127.0.0.1:9099)")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
