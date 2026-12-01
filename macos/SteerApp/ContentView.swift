@@ -34,7 +34,9 @@ struct ContentView: View {
     @ObservedObject var model: AppModel
 
     private var showPendingBar: Bool {
-        model.isDirty || model.overviewLifecycle.pendingApply || model.draftSyntaxError != nil || (model.validation?.ok == false)
+        model.hasInitializedDraft && (
+            model.isDirty || model.overviewLifecycle.pendingApply || model.draftSyntaxError != nil || (model.validation?.ok == false)
+        )
     }
 
     var body: some View {
@@ -49,6 +51,9 @@ struct ContentView: View {
                 }
         }
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                SubTabToolbarPicker(model: model)
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if model.isBusy {
                     ProgressView()
@@ -152,7 +157,42 @@ private struct PendingChangesBar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(.bar)
+            .background(.regularMaterial)
+        }
+    }
+}
+
+private struct SubTabToolbarPicker: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        switch model.selectedPage {
+        case .nodes:
+            Picker("节点与路由", selection: $model.nodesSubTab) {
+                ForEach(NodesSubTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        case .connections:
+            Picker("连接与日志", selection: $model.connectionsSubTab) {
+                ForEach(ConnectionsSubTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        case .settings:
+            Picker("网络与设置", selection: $model.settingsSubTab) {
+                ForEach(SettingsSubTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        case .overview, .rules:
+            EmptyView()
         }
     }
 }
@@ -200,7 +240,6 @@ private struct SidebarView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(.bar)
         }
     }
 
@@ -246,32 +285,15 @@ private struct NodesAndRoutesPage: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Picker("", selection: $model.nodesSubTab) {
-                    ForEach(NodesSubTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 420)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            Divider()
-
-            switch model.nodesSubTab {
-            case .routes:
-                DraftCollectionView(model: model, descriptor: .routes)
-            case .nodes:
-                DraftCollectionView(model: model, descriptor: .nodes)
-            case .subscriptions:
-                DraftCollectionView(model: model, descriptor: .subscriptions)
-            case .wireguard:
-                WireGuardPage(model: model)
-            }
+        switch model.nodesSubTab {
+        case .routes:
+            DraftCollectionView(model: model, descriptor: .routes)
+        case .nodes:
+            DraftCollectionView(model: model, descriptor: .nodes)
+        case .subscriptions:
+            DraftCollectionView(model: model, descriptor: .subscriptions)
+        case .wireguard:
+            WireGuardPage(model: model)
         }
     }
 }
@@ -280,28 +302,11 @@ private struct ConnectionsAndLogsPage: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Picker("", selection: $model.connectionsSubTab) {
-                    ForEach(ConnectionsSubTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 260)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            Divider()
-
-            switch model.connectionsSubTab {
-            case .live:
-                LiveConnectionsView(monitor: TelemetryMonitor.shared, model: model)
-            case .diagnostics:
-                DiagnosticsView(model: model)
-            }
+        switch model.connectionsSubTab {
+        case .live:
+            LiveConnectionsView(monitor: TelemetryMonitor.shared, model: model)
+        case .diagnostics:
+            DiagnosticsView(model: model)
         }
     }
 }
@@ -310,34 +315,17 @@ private struct SettingsAndNetworkPage: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Picker("", selection: $model.settingsSubTab) {
-                    ForEach(SettingsSubTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 520)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            Divider()
-
-            switch model.settingsSubTab {
-            case .general:
-                ConfigurationFormView(model: model)
-            case .dns:
-                DraftCollectionView(model: model, descriptor: .dns)
-            case .proxies:
-                DraftCollectionView(model: model, descriptor: .proxies)
-            case .system:
-                SystemView(model: model)
-            case .raw:
-                ConfigurationView(model: model)
-            }
+        switch model.settingsSubTab {
+        case .general:
+            ConfigurationFormView(model: model)
+        case .dns:
+            DraftCollectionView(model: model, descriptor: .dns)
+        case .proxies:
+            DraftCollectionView(model: model, descriptor: .proxies)
+        case .system:
+            SystemView(model: model)
+        case .raw:
+            ConfigurationView(model: model)
         }
     }
 }
@@ -412,7 +400,7 @@ struct OverviewView: View {
         }
         .onAppear {
             monitor.start()
-            if model.validation == nil, model.draftSyntaxError == nil, !model.isBusy {
+            if model.hasInitializedDraft, model.validation == nil, model.draftSyntaxError == nil, !model.isBusy {
                 model.validate()
             }
         }

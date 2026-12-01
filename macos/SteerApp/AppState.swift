@@ -2068,6 +2068,39 @@ final class AppModel: ObservableObject {
         return trimmed
     }
 
+    func formatRuleDisplay(rule: String, payload: String) -> String {
+        let combined = [rule, payload]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !combined.isEmpty else { return "—" }
+        if combined == "final" { return "默认规则" }
+
+        // Strip trailing " => route(...)" since the outbound chain column already displays it cleanly
+        var text = combined
+        if let arrowRange = text.range(of: " => route(") {
+            text = String(text[..<arrowRange.lowerBound])
+        }
+        text = text
+            .replacingOccurrences(of: "rule_set=", with: "")
+            .replacingOccurrences(of: "steer-geosite-", with: "geosite:")
+            .replacingOccurrences(of: "steer-geoip-", with: "geoip:")
+
+        // Replace any remaining embedded compiler tags (steer-route-*, steer-node-*, steer-wg-*, steer-local-*)
+        if let regex = try? NSRegularExpression(pattern: #"steer-(?:route|node|wg|local)-[A-Za-z0-9_-]+"#) {
+            let ns = text as NSString
+            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            var result = text
+            for match in matches.reversed() {
+                guard let range = Range(match.range, in: result) else { continue }
+                let token = String(result[range])
+                result.replaceSubrange(range, with: displayName(forCompilerTag: token))
+            }
+            text = result
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func takeValidationFocus(objectType: String) -> ValidationIssue? {
         guard validationFocus?.objectType == objectType else { return nil }
         let issue = validationFocus

@@ -272,11 +272,7 @@ struct LiveConnectionsView: View {
     }
 
     private func formattedRule(_ conn: LiveConnectionItem) -> String {
-        let payload = conn.rulePayload
-            .replacingOccurrences(of: "steer-geosite-", with: "geosite:")
-            .replacingOccurrences(of: "steer-geoip-", with: "geoip:")
-        let combined = "\(conn.rule) \(payload)".trimmingCharacters(in: .whitespaces)
-        return combined.isEmpty ? "—" : combined
+        model.formatRuleDisplay(rule: conn.rule, payload: conn.rulePayload)
     }
 
     private var filtered: [LiveConnectionItem] {
@@ -314,30 +310,35 @@ struct LiveConnectionsView: View {
                             Text(conn.targetDisplay)
                                 .font(.callout.weight(.medium).monospaced())
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                             Text("\(conn.sourceIP) · \(formattedRule(conn))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                         }
-                        Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Text(conn.network)
                             .font(.caption2.monospaced())
-                            .padding(.horizontal, 6)
+                            .frame(width: 38, alignment: .center)
                             .padding(.vertical, 2)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
                         Text(formattedChains(conn))
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
-                            .frame(minWidth: 90, alignment: .trailing)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(width: 150, alignment: .trailing)
                         Text("↓ \(formatSteerBytes(conn.download))")
                             .font(.caption.monospacedDigit())
-                            .frame(width: 78, alignment: .trailing)
+                            .lineLimit(1)
+                            .frame(width: 82, alignment: .trailing)
                     }
                     .padding(.vertical, 2)
                     .tag(conn.id)
                 }
                 .listStyle(.inset)
-                .frame(minWidth: 420)
+                .frame(minWidth: 480)
 
                 VStack(alignment: .leading, spacing: 10) {
                     if let c = selectedConnection {
