@@ -89,8 +89,6 @@ const validationMessages = {
 	DEFAULT_COUNT: _('Exactly one enabled Default Rule is required.'),
 	DIRECT_ROUTE_COUNT: _('Exactly one enabled Direct Route is required.'),
 	RULE_AFTER_DEFAULT: _('An enabled Rule appears after the Default Rule.'),
-	DNS_PROJECTION_EMPTY: _('This Rule has only connection-stage conditions, so DNS continues to later Rules.'),
-	DNS_REJECT_PROJECTION_SKIPPED: _('DNS cannot evaluate this Rule’s connection-stage conditions, so DNS continues to later Rules.'),
 	INSECURE_TLS: _('TLS certificate verification is disabled.'),
 	SUBSCRIPTION_NODE_STALE: _('The subscription no longer advertises this Node; remove Route references as soon as possible.'),
 	PLATFORM_UNSUPPORTED_SOURCE_MAC: _('The current platform cannot match the original source MAC address.'),

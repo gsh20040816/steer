@@ -12,7 +12,7 @@
       { "code": "INVALID_UPDATE_INTERVAL", "object_type": "subscription", "object_id": "feed_a", "option": "update_interval", "message": "update interval must be a positive duration such as 6h" }
     ],
     "warnings": [
-      { "code": "DNS_PROJECTION_EMPTY", "object_type": "rule", "object_id": "rule_connection", "option": "dns_profile", "message": "rule has only connection-stage conditions and produces no DNS projection" }
+      { "code": "INSECURE_TLS", "object_type": "node", "object_id": "node_insecure", "option": "insecure", "message": "TLS certificate verification is disabled" }
     ]
   },
   "forbidden_message_values": ["secret-password", "private-key-body", "subscription-token"]

@@ -480,8 +480,6 @@ struct OverviewView: View {
         if group.code == "INSECURE_TLS", group.objectType == "dns_profile" { return "DNS 证书校验已关闭" }
         if group.code == "INSECURE_TLS" { return "TLS 证书校验已关闭" }
         if group.code == "SUBSCRIPTION_NODE_STALE" { return "订阅已不再提供此节点" }
-        if group.code == "DNS_REJECT_PROJECTION_SKIPPED" { return "DNS 拒绝条件无法在解析前完整执行" }
-        if group.code == "DNS_PROJECTION_EMPTY" { return "DNS 将继续匹配后续规则" }
         return group.summary
     }
 
@@ -1858,8 +1856,6 @@ struct DiagnosticsView: View {
         case "LOCAL_PROXY_AUTH_REQUIRED": return "该监听地址允许其他设备连接，必须设置用户名和密码"
         case "INVALID_DURATION": return "\(SteerUISpec.nodeFieldLabel("hop_interval"))必须是大于零的时长"
         case "INVALID_UPDATE_INTERVAL": return "更新间隔必须是大于零的时长"
-        case "DNS_PROJECTION_EMPTY": return "该规则仅含连接阶段条件，不影响 DNS 上游选择"
-        case "DNS_REJECT_PROJECTION_SKIPPED": return "DNS 无法评估连接阶段条件，DNS 查询将继续匹配后续规则"
         case "INSECURE_TLS": return "TLS 证书验证已关闭"
         case "SUBSCRIPTION_NODE_STALE": return "订阅已不再提供此节点，请尽快修改引用该节点的路由"
         case "PORT_COLLISION": return "监听地址与另一个已启用的本地入口冲突"

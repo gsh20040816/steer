@@ -802,12 +802,6 @@ func validateRule(value Rule, routes map[string]Route, dnsProfiles map[string]DN
 	for _, port := range value.Port {
 		validPort(port, "rule", value.ID, "port", err)
 	}
-	unsupportedDNSConditions := DNSProjectionUnsupportedConditions(value)
-	if !value.Default && exists && route.Enabled && route.Kind == "block" && len(unsupportedDNSConditions) > 0 {
-		warn("DNS_REJECT_PROJECTION_SKIPPED", "rule", value.ID, "route", "DNS reject projection is skipped because DNS cannot evaluate connection-stage conditions: "+strings.Join(unsupportedDNSConditions, ", ")+"; DNS queries continue to subsequent rules")
-	} else if !value.Default && len(value.Inbound)+len(value.DomainMatch)+len(value.SourceIPCIDR)+len(value.SourceMACAddress) == 0 {
-		warn("DNS_PROJECTION_EMPTY", "rule", value.ID, "dns_profile", "rule has only connection-stage conditions and produces no DNS projection")
-	}
 }
 
 func validateDomainExpression(value, id string, err issueFn) {

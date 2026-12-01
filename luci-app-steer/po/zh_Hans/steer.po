@@ -363,9 +363,6 @@ msgstr "拥塞控制"
 msgid "DNS"
 msgstr "DNS"
 
-msgid "DNS cannot evaluate this Rule’s connection-stage conditions, so DNS continues to later Rules."
-msgstr "DNS 无法判断此规则的连接阶段条件，因此会继续匹配后续规则。"
-
 msgid "DTLS"
 msgstr "DTLS"
 
@@ -626,9 +623,6 @@ msgstr "订阅已不再提供此节点；请尽快移除对应的路由引用。
 
 msgid "The validated Steer configuration could not be committed."
 msgstr "无法提交已校验的 Steer 配置。"
-
-msgid "This Rule has only connection-stage conditions, so DNS continues to later Rules."
-msgstr "此规则仅含连接阶段条件，因此 DNS 会继续匹配后续规则。"
 
 msgid "This field is not applicable here."
 msgstr "此字段在当前位置不适用。"

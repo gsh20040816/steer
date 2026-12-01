@@ -158,10 +158,6 @@ func warningGroupPresentation(warning Issue) (string, string) {
 		return "TLS certificate verification is disabled", destination
 	case "SUBSCRIPTION_NODE_STALE":
 		return "Subscription node is no longer advertised", destination
-	case "DNS_REJECT_PROJECTION_SKIPPED":
-		return "DNS reject conditions cannot be applied before resolution", destination
-	case "DNS_PROJECTION_EMPTY":
-		return "DNS continues matching later rules", destination
 	default:
 		return "Configuration warning", destination
 	}

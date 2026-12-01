@@ -904,8 +904,8 @@ final class AppStateDraftLifecycleTests: XCTestCase {
                 option: "route", message: "referenced Route does not exist"
             )],
             warnings: [ValidationIssue(
-                code: "DNS_PROJECTION_EMPTY", objectType: "rule", objectID: "rule_a",
-                option: "dns_profile", message: "DNS continues to later rules"
+                code: "INSECURE_TLS", objectType: "node", objectID: "node_a",
+                option: "insecure", message: "TLS certificate verification is disabled"
             )]
         )
         await backend.failUpcomingSave(validation: result)

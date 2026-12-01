@@ -726,8 +726,8 @@ async function main() {
 	runtime.candidateValidation = { ok: true, errors: [], warnings: validationIssueFixtures.validation.warnings };
 	await helper.applyPending();
 	assert.equal(runtime.notifications.at(-1).level, 'warning');
-	assert.ok(textContent(runtime.notifications.at(-1).content).includes('connection-stage') &&
-		!textContent(runtime.notifications.at(-1).content).includes('DNS_PROJECTION_EMPTY'),
+	assert.ok(textContent(runtime.notifications.at(-1).content).includes('certificate verification') &&
+		!textContent(runtime.notifications.at(-1).content).includes('INSECURE_TLS'),
 		'non-blocking write warnings remain visible after a successful Apply');
 
 	runtime.sequence = [];
