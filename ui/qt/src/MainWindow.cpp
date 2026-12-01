@@ -3,6 +3,8 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -290,6 +292,67 @@ QWidget* MainWindow::buildNodesPage() {
 
     m_routesTable = makeTable(
         {QStringLiteral("路由名称"), QStringLiteral("类型"), QStringLiteral("主节点"), QStringLiteral("UDP 节点"), QStringLiteral("链式 Detour")}, tabs);
+    m_routesTable->setToolTip(QStringLiteral("双击单节点路由可修改主节点、UDP 独立节点与前置路由"));
+    connect(m_routesTable, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        QJsonArray routes = m_draftIntent.value("routes").toArray();
+        if (row < 0 || row >= routes.size()) return;
+        QJsonObject route = routes[row].toObject();
+        if (route.value("kind").toString() != QStringLiteral("single")) return;
+
+        QDialog dlg(this);
+        dlg.setWindowTitle(QStringLiteral("编辑路由 — %1").arg(route.value("name").toString(route.value("id").toString())));
+        auto* form = new QFormLayout(&dlg);
+
+        auto* nodeCombo = new QComboBox(&dlg);
+        auto* udpCombo = new QComboBox(&dlg);
+        udpCombo->addItem(QStringLiteral("同主节点（默认）"), QString());
+        for (const auto& nv : m_draftIntent.value("nodes").toArray()) {
+            const auto n = nv.toObject();
+            const QString nid = n.value("id").toString();
+            const QString nname = n.value("name").toString(nid);
+            nodeCombo->addItem(nname, nid);
+            udpCombo->addItem(nname, nid);
+        }
+        const int curNode = nodeCombo->findData(route.value("node").toString());
+        if (curNode >= 0) nodeCombo->setCurrentIndex(curNode);
+        const int curUdp = udpCombo->findData(route.value("udp_node").toString());
+        if (curUdp >= 0) udpCombo->setCurrentIndex(curUdp);
+
+        auto* detourCombo = new QComboBox(&dlg);
+        detourCombo->addItem(QStringLiteral("直连（无前置）"), QString());
+        const QString selfID = route.value("id").toString();
+        for (const auto& rv : routes) {
+            const auto r = rv.toObject();
+            const QString rid = r.value("id").toString();
+            if (rid == selfID || r.value("kind").toString() != QStringLiteral("single")) continue;
+            detourCombo->addItem(r.value("name").toString(rid), rid);
+        }
+        const int curDetour = detourCombo->findData(route.value("detour").toString());
+        if (curDetour >= 0) detourCombo->setCurrentIndex(curDetour);
+
+        form->addRow(QStringLiteral("主节点："), nodeCombo);
+        form->addRow(QStringLiteral("UDP 独立节点："), udpCombo);
+        form->addRow(QStringLiteral("前置路由："), detourCombo);
+
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        form->addRow(buttons);
+
+        if (dlg.exec() == QDialog::Accepted) {
+            route.insert("node", nodeCombo->currentData().toString());
+            const QString newUdp = udpCombo->currentData().toString();
+            if (newUdp.isEmpty()) route.remove("udp_node");
+            else route.insert("udp_node", newUdp);
+            const QString newDetour = detourCombo->currentData().toString();
+            if (newDetour.isEmpty()) route.remove("detour");
+            else route.insert("detour", newDetour);
+            routes[row] = route;
+            m_draftIntent.insert("routes", routes);
+            markDirty();
+            syncIntentToViews();
+        }
+    });
     tabs->addTab(m_routesTable, QStringLiteral("路由组"));
 
     auto* subNodeSplit = new QSplitter(Qt::Vertical, tabs);

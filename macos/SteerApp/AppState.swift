@@ -3562,9 +3562,12 @@ final class AppModel: ObservableObject {
             if kind == "direct" { return "系统直连" }
             if kind == "block" { return "拒绝连接" }
             let node = referencedTitle(key: "nodes", identifier: object["node"]?.stringValue)
+            let udpNode = referencedTitle(key: "nodes", identifier: object["udp_node"]?.stringValue)
             let detour = referencedTitle(key: "routes", identifier: object["detour"]?.stringValue)
-            if !detour.isEmpty { return "\(detour) → \(node.isEmpty ? "未选择节点" : node)" }
-            return node.isEmpty ? "未选择节点" : node
+            let primary = node.isEmpty ? "未选择节点" : node
+            var summary = detour.isEmpty ? primary : "\(detour) → \(primary)"
+            if !udpNode.isEmpty { summary += " · UDP \(udpNode)" }
+            return summary
         }
         if key == "rules" {
             let labels = [

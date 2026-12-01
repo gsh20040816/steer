@@ -550,6 +550,7 @@ private struct RouteDraftForm: View {
     private var isSystemRoute: Bool { ["direct", "block"].contains(originalKind) }
     private var routeID: String { draftString(object, "id") }
     private var selectedNodeID: String { draftString(object, "node") }
+    private var selectedUDPNodeID: String { draftString(object, "udp_node") }
     private var selectedDetourID: String { draftString(object, "detour") }
     private var selectableNodeGroups: [(id: String, title: String, items: [DraftItem])] {
         model.routeNodeCandidateGroups
@@ -627,6 +628,28 @@ private struct RouteDraftForm: View {
                 }
                 if let problem = model.nodeReferenceProblem(selectedNodeID), !selectedNodeID.isEmpty {
                     Label("当前节点：\(problem)", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+                Picker("UDP 独立节点", selection: stringBinding($object, "udp_node")) {
+                    Text("同主节点（默认）").tag("")
+                    ForEach(selectableNodeGroups, id: \.id) { group in
+                        Section(group.title) {
+                            ForEach(group.items) { item in
+                                Text(model.draftReferenceLabel(item, in: "nodes")).tag(item.identifier)
+                            }
+                        }
+                    }
+                    if !selectedUDPNodeID.isEmpty,
+                       !selectableNodeGroups.contains(where: { group in
+                           group.items.contains { $0.identifier == selectedUDPNodeID }
+                       }) {
+                        Text("\(nodeLabel(selectedUDPNodeID)) · \(model.nodeReferenceProblem(selectedUDPNodeID) ?? "无效")")
+                            .foregroundStyle(.red)
+                            .tag(selectedUDPNodeID)
+                    }
+                }
+                if let problem = model.nodeReferenceProblem(selectedUDPNodeID), !selectedUDPNodeID.isEmpty {
+                    Label("UDP 节点：\(problem)", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                 }
                 Picker("前置路由", selection: stringBinding($object, "detour")) {

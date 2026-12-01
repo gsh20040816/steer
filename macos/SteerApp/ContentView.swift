@@ -481,44 +481,43 @@ struct ConfigurationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 10) {
+                Label("原始 JSON 配置", systemImage: "doc.plaintext")
+                    .font(.headline)
                 if model.isDirty {
-                    Label("有未保存修改", systemImage: "circle.fill")
+                    Text("已修改")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(.orange.opacity(0.16), in: Capsule())
                         .foregroundStyle(.orange)
                 }
                 Spacer()
-                ControlGroup {
-                    Button("重新载入") { model.loadDraft() }
-                    Button("校验") { model.validate() }
-                        .disabled(model.draftSyntaxError != nil)
-                    DraftActionButtons(model: model)
-                }
-                .disabled(model.isBusy)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Label("JSON 配置", systemImage: "doc.plaintext")
-                    .font(.headline)
-                Divider()
-                TextEditor(text: Binding(
-                    get: { model.rawJSON },
-                    set: { model.updateRawDraft($0) }
-                ))
-                .font(.system(.body, design: .monospaced))
-                .textSelection(.enabled)
-                .disabled(!model.canEditDraft)
-            }
-            if !model.message.isEmpty {
-                Label(model.message, systemImage: "info.circle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Button("重新载入") { model.loadDraft() }
+                    .disabled(model.isBusy)
+                Button("校验") { model.validate() }
+                    .disabled(model.isBusy || model.draftSyntaxError != nil)
             }
             if let syntaxError = model.draftSyntaxError {
                 Label("JSON 语法错误：\(syntaxError)", systemImage: "xmark.octagon.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
             }
+            TextEditor(text: Binding(
+                get: { model.rawJSON },
+                set: { model.updateRawDraft($0) }
+            ))
+            .font(.system(.callout, design: .monospaced))
+            .scrollContentBackground(.hidden)
+            .padding(8)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(.separator, lineWidth: 0.5)
+            )
+            .disabled(!model.canEditDraft)
         }
-        .padding(24)
+        .padding(20)
     }
 }
 
@@ -1612,7 +1611,7 @@ struct DiagnosticsView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        List {
+        Form {
             Section("连通性探测") {
                 Text("使用设备当前网络环境访问已保存的测试地址；即使 Steer 未启用也可以测试。成功仅表示该地址在测试时可达。")
                     .font(.caption)
@@ -1711,7 +1710,7 @@ struct DiagnosticsView: View {
                     .disabled(model.isBusy)
             }
         }
-        .listStyle(.inset)
+        .formStyle(.grouped)
         .task {
             if model.diagnosticsLog.isEmpty { model.refreshLogs() }
         }
@@ -1795,103 +1794,101 @@ struct SystemView: View {
     @ObservedObject var model: AppModel
     @State private var showingUninstall = false
     @State private var showingDeleteUserData = false
+    @State private var showComponentDetails = false
+    @State private var showStoragePaths = false
+
+    private var statusTitle: String {
+        if model.systemComponentsUpdateAvailable { return "有可用更新" }
+        if model.systemComponentsNeedRepair { return "安装不完整" }
+        return model.systemComponentsInstalled ? "已安装并就绪" : "未安装"
+    }
+
+    private var statusSymbol: String {
+        if model.systemComponentsUpdateAvailable { return "arrow.down.circle.fill" }
+        if model.systemComponentsNeedRepair { return "wrench.and.screwdriver.fill" }
+        return model.systemComponentsInstalled ? "checkmark.seal.fill" : "shippingbox"
+    }
+
+    private var statusColor: Color {
+        model.systemComponentsInstalled && !model.systemComponentsUpdateAvailable ? .green : .orange
+    }
 
     var body: some View {
-        List {
-            Section("系统组件") {
-                LabeledContent("安装状态") {
-                    Label(
-                        model.systemComponentsUpdateAvailable ? "可更新" : (model.systemComponentsNeedRepair ? "安装不完整" : (model.systemComponentsInstalled ? "已安装" : "未安装")),
-                        systemImage: model.systemComponentsUpdateAvailable
-                            ? "arrow.down.circle.fill"
-                            : (model.systemComponentsNeedRepair ? "wrench.and.screwdriver.fill" : (model.systemComponentsInstalled ? "checkmark.seal.fill" : "shippingbox"))
-                    )
-                    .foregroundStyle(model.systemComponentsInstalled && !model.systemComponentsUpdateAvailable ? .green : .orange)
-                }
-                if model.systemComponentsUpdateAvailable, model.embeddedInstallerAvailable {
-                    Button("更新系统组件…") { model.installSystemComponents() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.isBusy)
-                    Text("更新会再次请求管理员授权；用户配置和运行状态会保留。")
-                        .foregroundStyle(.secondary)
-                } else if model.systemComponentsNeedRepair, model.embeddedInstallerAvailable {
-                    Button("修复系统组件…") { model.installSystemComponents() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.isBusy)
-                    Text("修复会补齐缺失或损坏的组件，并保留用户配置、运行状态和当前工作副本。")
-                        .foregroundStyle(.secondary)
-                } else if !model.systemComponentsInstalled {
-                    if model.embeddedInstallerAvailable {
-                        Button("安装系统组件…") { model.installSystemComponents() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(model.isBusy)
-                        Text("首次安装会请求管理员授权，并安装运行 Steer 所需的系统组件。")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("当前开发构建不包含安装组件；请使用项目提供的安装脚本。")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if model.systemComponentsHaveArtifacts {
-                    if model.embeddedUninstallerAvailable {
-                        Button("卸载系统组件…", role: .destructive) { showingUninstall = true }
-                            .disabled(model.isBusy)
-                    } else {
-                        Text("当前 App 不包含受控卸载器，不能从 GUI 卸载程序组件。")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Text("默认卸载会保留用户配置、运行状态和日志。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if !model.systemComponentFacts.isEmpty {
-                Section("组件详情") {
-                    ForEach(model.systemComponentFacts) { fact in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Label(fact.label, systemImage: componentSymbol(fact.state))
-                                    .foregroundStyle(componentColor(fact.state))
-                                Spacer()
-                                Text(fact.detail)
-                                    .foregroundStyle(fact.ready ? .secondary : componentColor(fact.state))
-                            }
-                            Text(fact.path)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                            if !fact.requiredForInstallation, fact.state == .inactive {
-                                Text("运行服务未激活不影响系统组件安装完整性。")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+        Form {
+            Section {
+                LabeledContent("后台组件状态") {
+                    HStack(spacing: 10) {
+                        Label(statusTitle, systemImage: statusSymbol)
+                            .foregroundStyle(statusColor)
+                        if model.systemComponentsUpdateAvailable, model.embeddedInstallerAvailable {
+                            Button("更新系统组件…") { model.installSystemComponents() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(model.isBusy)
+                        } else if model.systemComponentsNeedRepair, model.embeddedInstallerAvailable {
+                            Button("修复组件…") { model.installSystemComponents() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(model.isBusy)
+                        } else if !model.systemComponentsInstalled, model.embeddedInstallerAvailable {
+                            Button("安装系统组件…") { model.installSystemComponents() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(model.isBusy)
                         }
                     }
                 }
+                if model.systemComponentsHaveArtifacts, model.embeddedUninstallerAvailable {
+                    LabeledContent("卸载后台服务") {
+                        Button("卸载系统组件…", role: .destructive) { showingUninstall = true }
+                            .disabled(model.isBusy)
+                    }
+                }
+            } header: {
+                Text("系统组件")
+            } footer: {
+                Text("安装或更新后台组件需管理员授权，用户配置与运行状态会自动保留；日常修改配置无需重复授权。")
             }
-            Section("版本与运行时") {
+
+            Section("版本与规则数据") {
                 LabeledContent("Steer 版本", value: model.versions.helper)
-                LabeledContent("核心版本", value: model.versions.singBox)
-                LabeledContent("运行状态", value: model.runtime.healthy ? "正常" : (model.runtime.generationID.isEmpty ? "未运行" : "异常"))
-                LabeledContent("上次应用", value: model.runtime.lastApply.map { $0.result.ok ? "成功" : "失败" } ?? "—")
-                LabeledContent("规则数据版本", value: model.versions.geoVersion)
-                LabeledContent("规则总数", value: model.versions.geoRuleCount?.formatted() ?? "—")
-                LabeledContent("GeoSite 规则集", value: model.geositeNames.count.formatted())
-                LabeledContent("GeoIP 分类", value: model.geoipNames.count.formatted())
+                LabeledContent("sing-box 核心", value: model.versions.singBox)
+                LabeledContent("规则数据", value: {
+                    let count = model.versions.geoRuleCount.map { " · \($0.formatted()) 条规则" } ?? ""
+                    return "\(model.versions.geoVersion)\(count)"
+                }())
+                LabeledContent("GeoSite / GeoIP", value: "\(model.geositeNames.count.formatted()) / \(model.geoipNames.count.formatted())")
             }
-            Section("存储路径") {
-                pathRow("配置", "/Library/Application Support/Steer/config/config.json")
-                pathRow("运行目录", "/Library/Application Support/Steer/run")
-                pathRow("状态目录", "/Library/Application Support/Steer/state")
-                pathRow("规则数据", "/Library/Application Support/Steer/geodata-seed")
-                pathRow("日志", "/Library/Logs/Steer")
-            }
-            Section("授权") {
-                Text("首次安装系统组件需要管理员授权；日常保存和应用配置不再重复请求授权。")
-                    .foregroundStyle(.secondary)
+
+            Section("高级详情") {
+                if !model.systemComponentFacts.isEmpty {
+                    DisclosureGroup("组件健康检查（\(model.systemComponentFacts.count) 项）", isExpanded: $showComponentDetails) {
+                        ForEach(model.systemComponentFacts) { fact in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Label(fact.label, systemImage: componentSymbol(fact.state))
+                                        .foregroundStyle(componentColor(fact.state))
+                                    Spacer()
+                                    Text(fact.detail)
+                                        .font(.caption)
+                                        .foregroundStyle(fact.ready ? .secondary : componentColor(fact.state))
+                                }
+                                Text(fact.path)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+                DisclosureGroup("本地存储路径", isExpanded: $showStoragePaths) {
+                    pathRow("配置", "/Library/Application Support/Steer/config/config.json")
+                    pathRow("运行目录", "/Library/Application Support/Steer/run")
+                    pathRow("状态目录", "/Library/Application Support/Steer/state")
+                    pathRow("规则数据", "/Library/Application Support/Steer/geodata-seed")
+                    pathRow("日志", "/Library/Logs/Steer")
+                }
             }
         }
-        .listStyle(.inset)
+        .formStyle(.grouped)
         .confirmationDialog("卸载 Steer 系统组件？", isPresented: $showingUninstall, titleVisibility: .visible) {
             Button("卸载并保留用户数据", role: .destructive) {
                 model.uninstallSystemComponents(removeUserData: false)
