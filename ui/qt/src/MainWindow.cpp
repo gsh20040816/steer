@@ -19,6 +19,7 @@
 #include <QStyle>
 #include <QTabWidget>
 #include <QToolBar>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -288,19 +289,19 @@ QWidget* MainWindow::buildNodesPage() {
     tabs->setDocumentMode(true);
 
     m_routesTable = makeTable(
-        {QStringLiteral("ID"), QStringLiteral("名称"), QStringLiteral("类型"), QStringLiteral("主节点"), QStringLiteral("UDP 节点"), QStringLiteral("链式 Detour")}, tabs);
+        {QStringLiteral("路由名称"), QStringLiteral("类型"), QStringLiteral("主节点"), QStringLiteral("UDP 节点"), QStringLiteral("链式 Detour")}, tabs);
     tabs->addTab(m_routesTable, QStringLiteral("路由组"));
 
     auto* subNodeSplit = new QSplitter(Qt::Vertical, tabs);
-    m_subsTable = makeTable({QStringLiteral("订阅名称"), QStringLiteral("地址"), QStringLiteral("更新周期"), QStringLiteral("启用")}, subNodeSplit);
-    m_nodesTable = makeTable({QStringLiteral("节点 ID"), QStringLiteral("协议"), QStringLiteral("服务器"), QStringLiteral("来源订阅"), QStringLiteral("状态")}, subNodeSplit);
+    m_subsTable = makeTable({QStringLiteral("订阅名称"), QStringLiteral("主机"), QStringLiteral("更新周期"), QStringLiteral("启用")}, subNodeSplit);
+    m_nodesTable = makeTable({QStringLiteral("节点名称"), QStringLiteral("协议"), QStringLiteral("服务器"), QStringLiteral("来源订阅"), QStringLiteral("状态")}, subNodeSplit);
     subNodeSplit->addWidget(m_subsTable);
     subNodeSplit->addWidget(m_nodesTable);
     subNodeSplit->setStretchFactor(0, 1);
     subNodeSplit->setStretchFactor(1, 2);
     tabs->addTab(subNodeSplit, QStringLiteral("订阅与节点"));
 
-    m_wgTable = makeTable({QStringLiteral("隧道 ID"), QStringLiteral("接口"), QStringLiteral("本地地址"), QStringLiteral("Peer 数量")}, tabs);
+    m_wgTable = makeTable({QStringLiteral("隧道名称"), QStringLiteral("接口"), QStringLiteral("本地地址"), QStringLiteral("Peer 数量")}, tabs);
     tabs->addTab(m_wgTable, QStringLiteral("WireGuard 隧道"));
 
     layout->addWidget(tabs, 1);
@@ -341,7 +342,8 @@ QWidget* MainWindow::buildRulesPage() {
         QJsonObject r;
         r.insert("id", QStringLiteral("rule-%1").arg(rules.size() + 1));
         r.insert("enabled", true);
-        r.insert("route", m_newRuleRoute->currentText());
+        const QString selectedRoute = m_newRuleRoute->currentData().toString();
+        r.insert("route", selectedRoute.isEmpty() ? m_newRuleRoute->currentText() : selectedRoute);
         if (m_newRuleType->currentText() == "ip_cidr") {
             r.insert("ip_match", QJsonArray{match});
         } else {
@@ -361,7 +363,7 @@ QWidget* MainWindow::buildRulesPage() {
     bar->addWidget(addRuleBtn);
     rl->addLayout(bar);
 
-    m_rulesTable = makeTable({QStringLiteral("ID"), QStringLiteral("匹配条件"), QStringLiteral("目标路由"), QStringLiteral("DNS 方案"), QStringLiteral("启用")}, rulesTab);
+    m_rulesTable = makeTable({QStringLiteral("规则名称"), QStringLiteral("匹配条件"), QStringLiteral("目标路由"), QStringLiteral("DNS 方案"), QStringLiteral("启用")}, rulesTab);
     rl->addWidget(m_rulesTable, 1);
     tabs->addTab(rulesTab, QStringLiteral("分流规则"));
 
@@ -774,6 +776,25 @@ void MainWindow::syncIntentToViews() {
     m_bypassPorts->setText(joinJsonArray(bypass.value("ports").toArray()));
     m_bypassProxyOverride->setText(joinJsonArray(bypass.value("proxy_override_ips").toArray()));
 
+    QHash<QString, QString> nodeNames, subNames, routeNames, wgNames;
+    for (const auto& v : m_draftIntent.value("nodes").toArray()) {
+        const auto o = v.toObject();
+        nodeNames.insert(o.value("id").toString(), o.value("name").toString(o.value("id").toString()));
+    }
+    for (const auto& v : m_draftIntent.value("subscriptions").toArray()) {
+        const auto o = v.toObject();
+        subNames.insert(o.value("id").toString(), o.value("name").toString(o.value("id").toString()));
+    }
+    for (const auto& v : m_draftIntent.value("wireguard_tunnels").toArray()) {
+        const auto o = v.toObject();
+        wgNames.insert(o.value("id").toString(), o.value("name").toString(o.value("interface").toString(o.value("id").toString())));
+    }
+    for (const auto& v : m_draftIntent.value("routes").toArray()) {
+        const auto o = v.toObject();
+        routeNames.insert(o.value("id").toString(), o.value("name").toString(o.value("id").toString()));
+    }
+    auto resolveNode = [&](const QString& id) { return nodeNames.value(id, wgNames.value(id, id)); };
+
     const auto routes = m_draftIntent.value("routes").toArray();
     m_overviewRoutesTable->setRowCount(routes.size());
     m_routesTable->setRowCount(routes.size());
@@ -781,33 +802,39 @@ void MainWindow::syncIntentToViews() {
     for (int i = 0; i < routes.size(); ++i) {
         const auto r = routes[i].toObject();
         const QString id = r.value("id").toString();
-        m_newRuleRoute->addItem(id);
-        QString primary = joinJsonArray(r.value("nodes").toArray());
-        if (primary.isEmpty()) primary = r.value("node").toString();
-        if (primary.isEmpty()) primary = r.value("tunnel").toString();
-        const QString udp = r.value("udp_node").toString(QStringLiteral("同主节点"));
+        const QString name = r.value("name").toString(id);
+        m_newRuleRoute->addItem(name, id);
+        QStringList primaryList;
+        for (const auto& nv : r.value("nodes").toArray()) primaryList.append(resolveNode(nv.toString()));
+        QString primary = primaryList.join(QStringLiteral(" → "));
+        if (primary.isEmpty()) primary = resolveNode(r.value("node").toString());
+        if (primary.isEmpty()) primary = resolveNode(r.value("tunnel").toString());
+        const QString rawUdp = r.value("udp_node").toString();
+        const QString udp = rawUdp.isEmpty() ? QStringLiteral("同主节点") : resolveNode(rawUdp);
+        const QString rawDetour = r.value("detour").toString();
+        const QString detour = rawDetour.isEmpty() ? QStringLiteral("—") : routeNames.value(rawDetour, rawDetour);
         const QString kind = r.value("kind").toString();
 
-        m_overviewRoutesTable->setItem(i, 0, new QTableWidgetItem(r.value("name").toString(id)));
+        m_overviewRoutesTable->setItem(i, 0, new QTableWidgetItem(name));
         m_overviewRoutesTable->setItem(i, 1, new QTableWidgetItem(kind));
         m_overviewRoutesTable->setItem(i, 2, new QTableWidgetItem(primary));
         m_overviewRoutesTable->setItem(i, 3, new QTableWidgetItem(udp));
         m_overviewRoutesTable->setItem(i, 4, new QTableWidgetItem(r.value("enabled").toBool() ? QStringLiteral("启用") : QStringLiteral("停用")));
 
-        m_routesTable->setItem(i, 0, new QTableWidgetItem(id));
-        m_routesTable->setItem(i, 1, new QTableWidgetItem(r.value("name").toString(id)));
-        m_routesTable->setItem(i, 2, new QTableWidgetItem(kind));
-        m_routesTable->setItem(i, 3, new QTableWidgetItem(primary));
-        m_routesTable->setItem(i, 4, new QTableWidgetItem(udp));
-        m_routesTable->setItem(i, 5, new QTableWidgetItem(r.value("detour").toString(QStringLiteral("—"))));
+        m_routesTable->setItem(i, 0, new QTableWidgetItem(name));
+        m_routesTable->setItem(i, 1, new QTableWidgetItem(kind));
+        m_routesTable->setItem(i, 2, new QTableWidgetItem(primary));
+        m_routesTable->setItem(i, 3, new QTableWidgetItem(udp));
+        m_routesTable->setItem(i, 4, new QTableWidgetItem(detour));
     }
 
     const auto subs = m_draftIntent.value("subscriptions").toArray();
     m_subsTable->setRowCount(subs.size());
     for (int i = 0; i < subs.size(); ++i) {
         const auto s = subs[i].toObject();
+        const QUrl subUrl(s.value("url").toString());
         m_subsTable->setItem(i, 0, new QTableWidgetItem(s.value("name").toString(s.value("id").toString())));
-        m_subsTable->setItem(i, 1, new QTableWidgetItem(s.value("url").toString()));
+        m_subsTable->setItem(i, 1, new QTableWidgetItem(subUrl.host().isEmpty() ? s.value("url").toString() : subUrl.host()));
         m_subsTable->setItem(i, 2, new QTableWidgetItem(s.value("update_interval").toString(QStringLiteral("24h"))));
         m_subsTable->setItem(i, 3, new QTableWidgetItem(s.value("enabled").toBool() ? QStringLiteral("启用") : QStringLiteral("停用")));
     }
@@ -817,10 +844,11 @@ void MainWindow::syncIntentToViews() {
     for (int i = 0; i < nodes.size(); ++i) {
         const auto n = nodes[i].toObject();
         const bool stale = n.value("pinned_stale").toBool();
+        const QString srcSub = n.value("source_subscription").toString();
         m_nodesTable->setItem(i, 0, new QTableWidgetItem(n.value("name").toString(n.value("id").toString())));
         m_nodesTable->setItem(i, 1, new QTableWidgetItem(n.value("type").toString()));
         m_nodesTable->setItem(i, 2, new QTableWidgetItem(QStringLiteral("%1:%2").arg(n.value("server").toString()).arg(n.value("server_port").toInt())));
-        m_nodesTable->setItem(i, 3, new QTableWidgetItem(n.value("source_subscription").toString(QStringLiteral("手动"))));
+        m_nodesTable->setItem(i, 3, new QTableWidgetItem(srcSub.isEmpty() ? QStringLiteral("手动") : subNames.value(srcSub, srcSub)));
         m_nodesTable->setItem(i, 4, new QTableWidgetItem(stale ? QStringLiteral("订阅已失联") : (n.value("enabled").toBool() ? QStringLiteral("正常") : QStringLiteral("停用"))));
     }
 
@@ -828,7 +856,7 @@ void MainWindow::syncIntentToViews() {
     m_wgTable->setRowCount(wgs.size());
     for (int i = 0; i < wgs.size(); ++i) {
         const auto w = wgs[i].toObject();
-        m_wgTable->setItem(i, 0, new QTableWidgetItem(w.value("id").toString()));
+        m_wgTable->setItem(i, 0, new QTableWidgetItem(w.value("name").toString(w.value("interface").toString(w.value("id").toString()))));
         m_wgTable->setItem(i, 1, new QTableWidgetItem(w.value("interface").toString()));
         m_wgTable->setItem(i, 2, new QTableWidgetItem(joinJsonArray(w.value("address").toArray())));
         m_wgTable->setItem(i, 3, new QTableWidgetItem(QString::number(w.value("peers").toArray().size())));
@@ -892,6 +920,15 @@ void MainWindow::syncBypassFromUI() {
 }
 
 void MainWindow::rebuildRulesTable() {
+    QHash<QString, QString> routeNames, dnsNames;
+    for (const auto& v : m_draftIntent.value("routes").toArray()) {
+        const auto o = v.toObject();
+        routeNames.insert(o.value("id").toString(), o.value("name").toString(o.value("id").toString()));
+    }
+    for (const auto& v : m_draftIntent.value("dns_profiles").toArray()) {
+        const auto o = v.toObject();
+        dnsNames.insert(o.value("id").toString(), o.value("name").toString(o.value("id").toString()));
+    }
     const QString filter = m_ruleSearch ? m_ruleSearch->text().trimmed().toLower() : QString();
     const auto rules = m_draftIntent.value("rules").toArray();
     m_rulesTable->setRowCount(0);
@@ -904,17 +941,21 @@ void MainWindow::rebuildRulesTable() {
         if (!im.isEmpty()) matches.append(im);
         if (r.value("default").toBool()) matches.append(QStringLiteral("* (默认兜底)"));
         const QString matchStr = matches.join(QStringLiteral(" | "));
-        const QString route = r.value("route").toString();
-        const QString dns = r.value("dns_profile").toString();
+        const QString routeId = r.value("route").toString();
+        const QString dnsId = r.value("dns_profile").toString();
+        const QString route = routeNames.value(routeId, routeId);
+        const QString dns = dnsNames.value(dnsId, dnsId);
+        const QString ruleName = r.value("name").toString(r.value("default").toBool() ? QStringLiteral("默认") : QStringLiteral("规则"));
         if (!filter.isEmpty() &&
             !matchStr.toLower().contains(filter) &&
             !route.toLower().contains(filter) &&
-            !dns.toLower().contains(filter)) {
+            !dns.toLower().contains(filter) &&
+            !ruleName.toLower().contains(filter)) {
             continue;
         }
         const int row = m_rulesTable->rowCount();
         m_rulesTable->insertRow(row);
-        m_rulesTable->setItem(row, 0, new QTableWidgetItem(r.value("id").toString()));
+        m_rulesTable->setItem(row, 0, new QTableWidgetItem(ruleName));
         m_rulesTable->setItem(row, 1, new QTableWidgetItem(matchStr));
         m_rulesTable->setItem(row, 2, new QTableWidgetItem(route));
         m_rulesTable->setItem(row, 3, new QTableWidgetItem(dns));
@@ -923,6 +964,27 @@ void MainWindow::rebuildRulesTable() {
 }
 
 void MainWindow::rebuildConnectionsTable() {
+    QHash<QString, QString> tagNames;
+    for (const auto& v : m_draftIntent.value("routes").toArray()) {
+        const auto o = v.toObject();
+        const QString id = o.value("id").toString();
+        const QString name = o.value("name").toString(id);
+        tagNames.insert(QStringLiteral("steer-route-") + id, name);
+        tagNames.insert(id, name);
+    }
+    for (const auto& v : m_draftIntent.value("nodes").toArray()) {
+        const auto o = v.toObject();
+        const QString id = o.value("id").toString();
+        const QString name = o.value("name").toString(id);
+        tagNames.insert(QStringLiteral("steer-node-") + id, name);
+        tagNames.insert(id, name);
+    }
+    auto prettyTag = [&](QString t) {
+        if (tagNames.contains(t)) return tagNames.value(t);
+        t.remove(QStringLiteral("steer-route-"));
+        t.remove(QStringLiteral("steer-node-"));
+        return t;
+    };
     const QString filter = m_connSearch ? m_connSearch->text().trimmed().toLower() : QString();
     m_connTable->setRowCount(0);
     for (const auto& v : m_connections) {
@@ -931,7 +993,15 @@ void MainWindow::rebuildConnectionsTable() {
         const QString port = c.value("destination_port").toString();
         const QString target = port.isEmpty() ? host : QStringLiteral("%1:%2").arg(host, port);
         const QString src = c.value("source_ip").toString();
-        const QString chains = joinJsonArray(c.value("chains").toArray());
+        QStringList chainParts;
+        for (const auto& ch : c.value("chains").toArray()) chainParts.append(prettyTag(ch.toString()));
+        const QString chains = chainParts.join(QStringLiteral(" → "));
+        QString ruleText = (c.value("rule").toString() + QStringLiteral(" ") + c.value("rule_payload").toString()).trimmed();
+        ruleText.replace(QStringLiteral("steer-geosite-"), QStringLiteral("geosite:"));
+        ruleText.replace(QStringLiteral("steer-geoip-"), QStringLiteral("geoip:"));
+        for (auto it = tagNames.constBegin(); it != tagNames.constEnd(); ++it) {
+            if (it.key().startsWith(QStringLiteral("steer-"))) ruleText.replace(it.key(), it.value());
+        }
         if (!filter.isEmpty() &&
             !target.toLower().contains(filter) &&
             !src.toLower().contains(filter) &&
@@ -943,8 +1013,8 @@ void MainWindow::rebuildConnectionsTable() {
         auto* hostItem = new QTableWidgetItem(target);
         hostItem->setData(Qt::UserRole, c.value("id").toString());
         hostItem->setData(Qt::UserRole + 1, host);
-        hostItem->setData(Qt::UserRole + 2, QStringLiteral("规则: %1 %2\n来源: %3\n链路: %4")
-            .arg(c.value("rule").toString(), c.value("rule_payload").toString(), src, chains));
+        hostItem->setData(Qt::UserRole + 2, QStringLiteral("规则: %1\n来源: %2\n链路: %3")
+            .arg(ruleText, src, chains));
         m_connTable->setItem(row, 0, hostItem);
         m_connTable->setItem(row, 1, new QTableWidgetItem(c.value("network").toString()));
         m_connTable->setItem(row, 2, new QTableWidgetItem(src));

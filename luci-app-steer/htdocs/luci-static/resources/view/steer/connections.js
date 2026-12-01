@@ -11,6 +11,7 @@
 const callTelemetry = rpc.declare({ object: 'luci.steer', method: 'telemetry', expect: { '': {} } });
 const callCloseConnection = rpc.declare({ object: 'luci.steer', method: 'close_connection', params: [ 'id' ], expect: { '': {} } });
 const callLogs = rpc.declare({ object: 'luci.steer', method: 'logs', expect: { '': {} } });
+const callSubNodes = rpc.declare({ object: 'luci.steer', method: 'subscription_nodes', params: [ 'id' ], expect: { '': {} } });
 
 function fetchTelemetry() {
 	return L.resolveDefault(callTelemetry(), {});
@@ -37,14 +38,15 @@ return view.extend({
 		return Promise.all([
 			uci.load('steer'),
 			fetchTelemetry(),
-			L.resolveDefault(callLogs(), {})
+			L.resolveDefault(callLogs(), {}),
+			L.resolveDefault(callSubNodes(''), {})
 		]);
 	},
 
-	render: function([ , initial, initialLogs ]) {
+	render: function([ , initial, initialLogs, subNodesResp ]) {
 		steer.loadStyle();
 
-		// Map internal sing-box route/node tags to human-readable UCI names
+		// Map internal sing-box route/node/subscription tags to human-readable names
 		const tagNames = {};
 		(uci.sections('steer', 'route') || []).forEach((r) => {
 			const label = r.name || r['.name'];
@@ -56,7 +58,24 @@ return view.extend({
 			tagNames['steer-node-' + n['.name']] = label;
 			tagNames[n['.name']] = label;
 		});
-		const prettyChain = (chains) => (chains || []).map((t) => tagNames[t] || t).join(' → ');
+		(subNodesResp?.subscriptions || []).forEach((sub) => {
+			(sub.nodes || []).forEach((n) => {
+				if (n.id) {
+					const label = n.name || n.id;
+					tagNames['steer-node-' + n.id] = label;
+					tagNames[n.id] = label;
+				}
+			});
+		});
+		const prettyTag = (t) => tagNames[t] || t.replace(/^steer-(?:route|node)-/, '');
+		const prettyChain = (chains) => (chains || []).map(prettyTag).join(' → ');
+		const prettyRule = (rule, payload) => {
+			let s = `${rule || ''} ${payload || ''}`.trim();
+			if (!s) return '—';
+			s = s.replace(/steer-geosite-/g, 'geosite:').replace(/steer-geoip-/g, 'geoip:');
+			s = s.replace(/\bsteer-(?:route|node)-[A-Za-z0-9_.-]+/g, (m) => prettyTag(m));
+			return s;
+		};
 
 		const extractLogs = (res) => {
 			if (res && res.ok === false) return { text: '', err: res.error || _('Unable to read logs.') };
@@ -123,7 +142,7 @@ return view.extend({
 				E('dl', { 'class': 'steer-inspector__dl' }, [
 					E('dt', {}, _('Protocol')), E('dd', { 'class': 'steer-mono' }, conn.network || '—'),
 					E('dt', {}, _('Source IP')), E('dd', { 'class': 'steer-mono' }, conn.source_ip || '—'),
-					E('dt', {}, _('Matched Rule')), E('dd', { 'class': 'steer-mono' }, `${conn.rule || '—'} ${conn.rule_payload || ''}`.trim()),
+					E('dt', {}, _('Matched Rule')), E('dd', { 'class': 'steer-mono' }, prettyRule(conn.rule, conn.rule_payload)),
 					E('dt', {}, _('Outbound Chain')), E('dd', { 'class': 'steer-mono' }, prettyChain(conn.chains) || '—'),
 					E('dt', {}, _('Traffic')), E('dd', { 'class': 'steer-mono' }, `↓ ${formatBytes(conn.download)} / ↑ ${formatBytes(conn.upload)}`)
 				]),

@@ -22,7 +22,19 @@ struct LiveConnectionItem: Identifiable, Hashable {
     }
 
     var chainsDisplay: String {
-        chains.joined(separator: " → ")
+        chains.map { t in
+            t.replacingOccurrences(of: "steer-route-", with: "")
+                .replacingOccurrences(of: "steer-node-", with: "")
+        }.joined(separator: " → ")
+    }
+
+    var ruleDisplay: String {
+        let raw = "\(rule) \(rulePayload)".trimmingCharacters(in: .whitespaces)
+        return raw
+            .replacingOccurrences(of: "steer-geosite-", with: "geosite:")
+            .replacingOccurrences(of: "steer-geoip-", with: "geoip:")
+            .replacingOccurrences(of: "steer-route-", with: "")
+            .replacingOccurrences(of: "steer-node-", with: "")
     }
 }
 
@@ -278,7 +290,7 @@ struct LiveConnectionsView: View {
                             Text(conn.targetDisplay)
                                 .font(.callout.weight(.medium).monospaced())
                                 .lineLimit(1)
-                            Text("\(conn.sourceIP) · \(conn.rule) \(conn.rulePayload)")
+                            Text("\(conn.sourceIP) · \(conn.ruleDisplay)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -310,7 +322,7 @@ struct LiveConnectionsView: View {
                         Divider()
                         detailRow("协议", c.network)
                         detailRow("来源 IP", c.sourceIP)
-                        detailRow("命中规则", "\(c.rule) \(c.rulePayload)")
+                        detailRow("命中规则", c.ruleDisplay)
                         detailRow("出口链路", c.chainsDisplay)
                         detailRow("下载 / 上传", "\(formatSteerBytes(c.download)) / \(formatSteerBytes(c.upload))")
                         Spacer()

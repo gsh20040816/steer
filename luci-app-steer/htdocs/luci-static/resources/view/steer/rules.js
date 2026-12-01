@@ -307,6 +307,9 @@ return view.extend({
 		const orderedSection = s;
 		s.addremove = true;
 		s.nodescriptions = true;
+		s.sectiontitle = function(sid) {
+			return uci.get('steer', sid, 'name') || (uci.get('steer', sid, 'default') == '1' ? _('Default') : _('Rule'));
+		};
 		s.addbtntitle = _('Add steering rule');
 		s.filter = function(sectionId) {
 			return uci.get('steer', sectionId, 'default') != '1';

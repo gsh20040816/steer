@@ -13,6 +13,7 @@ const callTelemetry = rpc.declare({ object: 'luci.steer', method: 'telemetry', e
 const callSetEnabled = rpc.declare({ object: 'luci.steer', method: 'set_enabled', params: [ 'enabled' ], expect: { '': {} } });
 const callApplySaved = rpc.declare({ object: 'luci.steer', method: 'apply_saved', expect: { '': {} } });
 const callProbe = rpc.declare({ object: 'luci.steer', method: 'overview_probe', params: [ 'kind' ], expect: { '': {} } });
+const callSubNodes = rpc.declare({ object: 'luci.steer', method: 'subscription_nodes', params: [ 'id' ], expect: { '': {} } });
 
 function formatBytes(bytes) {
 	const v = Number(bytes) || 0;
@@ -68,11 +69,12 @@ return view.extend({
 		return Promise.all([
 			uci.load('steer'),
 			steer.overviewState(),
-			L.resolveDefault(callTelemetry(), {})
+			L.resolveDefault(callTelemetry(), {}),
+			L.resolveDefault(callSubNodes(''), {})
 		]);
 	},
 
-	render: function([ , overviewState, initialTelemetry ]) {
+	render: function([ , overviewState, initialTelemetry, subNodesResp ]) {
 		steer.loadStyle();
 
 		const state = {
@@ -82,10 +84,15 @@ return view.extend({
 			prevUp: null
 		};
 
-		// Map raw UCI node/tunnel IDs to human-readable display names
+		// Map raw UCI + subscription node/tunnel IDs to human-readable display names
 		const nameById = {};
 		(uci.sections('steer', 'node') || []).forEach((n) => {
 			nameById[n['.name']] = n.name || n['.name'];
+		});
+		(subNodesResp?.subscriptions || []).forEach((sub) => {
+			(sub.nodes || []).forEach((n) => {
+				if (n.id) nameById[n.id] = n.name || n.id;
+			});
 		});
 		(uci.sections('steer', 'wireguard_tunnel') || []).forEach((w) => {
 			nameById[w['.name']] = w.name || w.interface || w['.name'];

@@ -9,19 +9,35 @@
 'require steer as steer';
 
 const callSubUpdate = rpc.declare({ object: 'luci.steer', method: 'subscription_update', params: [ 'id' ], expect: { '': {} } });
+const callSubNodes = rpc.declare({ object: 'luci.steer', method: 'subscription_nodes', params: [ 'id' ], expect: { '': {} } });
 
 return view.extend({
 	load: function() {
-		return uci.load('steer');
+		return Promise.all([
+			uci.load('steer'),
+			L.resolveDefault(callSubNodes(''), {})
+		]);
 	},
 
-	render: function() {
+	render: function([ , subNodesResp ]) {
 		steer.loadStyle(this);
 
 		const m = new form.Map('steer', '');
 		const nodes = uci.sections('steer', 'node') || [];
 		const tunnels = uci.sections('steer', 'wireguard_tunnel') || [];
 		const routes = uci.sections('steer', 'route') || [];
+		const subNodes = [];
+		(subNodesResp?.subscriptions || []).forEach((sub) => {
+			(sub.nodes || []).forEach((n) => { if (n.id) subNodes.push(n); });
+		});
+
+		const nodeLabel = {};
+		nodes.forEach((n) => { nodeLabel[n['.name']] = n.name || n['.name']; });
+		subNodes.forEach((n) => { nodeLabel[n.id] = n.name || n.id; });
+		const tunnelLabel = {};
+		tunnels.forEach((t) => { tunnelLabel[t['.name']] = t.name || t.interface || t['.name']; });
+		const routeLabel = {};
+		routes.forEach((r) => { routeLabel[r['.name']] = r.name || r['.name']; });
 
 		// 1. Routes (路由组)
 		const rSec = m.section(form.GridSection, 'route', _('Routes'));
@@ -40,12 +56,10 @@ return view.extend({
 		o.value('block', _('Reject'));
 		o.value('wireguard', 'WireGuard');
 
-		const nodeLabel = {};
-		nodes.forEach((n) => { nodeLabel[n['.name']] = n.name || n['.name']; });
-
 		o = rSec.option(form.ListValue, 'node', _('Primary Node'));
 		o.value('', '—');
 		nodes.forEach((n) => o.value(n['.name'], n.name || n['.name']));
+		subNodes.forEach((n) => o.value(n.id, n.name || n.id));
 		o.textvalue = function(sid) {
 			const v = uci.get('steer', sid, 'node');
 			return v ? (nodeLabel[v] || v) : '—';
@@ -56,18 +70,31 @@ return view.extend({
 		o = rSec.option(form.ListValue, 'udp_node', _('UDP Node'));
 		o.value('', _('Same as Primary'));
 		nodes.forEach((n) => o.value(n['.name'], n.name || n['.name']));
+		subNodes.forEach((n) => o.value(n.id, n.name || n.id));
+		o.textvalue = function(sid) {
+			const v = uci.get('steer', sid, 'udp_node');
+			return v ? (nodeLabel[v] || v) : _('Same as Primary');
+		};
 		o.depends('kind', 'single');
 		o.rmempty = true;
 
 		o = rSec.option(form.ListValue, 'tunnel', _('WireGuard Tunnel'));
 		o.value('', '—');
-		tunnels.forEach((t) => o.value(t['.name'], t.name || t.interface || t['.name']));
+		tunnels.forEach((t) => o.value(t['.name'], tunnelLabel[t['.name']]));
+		o.textvalue = function(sid) {
+			const v = uci.get('steer', sid, 'tunnel');
+			return v ? (tunnelLabel[v] || v) : '—';
+		};
 		o.depends('kind', 'wireguard');
 		o.rmempty = true;
 
 		o = rSec.option(form.ListValue, 'detour', _('Detour Route'));
 		o.value('', '—');
-		routes.forEach((r) => o.value(r['.name'], r.name || r['.name']));
+		routes.forEach((r) => o.value(r['.name'], routeLabel[r['.name']]));
+		o.textvalue = function(sid) {
+			const v = uci.get('steer', sid, 'detour');
+			return v ? (routeLabel[v] || v) : '—';
+		};
 		o.depends('kind', 'single');
 		o.rmempty = true;
 		o.modalonly = true;
