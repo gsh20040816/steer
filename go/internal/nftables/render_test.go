@@ -61,7 +61,7 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 		t.Fatalf("legacy MAC bypass must not be emitted")
 	}
 	outputChain := out[strings.Index(out, "chain bypass_output"):strings.Index(out, "chain dns_prerouting")]
-	if strings.Contains(outputChain, `oifname "steer0" return`) {
-		t.Fatalf("bypass_output must not skip packets initially routed to steer0 before 0x2024 rerouting:\n%s", outputChain)
+	if !strings.Contains(outputChain, `oifname "steer0" return`) {
+		t.Fatalf("bypass_output must keep oifname steer0 return so source-specific IPv6 sockets are not rerouted into ENETUNREACH:\n%s", outputChain)
 	}
 }
