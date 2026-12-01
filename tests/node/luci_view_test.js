@@ -125,6 +125,7 @@ function findElements(root, predicate) {
 function createHarness(initialSections, rpcHandlers = {}) {
 	const sections = JSON.parse(JSON.stringify(initialSections));
 	const notifications = [];
+	const modals = [];
 	const applyCalls = [];
 	const maps = [];
 
@@ -281,7 +282,7 @@ function createHarness(initialSections, rpcHandlers = {}) {
 	};
 	const ui = {
 		addNotification: (title, content, level) => notifications.push({ title, content, level }),
-		showModal: () => {},
+		showModal: (title, content) => modals.push({ title, content }),
 		hideModal: () => {},
 		changes: { renderChangeIndicator: () => {} }
 	};
@@ -329,7 +330,7 @@ function createHarness(initialSections, rpcHandlers = {}) {
 		);
 	}
 
-	return { sections, uci, notifications, applyCalls, maps, steer, loadView, origApply };
+	return { sections, uci, notifications, modals, applyCalls, maps, steer, loadView, origApply };
 }
 
 async function runTests() {
@@ -547,6 +548,141 @@ async function runTests() {
 		assert.equal(udpOpt.textvalue('pool'), 'Same as Primary');
 	}
 
+	// 2c. nodes.js import, export, speedtest & subscription nodes restoration checks
+	{
+		const speedtestCalls = [];
+		const routeSpeedtestCalls = [];
+		const subNodeSetCalls = [];
+		const subCleanCalls = [];
+		const h = createHarness({
+			route: [
+				{ '.name': 'direct', kind: 'direct' },
+				{ '.name': 'route_1', enabled: '1', name: 'HK Route', kind: 'single', node: 'node_1' }
+			],
+			node: [
+				{ '.name': 'node_1', enabled: '1', name: 'HK VLESS', type: 'vless', server: 'hk.example', server_port: '443', uuid: '00000000-0000-4000-8000-000000000001' },
+				{ '.name': 'node_2', enabled: '1', name: 'SG SS', type: 'shadowsocks', server: 'sg.example', server_port: '8388', password: 'pw' }
+			],
+			subscription: [
+				{ '.name': 'sub_a', enabled: '1', name: 'Feed A', url: 'https://feed.example/sub', update_interval: '6h' }
+			]
+		}, {
+			access: () => true,
+			probe_results: () => ({
+				latest_results: [
+					{ scope: 'nodes', object_id: 'node_1', kind: 'connect', ok: true, tested_at: '2026-12-01T12:00:00Z', summary: '42 ms', metric_value: 42 },
+					{ scope: 'nodes', object_id: 'node_2', kind: 'connect', ok: true, tested_at: '2026-12-01T12:00:00Z', summary: '18 ms', metric_value: 18 },
+					{ scope: 'routes', object_id: 'route_1', kind: 'connect', ok: true, tested_at: '2026-12-01T12:00:00Z', summary: '55 ms', metric_value: 55 }
+				]
+			}),
+			subscriptions: () => ({
+				subscriptions: [ { id: 'sub_a', current: 1, stale: [ { id: 'sub_stale', name: 'Old Sub Node' } ], skipped: 0 } ]
+			}),
+			subscription_nodes: () => ({
+				subscriptions: [ {
+					id: 'sub_a',
+					nodes: [
+						{ id: 'sub_n1', name: 'Sub Node 1', type: 'trojan', server: 'sub.example', server_port: '443', enabled: true, manual_copy: { name: 'Sub Node 1', type: 'trojan', server: 'sub.example', server_port: '443', password: 'pw' } },
+						{ id: 'sub_stale', name: 'Old Sub Node', type: 'vless', server: 'old.example', server_port: '443', enabled: false, pinned_stale: true }
+					]
+				} ]
+			}),
+			node_import: (doc) => ({
+				ok: true,
+				nodes: doc.includes('vless://') ? [ { name: 'Imported VLESS', type: 'vless', server: 'imp.example', server_port: 443, uuid: '11111111-1111-4111-8111-111111111111' } ] : [],
+				skipped: 0
+			}),
+			node_export: (node) => ({ ok: true, uri: `vless://exported#${node}` }),
+			node_speedtest: (node, download) => {
+				speedtestCalls.push([ node, !!download ]);
+				return { scope: 'nodes', object_id: node, kind: download ? 'download' : 'connect', ok: true, tested_at: '2026-12-01T12:01:00Z', summary: download ? '88.5 Mbps' : '25 ms', metric_value: download ? 88.5 : 25 };
+			},
+			route_speedtest: (route, download) => {
+				routeSpeedtestCalls.push([ route, !!download ]);
+				return { scope: 'routes', object_id: route, kind: download ? 'download' : 'connect', ok: true, tested_at: '2026-12-01T12:01:00Z', summary: download ? '72.0 Mbps' : '31 ms', metric_value: download ? 72.0 : 31 };
+			},
+			subscription_node_set: (id, node, enabled) => {
+				subNodeSetCalls.push([ id, node, enabled ]);
+				return {
+					ok: true,
+					subscriptions: [ {
+						id,
+						nodes: [
+							{ id: node, name: 'Sub Node 1', type: 'trojan', server: 'sub.example', server_port: '443', enabled },
+							{ id: 'sub_stale', name: 'Old Sub Node', type: 'vless', server: 'old.example', server_port: '443', enabled: false, pinned_stale: true }
+						]
+					} ]
+				};
+			},
+			subscription_clean: (id, node) => {
+				subCleanCalls.push([ id, node ]);
+				return { ok: true };
+			}
+		});
+		const view = h.loadView('nodes.js');
+		const data = await view.load();
+		const root = await view.render(data);
+		const map = h.maps[0];
+		const rSec = map.sections.find((s) => s.sectiontype == 'route');
+		const nSec = map.sections.find((s) => s.sectiontype == 'node');
+
+		// Route speedtest options & execution
+		const rConnOpt = rSec.options.find((o) => o.option == '_route_connect_test');
+		const rDownOpt = rSec.options.find((o) => o.option == '_route_download_test');
+		assert.ok(rConnOpt && rDownOpt, 'route section must expose connect and download speedtest buttons');
+		const rConnWidget = rConnOpt.renderWidget('route_1', 0, null);
+		const rConnBtn = findElements(rConnWidget, (c) => c.tag == 'button')[0];
+		await rConnOpt.onclick({ currentTarget: rConnBtn }, 'route_1');
+		assert.deepEqual(routeSpeedtestCalls[0], [ 'route_1', false ]);
+
+		// Manual node speedtest & export options
+		const nConnOpt = nSec.options.find((o) => o.option == '_connect_speedtest');
+		const nDownOpt = nSec.options.find((o) => o.option == '_download_speedtest');
+		const nExportOpt = nSec.options.find((o) => o.option == '_export_link');
+		assert.ok(nConnOpt && nDownOpt && nExportOpt, 'node section must expose speedtest and export options');
+		const nDownWidget = nDownOpt.renderWidget('node_1', 0, null);
+		const nDownBtn = findElements(nDownWidget, (c) => c.tag == 'button')[0];
+		await nDownOpt.onclick({ currentTarget: nDownBtn }, 'node_1');
+		assert.deepEqual(speedtestCalls[0], [ 'node_1', true ]);
+		await nExportOpt.onclick({}, 'node_1');
+		assert.equal(h.modals.at(-1).title, 'Export Node link');
+
+		// Node sort ordering places faster node_2 (18ms) before node_1 (42ms)
+		assert.deepEqual(view.sortNodeSectionIDs([ 'node_1', 'node_2' ], 'connect', 'best_first', data[4]), [ 'node_2', 'node_1' ]);
+
+		// Import dialog flow saves parsed node to UCI
+		const buttons = findElements(root, (c) => c.tag == 'button');
+		const importBtn = buttons.find((b) => b.children.includes('Import nodes'));
+		assert.ok(importBtn && !importBtn.disabled, 'Import nodes button must be enabled with permission');
+		importBtn.attributes.click({ preventDefault: () => {} });
+		const importModal = h.modals.at(-1);
+		assert.equal(importModal.title, 'Import nodes');
+		const textarea = findElements({ children: importModal.content }, (c) => c.tag == 'textarea')[0];
+		textarea.value = 'vless://11111111-1111-4111-8111-111111111111@imp.example:443#Imported';
+		const previewBtn = findElements({ children: importModal.content }, (c) => c.tag == 'button' && c.children.includes('Parse and preview'))[0];
+		await previewBtn.attributes.click({ preventDefault: () => {} });
+		const saveImportBtn = findElements({ children: importModal.content }, (c) => c.tag == 'button' && c.children.includes('Import into pending configuration'))[0];
+		await saveImportBtn.attributes.click({ preventDefault: () => {}, currentTarget: saveImportBtn });
+		assert.ok(h.uci.sections('steer', 'node').some((n) => n.name == 'Imported VLESS'), 'imported node must be written to UCI');
+
+		// Subscription nodes panel: enable/disable, clean stale, copy to manual
+		const subPanelBtns = findElements(root, (c) => c.tag == 'button');
+		const disableSubBtn = subPanelBtns.find((b) => b.children.includes('Disable'));
+		assert.ok(disableSubBtn, 'subscription node row must show Disable action');
+		await disableSubBtn.attributes.click();
+		assert.deepEqual(subNodeSetCalls[0], [ 'sub_a', 'sub_n1', false ]);
+
+		const cleanSubBtn = findElements(root, (c) => c.tag == 'button' && c.children.includes('Clean up'))[0];
+		assert.ok(cleanSubBtn, 'stale subscription node row must show Clean up action');
+		await cleanSubBtn.attributes.click();
+		assert.deepEqual(subCleanCalls[0], [ 'sub_a', 'sub_stale' ]);
+
+		const copySubBtn = findElements(root, (c) => c.tag == 'button' && c.children.includes('Copy to my nodes'))[0];
+		assert.ok(copySubBtn, 'subscription node row must show Copy to my nodes action');
+		await copySubBtn.attributes.click();
+		assert.ok(h.uci.sections('steer', 'node').some((n) => n.name == 'Sub Node 1'), 'copied subscription node must be added to manual UCI nodes');
+	}
+
 	// 3. settings.js checks
 	{
 		const h = createHarness({
@@ -687,6 +823,8 @@ async function runTests() {
 		const ovText = routeList.textContent;
 		assert.ok(!ovText.includes('cfg01'), `overview must not leak raw cfg* IDs: ${ovText}`);
 		assert.ok(ovText.includes('Single node'), `overview must localize route kind single: ${ovText}`);
+		const ovButtons = findElements(ovRoot, (c) => c.tag == 'button');
+		assert.ok(ovButtons.some((b) => b.children.includes('Speedtest Probe')), 'overview must include Speedtest Probe button');
 
 		const rulesView = h.loadView('rules.js');
 		const rulesData = await rulesView.load();

@@ -171,7 +171,7 @@ return view.extend({
 					const ms = res.latency_ms != null ? `${res.latency_ms} ms` : '';
 					probeOutput.textContent = `${kind.toUpperCase()}: OK ${ms} ${res.summary || ''}`.trim();
 				} else {
-					probeOutput.textContent = `${kind.toUpperCase()}: ${res?.error || _('Failed')}`;
+					probeOutput.textContent = `${kind.toUpperCase()}: ${res?.error_summary || res?.error || _('Failed')}`;
 				}
 			});
 		};
@@ -392,7 +392,8 @@ return view.extend({
 					E('span', { 'class': 'steer-panel__title' }, _('Connectivity Probe')),
 					E('div', { 'class': 'steer-btn-group' }, [
 						E('button', { 'class': 'cbi-button cbi-button-action', 'click': () => runProbe('direct') }, _('Direct Probe')),
-						E('button', { 'class': 'cbi-button cbi-button-action', 'click': () => runProbe('proxy') }, _('Proxy Probe'))
+						E('button', { 'class': 'cbi-button cbi-button-action', 'click': () => runProbe('proxy') }, _('Proxy Probe')),
+						E('button', { 'class': 'cbi-button cbi-button-action', 'click': () => runProbe('speedtest') }, _('Speedtest Probe'))
 					])
 				]),
 				probeOutput

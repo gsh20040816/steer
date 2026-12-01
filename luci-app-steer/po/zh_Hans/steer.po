@@ -1169,8 +1169,6 @@ msgstr "手动代理节点"
 msgid "Same as Primary"
 msgstr "同主节点"
 
-msgid "Subscription updated."
-msgstr "订阅已更新。"
 
 msgid "UDP Node"
 msgstr "UDP 节点"
@@ -1321,3 +1319,210 @@ msgstr "UDP 节点池"
 
 msgid "UDP-capable (Suggested)"
 msgstr "支持 UDP（推荐）"
+
+msgid "%d current / %d unavailable / %d skipped"
+msgstr "当前 %d 个 / 已失效 %d 个 / 已跳过 %d 个"
+
+msgid "%d invalid node(s) were skipped; the complete valid batch is listed below."
+msgstr "已跳过 %d 个无效节点；下方列出了完整的有效批次。"
+
+msgid "%d node(s) ready to import"
+msgstr "%d 个节点可以导入"
+
+msgid "%d. %s"
+msgstr "%d. %s"
+
+msgid "%d/%d succeeded; click to test again."
+msgstr "%d/%d 个节点成功；点击可重新测速。"
+
+msgid "Action"
+msgstr "操作"
+
+msgid "Apply or discard pending Steer changes before testing the committed configuration."
+msgstr "测试已提交配置前，请先应用或放弃待处理的 Steer 修改。"
+
+msgid "Automatic copy failed. Copy the selected link manually."
+msgstr "自动复制失败，请手动复制已选中的链接。"
+
+msgid "Automatic copy is unavailable. Copy the selected link manually."
+msgstr "当前无法自动复制，请手动复制已选中的链接。"
+
+msgid "Batch connection test"
+msgstr "批量连接测速"
+
+msgid "Batch download test"
+msgstr "批量下载测速"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Connection test"
+msgstr "连接测速"
+
+msgid "Copy Node link"
+msgstr "复制节点链接"
+
+msgid "Copy link"
+msgstr "复制链接"
+
+msgid "Credentials"
+msgstr "凭据"
+
+msgid "Disabled Nodes cannot be tested. Enable and apply this Node first."
+msgstr "已停用的节点不能测速。请先启用并应用该节点。"
+
+msgid "Disabled Nodes cannot be tested. Enable this Node first."
+msgstr "已停用的节点不能测速。请先启用该节点。"
+
+msgid "Disabled Routes cannot be tested. Enable and apply this Route first."
+msgstr "已停用的路由无法测速，请先启用并应用此路由。"
+
+msgid "Download test"
+msgstr "下载测速"
+
+msgid "Export Node link"
+msgstr "导出节点链接"
+
+msgid "Export link"
+msgstr "导出链接"
+
+msgid "Generating the Node share link…"
+msgstr "正在生成节点分享链接…"
+
+msgid "Import & Speedtest"
+msgstr "导入与测速"
+
+msgid "Import into pending configuration"
+msgstr "导入到待保存配置"
+
+msgid "Import nodes"
+msgstr "导入节点"
+
+msgid "Last update"
+msgstr "最近更新"
+
+msgid "No valid node was returned."
+msgstr "未返回有效节点。"
+
+msgid "Node export is unavailable"
+msgstr "节点导出不可用"
+
+msgid "Node import failed"
+msgstr "节点导入失败"
+
+msgid "Node import is not permitted"
+msgstr "不允许导入节点"
+
+msgid "Node link copied"
+msgstr "节点链接已复制"
+
+msgid "Not tested"
+msgstr "尚未测试"
+
+msgid "Order"
+msgstr "顺序"
+
+msgid "Outdated"
+msgstr "已过期"
+
+msgid "Parse and preview"
+msgstr "解析并预览"
+
+msgid "Parsing and validating nodes…"
+msgstr "正在解析并校验节点…"
+
+msgid "Paste node share links or Base64 subscriptions to import, and test committed nodes or routes."
+msgstr "粘贴节点分享链接或 Base64 订阅内容即可导入，并支持对已提交的节点或路由进行测速。"
+
+msgid "Paste one node link per line, or paste a Base64 subscription document. You can preview the parsed nodes before adding them."
+msgstr "每行粘贴一个节点分享链接，也可粘贴 Base64 订阅内容；添加前可以预览解析结果。"
+
+msgid "Pending Steer changes must be applied or discarded before testing committed Nodes or Routes."
+msgstr "测试已提交的节点或路由前，必须先应用或放弃待处理的 Steer 修改。"
+
+msgid "Present; hidden from preview"
+msgstr "已提供；预览中隐藏"
+
+msgid "Probe is locked"
+msgstr "探测已锁定"
+
+msgid "Probe is not permitted"
+msgstr "不允许执行探测"
+
+msgid "Probe is unavailable"
+msgstr "探测不可用"
+
+msgid "REALITY parameters"
+msgstr "REALITY 参数"
+
+msgid "Review every node below. Credentials are reported only as present or absent and their contents stay hidden."
+msgstr "请检查下方每个节点。凭据只显示存在或不存在，具体内容始终隐藏。"
+
+msgid "SSH Nodes that only use a private key cannot be exported as share links."
+msgstr "仅使用私钥的 SSH 节点无法导出为分享链接。"
+
+msgid "See diagnostic logs for details."
+msgstr "详细原因请查看诊断日志。"
+
+msgid "Share link"
+msgstr "分享链接"
+
+msgid "Share links contain the complete Node credentials. Store and share them only through trusted channels."
+msgstr "分享链接包含完整节点凭据，请仅通过可信渠道保存或分享。"
+
+msgid "Speedtest Probe"
+msgstr "下载测速探测"
+
+msgid "Subscription inventory is locked"
+msgstr "订阅节点库已锁定"
+
+msgid "Subscription node change failed"
+msgstr "订阅节点修改失败"
+
+msgid "Subscription node removal failed"
+msgstr "删除订阅节点失败"
+
+msgid "Subscription nodes"
+msgstr "订阅节点"
+
+msgid "Subscription nodes updated. The running configuration was not changed. Removed unreferenced nodes were deleted automatically; nodes still used by Routes were kept and should be unreferenced soon. Added %d, current %d, unavailable %d, skipped %d."
+msgstr "订阅节点已更新，当前运行配置未改变；无引用的消失节点已自动删除，仍被路由使用的节点已保留并应尽快解除引用。新增 %d 个，当前 %d 个，已失效 %d 个，已跳过 %d 个。"
+
+msgid "Succeeded"
+msgstr "成功"
+
+msgid "System routes cannot be tested."
+msgstr "系统路由不支持测速。"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "Tested at"
+msgstr "上次测试"
+
+msgid "Testing…"
+msgstr "测速中…"
+
+msgid "The Node share link was copied to the clipboard."
+msgstr "节点分享链接已复制到剪贴板。"
+
+msgid "Tor Nodes do not have a share-link format."
+msgstr "Tor 节点没有分享链接格式。"
+
+msgid "Unnamed node"
+msgstr "未命名节点"
+
+msgid "Your session does not have permission to export Nodes."
+msgstr "当前会话没有导出节点的权限。"
+
+msgid "Your session does not have permission to import Nodes."
+msgstr "当前会话没有导入 Node 的权限。"
+
+msgid "Your session does not have permission to perform this action."
+msgstr "当前会话没有执行此操作的权限。"
+
+msgid "Your session does not have permission to test committed Nodes or Routes."
+msgstr "当前会话没有测试已提交 Node 或 Route 的权限。"
