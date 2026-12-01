@@ -9,6 +9,7 @@
 
 const callTelemetry = rpc.declare({ object: 'luci.steer', method: 'telemetry', expect: { '': {} } });
 const callCloseConnection = rpc.declare({ object: 'luci.steer', method: 'close_connection', params: [ 'id' ], expect: { '': {} } });
+const callLogs = rpc.declare({ object: 'luci.steer', method: 'logs', expect: { '': {} } });
 
 function fetchTelemetry() {
 	return L.resolveDefault(callTelemetry(), {});
@@ -26,78 +27,33 @@ function formatBytes(bytes) {
 	return v + ' B';
 }
 
-function formatRate(bps) {
-	return formatBytes(Math.max(0, bps)) + '/s';
-}
-
-function renderSparkSVG(downHist, upHist) {
-	const w = 640, h = 110, pad = 6;
-	const maxVal = Math.max(64, ...downHist, ...upHist) * 1.15;
-	const makePath = (arr) => arr.map((v, i) => {
-		const x = pad + (i / Math.max(1, arr.length - 1)) * (w - pad * 2);
-		const y = pad + (h - pad * 2) - (v / maxVal) * (h - pad * 2);
-		return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-	}).join(' ');
-	const dLine = makePath(downHist);
-	const uLine = makePath(upHist);
-	const ns = 'http://www.w3.org/2000/svg';
-	const svg = document.createElementNS(ns, 'svg');
-	svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-	svg.setAttribute('class', 'steer-telemetry-svg');
-	for (let i = 0; i <= 3; i++) {
-		const y = pad + ((h - pad * 2) / 3) * i;
-		const line = document.createElementNS(ns, 'line');
-		line.setAttribute('x1', pad);
-		line.setAttribute('x2', w - pad);
-		line.setAttribute('y1', y.toFixed(1));
-		line.setAttribute('y2', y.toFixed(1));
-		line.setAttribute('class', 'steer-telemetry-grid');
-		svg.appendChild(line);
-	}
-	const addSeries = (d, cls) => {
-		const p = document.createElementNS(ns, 'path');
-		p.setAttribute('d', d);
-		p.setAttribute('class', cls);
-		svg.appendChild(p);
-	};
-	addSeries(dLine, 'steer-telemetry-line-down');
-	addSeries(uLine, 'steer-telemetry-line-up');
-	return svg;
-}
-
 return view.extend({
 	handleSave: null,
 	handleSaveApply: null,
 	handleReset: null,
 
 	load: function() {
-		return fetchTelemetry();
+		return Promise.all([
+			fetchTelemetry(),
+			L.resolveDefault(callLogs(), {})
+		]);
 	},
 
-	render: function(initial) {
-		steer.loadStyle(this);
+	render: function([ initial, initialLogs ]) {
+		steer.loadStyle();
+
 		const state = {
-			downHist: new Array(30).fill(0),
-			upHist: new Array(30).fill(0),
-			prevDown: null,
-			prevUp: null,
+			subtab: 'connections',
 			filter: '',
+			logFilter: '',
 			selectedId: null,
-			lastSnap: initial || {}
+			lastSnap: initial || {},
+			rawLogs: String(initialLogs?.logs || (Array.isArray(initialLogs?.lines) ? initialLogs.lines.join('\n') : ''))
 		};
 
-		const metricRate = E('dd', { 'class': 'steer-mono' }, '↓ 0 B/s  ↑ 0 B/s');
-		const metricTotal = E('dd', { 'class': 'steer-mono' }, '0 B / 0 B');
-		const metricBypass = E('dd', { 'class': 'steer-mono' }, '0.0%');
-		const metricConns = E('dd', { 'class': 'steer-mono' }, '0');
-		const chartHost = E('div', { 'class': 'steer-telemetry-chart' });
-		const ratioBarBypass = E('div', { 'class': 'steer-ratio-bypass', 'style': 'width:0%' });
-		const ratioBarProxy = E('div', { 'class': 'steer-ratio-proxy', 'style': 'width:0%' });
-		const ratioLegend = E('div', { 'class': 'steer-telemetry-sub steer-mono' }, '');
 		const tbody = E('tbody');
-		const inspector = E('div', { 'class': 'steer-conn-inspector' }, [
-			E('div', { 'class': 'steer-telemetry-sub' }, _('Select a connection to inspect details'))
-		]);
+		const inspector = E('div', { 'class': 'steer-inspector' });
+		const logBox = E('pre', { 'class': 'steer-log-box' }, state.rawLogs || _('No log entries available.'));
 
 		const searchInput = E('input', {
 			'type': 'text',
@@ -109,21 +65,33 @@ return view.extend({
 			renderConnections();
 		});
 
-		const closeAllBtn = E('button', {
-			'class': 'cbi-button cbi-button-remove',
-			'click': () => requestCloseConnection('').then(() => fetchTelemetry()).then(applySnapshot)
-		}, _('Close All'));
+		const logSearchInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': _('Filter log lines...')
+		});
+		logSearchInput.addEventListener('input', () => {
+			state.logFilter = logSearchInput.value.trim().toLowerCase();
+			renderLogs();
+		});
+
+		const renderLogs = () => {
+			const lines = state.rawLogs ? state.rawLogs.split('\n') : [];
+			const q = state.logFilter;
+			const filtered = q ? lines.filter((l) => l.toLowerCase().indexOf(q) >= 0) : lines;
+			logBox.textContent = filtered.length ? filtered.join('\n') : _('No matching log lines.');
+		};
 
 		const renderInspector = (conn) => {
 			if (!conn) {
-				dom.content(inspector, [ E('div', { 'class': 'steer-telemetry-sub' }, _('Select a connection to inspect details')) ]);
+				dom.content(inspector, [ E('div', { 'class': 'steer-muted' }, _('Select a connection to inspect details')) ]);
 				return;
 			}
 			const target = conn.destination_port ? `${conn.host || conn.destination_ip}:${conn.destination_port}` : (conn.host || conn.destination_ip);
 			dom.content(inspector, [
-				E('div', { 'class': 'steer-telemetry-sub' }, _('Connection Details')),
-				E('div', { 'class': 'steer-conn-inspector__title steer-mono' }, target),
-				E('dl', { 'class': 'steer-conn-inspector__dl' }, [
+				E('div', { 'class': 'steer-subtle' }, _('Connection Details')),
+				E('div', { 'class': 'steer-inspector__title steer-mono' }, target),
+				E('dl', { 'class': 'steer-inspector__dl' }, [
 					E('dt', {}, _('Protocol')), E('dd', { 'class': 'steer-mono' }, conn.network || '—'),
 					E('dt', {}, _('Source IP')), E('dd', { 'class': 'steer-mono' }, conn.source_ip || '—'),
 					E('dt', {}, _('Matched Rule')), E('dd', { 'class': 'steer-mono' }, `${conn.rule || '—'} ${conn.rule_payload || ''}`.trim()),
@@ -132,6 +100,7 @@ return view.extend({
 				]),
 				E('button', {
 					'class': 'cbi-button cbi-button-remove',
+					'style': 'width:100%;',
 					'click': () => requestCloseConnection(conn.id).then(() => fetchTelemetry()).then(applySnapshot)
 				}, _('Close Connection'))
 			]);
@@ -147,7 +116,7 @@ return view.extend({
 			});
 			const rows = filtered.map((c) => {
 				const target = c.destination_port ? `${c.host || c.destination_ip}:${c.destination_port}` : (c.host || c.destination_ip);
-				const tr = E('tr', {
+				return E('tr', {
 					'class': 'tr steer-conn-row' + (state.selectedId === c.id ? ' is-selected' : ''),
 					'click': () => {
 						state.selectedId = c.id;
@@ -161,7 +130,6 @@ return view.extend({
 					E('td', { 'class': 'td steer-mono' }, (c.chains || []).join(' → ')),
 					E('td', { 'class': 'td steer-mono' }, `↓ ${formatBytes(c.download)} / ↑ ${formatBytes(c.upload)}`)
 				]);
-				return tr;
 			});
 			if (!rows.length) {
 				rows.push(E('tr', { 'class': 'tr' }, [
@@ -177,55 +145,19 @@ return view.extend({
 		const applySnapshot = (snap) => {
 			if (!snap || typeof(snap) !== 'object') return;
 			state.lastSnap = snap;
-			const down = Number(snap.download_total) || 0;
-			const up = Number(snap.upload_total) || 0;
-			const proxyTotal = down + up;
-			const bypassBytes = Number(snap.kernel_bypass?.bytes) || 0;
-			let dRate = 0, uRate = 0;
-			if (state.prevDown !== null && down >= state.prevDown && up >= state.prevUp) {
-				dRate = (down - state.prevDown) / 2.0;
-				uRate = (up - state.prevUp) / 2.0;
-			}
-			state.prevDown = down;
-			state.prevUp = up;
-			state.downHist.shift(); state.downHist.push(dRate / 1024.0);
-			state.upHist.shift(); state.upHist.push(uRate / 1024.0);
-
-			metricRate.textContent = `↓ ${formatRate(dRate)}  ↑ ${formatRate(uRate)}`;
-			metricTotal.textContent = `${formatBytes(proxyTotal)} / ${formatBytes(bypassBytes)}`;
-			const grand = proxyTotal + bypassBytes;
-			const bPct = grand > 0 ? (100 * bypassBytes / grand) : 0;
-			const pPct = grand > 0 ? (100 - bPct) : 0;
-			metricBypass.textContent = `${bPct.toFixed(1)}%`;
-			metricConns.textContent = String((snap.connections || []).length);
-			ratioBarBypass.style.width = `${bPct.toFixed(1)}%`;
-			ratioBarProxy.style.width = `${pPct.toFixed(1)}%`;
-			ratioLegend.textContent = `${_('Kernel 0x2024 Bypass')}: ${formatBytes(bypassBytes)} (${bPct.toFixed(1)}%) · ${_('Proxy Tunnel')}: ${formatBytes(proxyTotal)} (${pPct.toFixed(1)}%)`;
-
-			dom.content(chartHost, [ renderSparkSVG(state.downHist, state.upHist) ]);
 			renderConnections();
 		};
 
-		applySnapshot(initial);
-		poll.add(() => fetchTelemetry().then(applySnapshot), 2);
-
-		return E('div', { 'class': 'cbi-map steer-telemetry-page' }, [
-			E('h2', {}, _('Traffic & Live Connections')),
-			E('div', { 'class': 'steer-telemetry-strip' }, [
-				E('dl', {}, [ E('dt', {}, _('Live Proxy Rate')), metricRate ]),
-				E('dl', {}, [ E('dt', {}, _('Proxy / Kernel Bypass')), metricTotal ]),
-				E('dl', {}, [ E('dt', {}, _('Kernel 0x2024 Share')), metricBypass ]),
-				E('dl', {}, [ E('dt', {}, _('Active Connections')), metricConns ])
+		const connPane = E('div', {}, [
+			E('div', { 'class': 'steer-toolbar' }, [
+				searchInput,
+				E('button', {
+					'class': 'cbi-button cbi-button-remove',
+					'click': () => requestCloseConnection('').then(() => fetchTelemetry()).then(applySnapshot)
+				}, _('Close All'))
 			]),
-			E('div', { 'class': 'steer-telemetry-card' }, [
-				E('div', { 'class': 'steer-telemetry-sub' }, _('Live Throughput (60s window)')),
-				chartHost,
-				E('div', { 'class': 'steer-ratio-track' }, [ ratioBarBypass, ratioBarProxy ]),
-				ratioLegend
-			]),
-			E('div', { 'class': 'steer-telemetry-toolbar' }, [ searchInput, closeAllBtn ]),
 			E('div', { 'class': 'steer-conn-split' }, [
-				E('div', { 'class': 'steer-conn-table-wrap' }, [
+				E('div', { 'class': 'steer-conn-table-wrap steer-panel', 'style': 'padding:.4rem .6rem;' }, [
 					E('table', { 'class': 'table' }, [
 						E('thead', {}, [
 							E('tr', { 'class': 'tr table-titles' }, [
@@ -241,6 +173,44 @@ return view.extend({
 				]),
 				inspector
 			])
+		]);
+
+		const logPane = E('div', { 'style': 'display:none;' }, [
+			E('div', { 'class': 'steer-toolbar' }, [
+				logSearchInput,
+				E('button', {
+					'class': 'cbi-button',
+					'click': () => L.resolveDefault(callLogs(), {}).then((res) => {
+						state.rawLogs = String(res?.logs || (Array.isArray(res?.lines) ? res.lines.join('\n') : ''));
+						renderLogs();
+					})
+				}, _('Refresh Logs'))
+			]),
+			logBox
+		]);
+
+		const btnConn = E('button', { 'class': 'steer-subtab is-active' }, _('Active Connections'));
+		const btnLogs = E('button', { 'class': 'steer-subtab' }, _('Live Logs'));
+		const switchSub = (tab) => {
+			state.subtab = tab;
+			btnConn.classList.toggle('is-active', tab === 'connections');
+			btnLogs.classList.toggle('is-active', tab === 'logs');
+			connPane.style.display = tab === 'connections' ? '' : 'none';
+			logPane.style.display = tab === 'logs' ? '' : 'none';
+			if (tab === 'logs') renderLogs();
+		};
+		btnConn.addEventListener('click', () => switchSub('connections'));
+		btnLogs.addEventListener('click', () => switchSub('logs'));
+
+		applySnapshot(initial);
+		poll.add(() => {
+			if (state.subtab === 'connections') fetchTelemetry().then(applySnapshot);
+		}, 2);
+
+		return E('div', { 'class': 'steer-page' }, [
+			E('div', { 'class': 'steer-subtabs' }, [ btnConn, btnLogs ]),
+			connPane,
+			logPane
 		]);
 	}
 });

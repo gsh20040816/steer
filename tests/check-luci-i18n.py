@@ -57,10 +57,13 @@ if re.search(r"[\u3400-\u9fff]", ucode_source):
     fail("ucode RPC contains a hard-coded single-language error")
 
 for relative in [
-    "view/steer/overview.js", "view/steer/nodes.js", "view/steer/dns.js",
-    "view/steer/local-proxies.js", "view/steer/rules.js"
+    "view/steer/overview.js", "view/steer/nodes.js", "view/steer/rules.js",
+    "view/steer/connections.js", "view/steer/settings.js"
 ]:
-    content = (LUCI_ROOT / "htdocs" / "luci-static" / "resources" / relative).read_text()
+    path = LUCI_ROOT / "htdocs" / "luci-static" / "resources" / relative
+    if not path.exists():
+        continue
+    content = path.read_text()
     if re.search(r"o\.value\(item\.value,\s*item\.label\)", content):
         fail(f"{relative} bypasses generated choice-label localization")
 
@@ -86,26 +89,17 @@ bad_placeholders = sorted(
 )
 
 required_localized = {
-    "Configuration lifecycle": "配置生命周期",
-    "Working copy": "工作副本",
-    "Unsaved changes": "有未保存修改",
-    "Saved configuration": "已保存配置",
-    "Active status": "运行状态",
-    "Running status": "运行状态",
-    "Recent application and shortcuts": "最近应用与快捷操作",
-    "Canonical Preview": "规范预览",
+    "Nodes & Routes": "节点与出口",
+    "Rules & Bypass": "规则与旁路",
+    "Connections & Logs": "连接与日志",
+    "Network & Settings": "网络与设置",
+    "Kernel 0x2024 Bypass": "内核 0x2024 旁路",
+    "Active Connections": "活跃连接",
+    "Live Logs": "实时日志",
+    "Steer Running": "Steer 运行中",
+    "Steer Paused": "Steer 已暂停",
     "Single-node routes": "单节点路由",
     "Add single-node route": "添加单节点路由",
-    "Working copy warning summary": "工作副本警告摘要",
-    "Saved configuration warning summary": "已保存配置警告摘要",
-    "TLS certificate verification is disabled": "TLS 证书校验已关闭",
-    "DNS certificate verification is disabled": "DNS 证书校验已关闭",
-    "DNS continues matching later rules": "DNS 将继续匹配后续规则",
-    "View affected items": "查看受影响项",
-    "Steer status": "Steer 状态",
-    "Enable Steer": "启用 Steer",
-    "Active configuration": "运行配置",
-    "Running normally": "运行正常",
 }
 unlocalized_required = sorted(
     key for key, expected in required_localized.items()

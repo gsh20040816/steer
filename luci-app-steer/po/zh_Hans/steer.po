@@ -30,17 +30,8 @@ msgstr "%d 个端口"
 msgid "%d valid %s names are available for dynamic completion."
 msgstr "当前有 %d 个合法 %s 名称可用于动态补全。"
 
-msgid "%d affected in-use %s"
-msgstr "影响 %d 个正在使用的%s"
-
 msgid "%d. %s"
 msgstr "%d. %s"
-
-msgid "Add DNS profile"
-msgstr "添加 DNS 配置"
-
-msgid "Add local proxy"
-msgstr "添加本地代理"
 
 msgid "Add proxy node"
 msgstr "添加代理节点"
@@ -50,9 +41,6 @@ msgstr "添加订阅"
 
 msgid "Add steering rule"
 msgstr "添加分流规则"
-
-msgid "Address strategy"
-msgstr "地址策略"
 
 msgid "All conditions"
 msgstr "所有条件"
@@ -66,20 +54,11 @@ msgstr "拒绝"
 msgid "Bootstrap DNS"
 msgstr "引导 DNS"
 
-msgid "Cache capacity"
-msgstr "缓存容量"
-
-msgid "Leave empty to use the default value; custom range is 1,024–10,000,000."
-msgstr "留空使用默认值；自定义范围为 1,024–10,000,000。"
-
 msgid "Cancel"
 msgstr "取消"
 
 msgid "Certificate verification"
 msgstr "证书校验"
-
-msgid "Configuration warning"
-msgstr "配置警告"
 
 msgid "Choose DNS profile"
 msgstr "选择 DNS 配置"
@@ -115,9 +94,6 @@ msgid "DNS continues to the next rule"
 msgstr "DNS 继续匹配下一条规则"
 
 msgid "DNS profile"
-msgstr "DNS 配置"
-
-msgid "DNS profiles"
 msgstr "DNS 配置"
 
 msgid "DNS-visible conditions"
@@ -180,32 +156,11 @@ msgstr "流程"
 msgid "General"
 msgstr "常规"
 
-msgid "HTTP path"
-msgstr "HTTP 路径"
-
-msgid "Direct connectivity probe URL"
-msgstr "直连连通性测试地址"
-
-msgid "Proxy connectivity probe URL"
-msgstr "代理连通性测试地址"
-
-msgid "Proxy speed-test URL"
-msgstr "代理测速地址"
-
 msgid "Kind"
 msgstr "类型"
 
-msgid "Listen address"
-msgstr "监听地址"
-
 msgid "Local Proxies"
 msgstr "本地代理"
-
-msgid "Local proxies"
-msgstr "本地代理"
-
-msgid "Log level"
-msgstr "日志级别"
 
 msgid "Match"
 msgstr "匹配"
@@ -218,9 +173,6 @@ msgstr "缺失：%s"
 
 msgid "Name"
 msgstr "名称"
-
-msgid "Named proxy entry points"
-msgstr "具名代理入口"
 
 msgid "Network"
 msgstr "网络"
@@ -249,9 +201,6 @@ msgstr "混淆"
 msgid "Obfuscation password"
 msgstr "混淆密码"
 
-msgid "Optimistic cache"
-msgstr "乐观缓存"
-
 msgid "Optionally limit this rule to one or more user-created local proxy endpoints."
 msgstr "可选择将此规则限制到一个或多个用户创建的本地代理入口。"
 
@@ -263,9 +212,6 @@ msgstr "概览"
 
 msgid "Password"
 msgstr "密码"
-
-msgid "Persistent cache"
-msgstr "持久化缓存"
 
 msgid "Port"
 msgstr "端口"
@@ -291,12 +237,6 @@ msgstr "REALITY 公钥"
 msgid "REALITY short ID"
 msgstr "REALITY 短 ID"
 
-msgid "Persist the shared DNS cache in the Steer cache database."
-msgstr "将共享 DNS 缓存持久化到 Steer 缓存数据库。"
-
-msgid "Serve recently expired DNS answers while refreshing them in the background."
-msgstr "在后台刷新时继续返回刚过期的 DNS 响应。"
-
 msgid "Route"
 msgstr "路由"
 
@@ -311,9 +251,6 @@ msgstr "规则"
 
 msgid "Server"
 msgstr "服务器"
-
-msgid "Server IP"
-msgstr "服务器 IP"
 
 msgid "See diagnostic logs for details."
 msgstr "详细原因请查看诊断日志。"
@@ -353,9 +290,6 @@ msgstr "未命名节点"
 
 msgid "Upload Mbps"
 msgstr "上传 Mbps"
-
-msgid "Upstream"
-msgstr "上游"
 
 msgid "Use stable DHCP leases or stable IPv6 addresses when a rule belongs to one device."
 msgstr "当规则属于某一台设备时，请使用固定 DHCP 租约或稳定的 IPv6 地址。"
@@ -450,9 +384,6 @@ msgstr "路由缺失"
 msgid "Not tested"
 msgstr "尚未测试"
 
-msgid "Run test"
-msgstr "开始测试"
-
 msgid "This older configuration has no Reject route. Create the fixed disabled system route once, then enable it when needed."
 msgstr "此旧配置缺少拒绝路由。请一次性创建固定且默认禁用的系统路由，并在需要时启用。"
 
@@ -465,17 +396,11 @@ msgstr "%d 个节点可以导入"
 msgid "Review every node below. Credentials are reported only as present or absent and their contents stay hidden."
 msgstr "请检查下方每个节点。凭据只显示存在或不存在，具体内容始终隐藏。"
 
-msgid "DNS profile is still referenced"
-msgstr "DNS 配置仍被引用"
-
 msgid "Go to field"
 msgstr "前往字段"
 
 msgid "Go to reference"
 msgstr "前往引用"
-
-msgid "Local proxy is still referenced"
-msgstr "本地代理仍被引用"
 
 msgid "Node is still referenced"
 msgstr "节点仍被引用"
@@ -498,29 +423,8 @@ msgstr "配置校验警告"
 msgid "Advanced"
 msgstr "高级"
 
-msgid "Canonical Preview"
-msgstr "规范预览"
-
-msgid "Canonical Preview unavailable"
-msgstr "规范预览不可用"
-
-msgid "Committed snapshot"
-msgstr "已提交快照"
-
 msgid "Configured secret is hidden. Leave this field blank to keep it unchanged."
 msgstr "已配置的 Secret 处于隐藏状态；留空即可保持原值不变。"
-
-msgid "Hide secrets"
-msgstr "隐藏 Secrets"
-
-msgid "No pending Steer changes exist. This preview is the committed UCI snapshot."
-msgstr "当前没有待提交的 Steer 更改；此预览来自已提交的 UCI 快照。"
-
-msgid "Pending candidate preview unavailable"
-msgstr "待提交候选配置预览不可用"
-
-msgid "Pending UCI changes exist. No Canonical JSON is shown because a trustworthy preview of the Apply input is unavailable."
-msgstr "存在待提交的 UCI 更改。由于无法可靠预览应用输入，因此不显示规范 JSON。"
 
 msgid "Reveal configured secret"
 msgstr "临时显示已配置的 Secret"
@@ -531,32 +435,14 @@ msgstr "清除已配置的 Secret"
 msgid "Secret will be cleared on save"
 msgstr "保存时将清除 Secret"
 
-msgid "Reveal secrets temporarily"
-msgstr "临时显示 Secrets"
-
 msgid "Revealed until this editor is closed"
 msgstr "将在关闭此编辑器后恢复隐藏"
-
-msgid "Secret reveal failed."
-msgstr "Secret 显示失败。"
-
-msgid "Secrets are hidden by default. Reveal is temporary and resets when you leave this page."
-msgstr "Secrets 默认隐藏；临时显示状态会在离开此页面后重置。"
-
-msgid "Unable to export the Canonical preview."
-msgstr "无法导出规范预览。"
 
 msgid "DNS Profiles"
 msgstr "DNS 配置"
 
 msgid "Diagnostics"
 msgstr "诊断"
-
-msgid "Last Apply"
-msgstr "最近一次应用"
-
-msgid "No Steer log entries were returned."
-msgstr "没有 Steer 日志。"
 
 msgid "No valid node was returned."
 msgstr "未返回有效节点。"
@@ -566,12 +452,6 @@ msgstr "正在解析并校验节点…"
 
 msgid "Proxy nodes"
 msgstr "代理节点"
-
-msgid "Recent logs"
-msgstr "最近日志"
-
-msgid "Runtime"
-msgstr "运行时"
 
 msgid "Subscriptions"
 msgstr "订阅"
@@ -618,15 +498,6 @@ msgstr "已停用的节点不能测速。请先启用并应用该节点。"
 msgid "Apply or discard pending Steer changes before testing the committed configuration."
 msgstr "测试已提交配置前，请先应用或放弃待处理的 Steer 修改。"
 
-msgid "Connectivity targets"
-msgstr "连通性目标"
-
-msgid "Direct target"
-msgstr "直连目标"
-
-msgid "Download target"
-msgstr "下载目标"
-
 msgid "Error"
 msgstr "错误"
 
@@ -639,20 +510,8 @@ msgstr "探测已锁定"
 msgid "Probe is unavailable"
 msgstr "探测不可用"
 
-msgid "Proxy target"
-msgstr "代理目标"
-
-msgid "Refresh diagnostics"
-msgstr "刷新诊断"
-
-msgid "Result"
-msgstr "结果"
-
 msgid "Succeeded"
 msgstr "成功"
-
-msgid "Validation"
-msgstr "校验"
 
 msgid "Last failure: %s · %s"
 msgstr "最近失败：%s · %s"
@@ -795,12 +654,6 @@ msgstr "额外参数"
 msgid "Fix the reported problem, then choose Apply Saved configuration."
 msgstr "修复报告的问题后，再选择应用已保存配置。"
 
-msgid "Geo rules"
-msgstr "Geo 规则"
-
-msgid "Geo seed"
-msgstr "Geo 数据种子"
-
 msgid "HTTP"
 msgstr "HTTP"
 
@@ -920,9 +773,6 @@ msgstr "TCP / Raw"
 
 msgid "TLS certificate verification is disabled."
 msgstr "TLS 证书校验已关闭。"
-
-msgid "TLS certificate verification is disabled"
-msgstr "TLS 证书校验已关闭"
 
 msgid "TUIC"
 msgstr "TUIC"
@@ -1080,17 +930,11 @@ msgstr "XTLS Vision"
 msgid "XUDP"
 msgstr "XUDP"
 
-msgid "You do not have permission to run Overview probes."
-msgstr "你没有执行 Overview 探测的权限。"
-
 msgid "Your session does not have permission to import Nodes."
 msgstr "当前会话没有导入 Node 的权限。"
 
 msgid "Your session does not have permission to perform this action."
 msgstr "当前会话没有执行此操作的权限。"
-
-msgid "Your session does not have permission to run Overview probes."
-msgstr "当前会话没有执行 Overview 探测的权限。"
 
 msgid "Your session does not have permission to test committed Nodes or Routes."
 msgstr "当前会话没有测试已提交 Node 或 Route 的权限。"
@@ -1170,27 +1014,6 @@ msgstr "订阅：%s"
 msgid "not selected"
 msgstr "未选择"
 
-msgid "Configured"
-msgstr "已配置"
-
-msgid "Geo seed path"
-msgstr "Geo 数据种子路径"
-
-msgid "Platform components and paths"
-msgstr "平台组件与路径"
-
-msgid "Runtime directory"
-msgstr "运行目录"
-
-msgid "Service"
-msgstr "服务"
-
-msgid "State directory"
-msgstr "状态目录"
-
-msgid "Warnings"
-msgstr "警告"
-
 msgid "sing-box handles router and LAN port-53 DNS; a dedicated shim covers queries addressed to the router itself."
 msgstr "sing-box 接管路由器和局域网的 53 端口 DNS；专用补充规则处理发往路由器自身地址的查询。"
 
@@ -1236,17 +1059,11 @@ msgstr "每行一条 IP、CIDR 或 geoip: 表达式；仅影响流量路由，�
 msgid "One expression per line. Matches by domain, prefix, regular expression or GeoSite."
 msgstr "每行一条规则；支持按完整域名、前缀、正则表达式或 GeoSite 匹配。"
 
-msgid "Server IP used to resolve encrypted DNS upstream domains."
-msgstr "用于解析加密 DNS 上游域名的服务器 IP 地址。"
-
 msgid "The selected single-node route dials through the detour proxy first."
 msgstr "所选单节点路由将先通过前置代理节点建立连接。"
 
 msgid "%d current / %d unavailable / %d skipped"
 msgstr "当前 %d 个 / 已失效 %d 个 / 已跳过 %d 个"
-
-msgid "Abnormal"
-msgstr "异常"
 
 msgid "Addresses reachable from other devices require authentication."
 msgstr "可被其他设备访问的地址必须设置用户名和密码。"
@@ -1263,17 +1080,11 @@ msgstr "配置未保存"
 msgid "Correct the reported problem and try again. The saved and running configurations were not changed."
 msgstr "请修复所列问题后重试；已保存配置和运行配置均未改变。"
 
-msgid "Exposure warning: this address may be reachable from LAN or public networks and requires authentication."
-msgstr "暴露风险：该地址可能允许局域网或公网设备连接，必须设置认证。"
-
 msgid "Listen address must be an IP address, not a hostname."
 msgstr "监听地址必须是 IP 地址，不能填写域名。"
 
 msgid "Local proxy entry"
 msgstr "本地代理入口"
-
-msgid "Normal"
-msgstr "正常"
 
 msgid "Paste one node link per line, or paste a Base64 subscription document. You can preview the parsed nodes before adding them."
 msgstr "每行粘贴一个节点分享链接，也可粘贴 Base64 订阅内容；添加前可以预览解析结果。"
@@ -1281,14 +1092,8 @@ msgstr "每行粘贴一个节点分享链接，也可粘贴 Base64 订阅内容�
 msgid "Preparing and applying the configuration."
 msgstr "正在准备并应用配置。"
 
-msgid "Recent application result"
-msgstr "最近应用结果"
-
 msgid "Rule action"
 msgstr "规则效果"
-
-msgid "Running status"
-msgstr "运行状态"
 
 msgid "Stopped"
 msgstr "已停止"
@@ -1296,32 +1101,11 @@ msgstr "已停止"
 msgid "Subscription nodes updated. The running configuration was not changed. Removed unreferenced nodes were deleted automatically; nodes still used by Routes were kept and should be unreferenced soon. Added %d, current %d, unavailable %d, skipped %d."
 msgstr "订阅节点已更新，当前运行配置未改变；无引用的消失节点已自动删除，仍被路由使用的节点已保留并应尽快解除引用。新增 %d 个，当前 %d 个，已失效 %d 个，已跳过 %d 个。"
 
-msgid "System DNS capture check"
-msgstr "系统 DNS 接管检查"
-
-msgid "System DNS capture is configured."
-msgstr "系统 DNS 接管已配置。"
-
-msgid "Tests download speed in the current network environment."
-msgstr "在当前网络环境中测试下载速度。"
-
-msgid "Tests the direct target in the current network environment."
-msgstr "在当前网络环境中测试直连地址。"
-
-msgid "Tests the proxy target in the current network environment."
-msgstr "在当前网络环境中测试代理地址。"
-
 msgid "The running configuration may have changed. Check Diagnostics before relying on traffic stability."
 msgstr "运行配置可能已经变化；确认流量稳定性前请检查诊断页面。"
 
-msgid "The saved configuration is valid."
-msgstr "已保存配置校验通过。"
-
 msgid "The service continues using the previous running configuration."
 msgstr "服务继续使用此前的运行配置。"
-
-msgid "The tests use the current network environment and remain available while Steer is disabled. Success only means the target was reachable at that time."
-msgstr "测试使用设备当前网络环境；Steer 未启用时仍可运行。成功仅表示目标在测试时可达。"
 
 msgid "Unavailable node"
 msgstr "已失效节点"
@@ -1332,9 +1116,6 @@ msgstr "有未保存修改"
 msgid "Working copy"
 msgstr "工作副本"
 
-msgid "Working copy warning summary"
-msgstr "工作副本警告摘要"
-
 msgid "Duplicate %d"
 msgstr "同名项 %d"
 
@@ -1343,42 +1124,6 @@ msgstr "已过期"
 
 msgid "Tested at"
 msgstr "上次测试"
-
-msgid "DNS Profile(s)"
-msgstr "DNS Profile"
-
-msgid "DNS certificate verification is disabled"
-msgstr "DNS 证书校验已关闭"
-
-msgid "DNS reject conditions cannot be applied before resolution"
-msgstr "DNS 拒绝条件无法在解析前应用"
-
-msgid "DNS continues matching later rules"
-msgstr "DNS 将继续匹配后续规则"
-
-msgid "Saved configuration warning summary"
-msgstr "已保存配置警告摘要"
-
-msgid "Subscription node is no longer advertised"
-msgstr "订阅已不再提供此节点"
-
-msgid "View affected items"
-msgstr "查看受影响项"
-
-msgid "local proxy entry/entries"
-msgstr "本地入口"
-
-msgid "node(s)"
-msgstr "节点"
-
-msgid "object(s)"
-msgstr "对象"
-
-msgid "route(s)"
-msgstr "路由"
-
-msgid "rule(s)"
-msgstr "规则"
 
 msgid "Active configuration"
 msgstr "运行配置"
@@ -1397,96 +1142,6 @@ msgstr "当前会话无权切换 Steer。"
 
 msgid "The pending Steer configuration could not be discarded."
 msgstr "无法丢弃待处理的 Steer 配置。"
-
-msgid "Active status"
-msgstr "运行状态"
-
-msgid "Configuration lifecycle"
-msgstr "配置生命周期"
-
-msgid "Consistent"
-msgstr "一致"
-
-msgid "DNS Profile"
-msgstr "DNS Profile"
-
-msgid "Different; action required"
-msgstr "不一致；需要处理"
-
-msgid "Direct, Reject, or Node chain"
-msgstr "直连、拒绝或节点链"
-
-msgid "Errors"
-msgstr "错误"
-
-msgid "Establish the final connection"
-msgstr "最终建立连接"
-
-msgid "Execution model"
-msgstr "执行模型"
-
-msgid "First matching Rule wins"
-msgstr "首条匹配规则即停止"
-
-msgid "Independent resolution path"
-msgstr "独立解析路径"
-
-msgid "Match rules"
-msgstr "匹配规则"
-
-msgid "Network egress"
-msgstr "网络出口"
-
-msgid "No application has been recorded yet."
-msgstr "尚无应用记录。"
-
-msgid "Open Diagnostics"
-msgstr "打开诊断"
-
-msgid "Recent application and shortcuts"
-msgstr "最近应用与快捷操作"
-
-msgid "Refresh"
-msgstr "刷新"
-
-msgid "Save, Apply Saved, Save and Apply, and Discard are available in the global status area above."
-msgstr "保存、应用已保存配置、保存并应用和放弃修改由上方全局状态区提供。"
-
-msgid "Saved"
-msgstr "已保存"
-
-msgid "Saved / Active"
-msgstr "Saved / Active"
-
-msgid "System information"
-msgstr "系统信息"
-
-msgid "The Saved configuration was applied successfully."
-msgstr "已保存配置已成功应用。"
-
-msgid "The current working copy is valid."
-msgstr "当前工作副本校验通过。"
-
-msgid "The running configuration changed but Apply did not finish. Open Diagnostics for recovery steps."
-msgstr "运行配置已变化，但应用未完成；请打开诊断查看恢复步骤。"
-
-msgid "The running configuration did not change. The Saved configuration can be applied again."
-msgstr "运行配置未切换；可以再次应用已保存配置。"
-
-msgid "Time"
-msgstr "时间"
-
-msgid "Time unknown"
-msgstr "时间未知"
-
-msgid "Validation and warning summary"
-msgstr "校验与警告摘要"
-
-msgid "Warning groups"
-msgstr "警告分组"
-
-msgid "Working copy scale"
-msgstr "工作副本规模"
 
 msgid "ALPN"
 msgstr "ALPN"
@@ -1555,12 +1210,6 @@ msgstr "优先内核直连"
 
 msgid "Allow DNS-assisted bypass"
 msgstr "允许 DNS 辅助旁路"
-
-msgid "IPv6 direct mode"
-msgstr "IPv6 直连方式"
-
-msgid "Kernel direct preserves the client address when rules can be decided early. DNS-assisted mode accepts shared-IP ambiguity; other connections use normal routing."
-msgstr "提前判定为直连时，内核直连保留客户端地址。DNS 辅助模式接受共享 IP 的域名歧义；其余连接继续正常分流。"
 
 msgid "WireGuard"
 msgstr "WireGuard"
@@ -1700,8 +1349,158 @@ msgstr "流量"
 msgid "Traffic & Connections"
 msgstr "流量与连接"
 
-msgid "Traffic & Live Connections"
-msgstr "实时流量与连接"
-
 msgid "Waiting for sing-box Clash API (127.0.0.1:9099)..."
 msgstr "等待 sing-box Clash API (127.0.0.1:9099)..."
+
+msgid "Active Routes"
+msgstr "活跃路由组"
+
+msgid "Address Strategy"
+msgstr "地址策略"
+
+msgid "Apply Now"
+msgstr "立即应用"
+
+msgid "Auto (Dual-Stack)"
+msgstr "自动（双栈）"
+
+msgid "Bypass Destination CIDRs"
+msgstr "旁路目标 CIDR"
+
+msgid "Bypass Interfaces"
+msgstr "旁路接口"
+
+msgid "Bypass Ports"
+msgstr "旁路端口"
+
+msgid "Bypass Source CIDRs"
+msgstr "旁路源 CIDR"
+
+msgid "Click a probe button to test direct or proxy reachability."
+msgstr "点击下方按钮探测直连或代理连通性。"
+
+msgid "Configuration applied."
+msgstr "配置已生效。"
+
+msgid "Configure Bootstrap DNS, DNS Profiles, Local Proxies, and system runtime parameters."
+msgstr "配置启动解析 DNS、DNS 方案、本地代理入站及系统运行参数。"
+
+msgid "Connections & Logs"
+msgstr "连接与日志"
+
+msgid "Connectivity Probe"
+msgstr "连通性探测"
+
+msgid "Default Outbound Interface"
+msgstr "默认出口接口"
+
+msgid "Direct Probe"
+msgstr "直连探测"
+
+msgid "Direct Probe URL"
+msgstr "直连探测地址"
+
+msgid "Domain Strategy"
+msgstr "域名解析策略"
+
+msgid "Domains forced direct for bootstrap and subscription resolution."
+msgstr "强制直连的基础设施与订阅域名。"
+
+msgid "Filter log lines..."
+msgstr "过滤日志内容..."
+
+msgid "GeoIP CN Bypass Off"
+msgstr "GeoIP CN 旁路已关"
+
+msgid "GeoIP CN Bypass On"
+msgstr "GeoIP CN 旁路已开"
+
+msgid "GeoIP CN Kernel Bypass"
+msgstr "国内 GeoIP 内核旁路"
+
+msgid "IPv4 Only"
+msgstr "仅 IPv4"
+
+msgid "IPv6 Suffixes"
+msgstr "IPv6 后缀"
+
+msgid "Infrastructure Direct Domains"
+msgstr "基础设施直连域名"
+
+msgid "Listen Address"
+msgstr "监听地址"
+
+msgid "Listen Port"
+msgstr "监听端口"
+
+msgid "Live Logs"
+msgstr "实时日志"
+
+msgid "Local Proxy Inbounds"
+msgstr "本地代理入站"
+
+msgid "Log Level"
+msgstr "日志级别"
+
+msgid "Network & Settings"
+msgstr "网络与设置"
+
+msgid "No log entries available."
+msgstr "暂无日志输出。"
+
+msgid "No matching log lines."
+msgstr "无匹配的日志行。"
+
+msgid "No routes configured."
+msgstr "尚未配置路由。"
+
+msgid "Nodes & Routes"
+msgstr "节点与出口"
+
+msgid "Not active"
+msgstr "未运行"
+
+msgid "Optimistic DNS Cache"
+msgstr "乐观 DNS 缓存"
+
+msgid "Pause"
+msgstr "暂停"
+
+msgid "Persist DNS Cache"
+msgstr "持久化 DNS 缓存"
+
+msgid "Proxy Override IPs"
+msgstr "强制代理覆盖 IP"
+
+msgid "Proxy Probe"
+msgstr "代理探测"
+
+msgid "Proxy Probe URL"
+msgstr "代理探测地址"
+
+msgid "Refresh Logs"
+msgstr "刷新日志"
+
+msgid "Rules & Bypass"
+msgstr "规则与旁路"
+
+msgid "Running probe..."
+msgstr "正在探测..."
+
+msgid "Steer Degraded"
+msgstr "Steer 运行异常"
+
+msgid "Steer Paused"
+msgstr "Steer 已暂停"
+
+msgid "Steer Running"
+msgstr "Steer 运行中"
+
+msgid "System & DNS Cache"
+msgstr "系统与 DNS 缓存"
+
+msgid "Traffic matching these primitives is marked 0x2024 directly in nftables and bypasses sing-box with zero userspace overhead."
+msgstr "命中的流量在 nftables 直接打标 0x2024 绕过 sing-box，零用户态拷贝开销。"
+
+msgid "WAN interface used for direct outbound binding and underlay loop prevention (e.g. eth1)."
+msgstr "用于直连出站绑定与 underlay 环路防护的 WAN 接口（例如 eth1）。"

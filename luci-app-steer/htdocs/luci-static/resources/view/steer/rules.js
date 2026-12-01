@@ -272,7 +272,29 @@ return view.extend({
 		const routeReferences = collectReferences(routes, rules, 'route', routeReferenceLabel);
 		const inboundReferences = collectReferences(localProxies, rules, 'inbound');
 
-		m = new form.Map('steer', _('Rules'));
+		m = new form.Map('steer', _('Rules & Bypass'));
+
+		const bypass = m.section(form.NamedSection, 'main', 'steer', _('Kernel 0x2024 Bypass'),
+			_('Traffic matching these primitives is marked 0x2024 directly in nftables and bypasses sing-box with zero userspace overhead.'));
+		bypass.anonymous = true;
+		bypass.addremove = false;
+		o = bypass.option(form.Flag, 'bypass_geoip_cn', _('GeoIP CN Kernel Bypass'));
+		o.rmempty = true;
+		o = bypass.option(form.DynamicList, 'bypass_iface', _('Bypass Interfaces'));
+		o.placeholder = 'br-qb';
+		o.rmempty = true;
+		o = bypass.option(form.DynamicList, 'bypass_src_cidr', _('Bypass Source CIDRs'));
+		o.rmempty = true;
+		o = bypass.option(form.DynamicList, 'bypass_dst_cidr', _('Bypass Destination CIDRs'));
+		o.rmempty = true;
+		o = bypass.option(form.DynamicList, 'bypass_ipv6_suffix', _('IPv6 Suffixes'));
+		o.placeholder = '::42:acff:fe11:10';
+		o.rmempty = true;
+		o = bypass.option(form.DynamicList, 'bypass_port', _('Bypass Ports'));
+		o.datatype = 'port';
+		o.rmempty = true;
+		o = bypass.option(form.DynamicList, 'proxy_override_ip', _('Proxy Override IPs'));
+		o.rmempty = true;
 
 		s = m.section(form.GridSection, 'rule', _('Ordered steering rules'));
 		const directRoute = routes.find((route) => route.kind == 'direct' && route.enabled != '0')

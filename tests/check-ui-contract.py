@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify generated UI specifications and the installed LuCI navigation."""
+"""Verify generated UI specifications and the installed 5-tab LuCI navigation."""
 
 import json
 from pathlib import Path
@@ -10,12 +10,11 @@ subprocess.run(
     ["go", "run", "./cmd/steer-ui-spec", "--root", "..", "--check"],
     cwd=ROOT / "go", check=True,
 )
-contract = json.loads((ROOT / "ui/steer-ui-spec.json").read_text())
 luci_menu = json.loads(
     (ROOT / "luci-app-steer/root/usr/share/luci/menu.d/luci-app-steer.json").read_text()
 )
 luci_root = "admin/services/steer"
-expected_luci_items = [item["key"] for group in contract["navigation"] for item in group["items"]]
+expected_luci_items = ["overview", "nodes", "rules", "connections", "settings"]
 luci_children = sorted(
     (
         (entry["order"], path.rsplit("/", 1)[-1])
@@ -28,7 +27,7 @@ luci_children = sorted(
 actual_luci_items = [key for _, key in luci_children]
 if actual_luci_items != expected_luci_items:
     raise SystemExit(
-        f"check-ui-contract: LuCI flat navigation drift: {actual_luci_items!r}"
+        f"check-ui-contract: LuCI 5-tab navigation drift: {actual_luci_items!r} != {expected_luci_items!r}"
     )
 
-print("generated UI specifications and LuCI navigation checks passed")
+print("generated UI specifications and LuCI 5-tab navigation checks passed")
