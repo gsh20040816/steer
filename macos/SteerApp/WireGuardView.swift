@@ -58,7 +58,7 @@ struct WireGuardPeerStatusCard: View {
                     Spacer()
                 }
             }
-            Text("以上为 Endpoint 解析状态，不代表握手成功。域名每 60 秒检查；地址变化会重载核心，现有连接可能中断。")
+            Text("域名每 60 秒自动检查解析变化。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

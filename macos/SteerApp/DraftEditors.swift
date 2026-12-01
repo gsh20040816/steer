@@ -1034,9 +1034,6 @@ private struct RuleDraftForm: View {
                     Toggle(option.label, isOn: membershipBinding($object, "protocol", option.value))
                 }
             }
-            Text("提示：目标 IP、网络、协议与端口匹配仅在连接阶段生效。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 }
@@ -1050,9 +1047,6 @@ private struct SubscriptionDraftForm: View {
             TextField("名称", text: stringBinding($object, "name"))
             TextField("URL", text: stringBinding($object, "url", required: true), prompt: Text("https://example.com/subscription"))
             TextField("更新间隔", text: stringBinding($object, "update_interval"), prompt: Text(SteerUISpec.contract.subscriptionUpdateIntervalDefault))
-            Text("订阅会按设置的间隔自动更新；订阅节点在节点页保持只读。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 }

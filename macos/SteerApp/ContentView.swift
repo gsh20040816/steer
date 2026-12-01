@@ -790,21 +790,6 @@ struct DraftCollectionView: View {
                 .disabled(model.isBusy || model.draftSyntaxError != nil)
             }
 
-            if descriptor.key == "wireguard_tunnels" {
-                Label("出站通过路由与规则选择；远端只能访问明确开放的本机服务。", systemImage: "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if descriptor.key == "rules", model.draftItems(for:"wireguard_tunnels").contains(where: \.enabled) {
-                Text("已启用 WireGuard：私网直连兜底位于下列普通规则之后、Default 之前；WG 入站由隧道的远端访问规则独立控制。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if descriptor.key == "subscriptions" {
-                Label("订阅会定时刷新节点列表；无引用的消失节点会自动删除，仍被路由使用的节点将保留并告警。", systemImage: "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             Group {
                 if descriptor.key == "nodes" {
                     nodeTable
@@ -1516,10 +1501,16 @@ struct DraftCollectionView: View {
                     .foregroundStyle(.secondary)
                     .help(runtimeDetail(item))
                 if descriptor.key != "nodes" {
-                    ForEach(probePresentations(item)) { result in
-                        Text(result.text)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(result.stale ? Color.orange : (result.ok ? Color.green : Color.red))
+                    let probes = probePresentations(item)
+                    if !probes.isEmpty {
+                        HStack(spacing: 10) {
+                            ForEach(probes) { result in
+                                Text("\(result.id == "download" ? "下载" : "连接") \(result.compact)")
+                                    .font(.caption.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(result.stale ? Color.orange : (result.ok ? Color.green : Color.red))
+                                    .help(result.text)
+                            }
+                        }
                     }
                 }
             }
@@ -1671,9 +1662,10 @@ struct DraftCollectionView: View {
         guard descriptor.key == "subscriptions", let status = model.subscriptionStatus(item.identifier) else {
             return item.detail.isEmpty ? "—" : item.detail
         }
-        let success = status.lastSuccess ?? "—"
-        let failure = status.lastFailure.map { " · 最近失败 \($0.summary)" } ?? ""
-        return "\(status.stateLabel) · \(status.inventorySummary) · 最近成功 \(success)\(failure)"
+        var parts = ["\(status.current) 个节点", status.stateLabel]
+        if !status.stale.isEmpty { parts.append("\(status.stale.count) 失效") }
+        if let failure = status.lastFailure { parts.append("失败：\(failure.summary)") }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -1683,9 +1675,6 @@ struct DiagnosticsView: View {
     var body: some View {
         Form {
             Section("连通性探测") {
-                Text("使用设备当前网络环境访问已保存的测试地址；即使 Steer 未启用也可以测试。成功仅表示该地址在测试时可达。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 HStack {
                     overviewProbeButton("测试直连 URL", kind: "direct")
                     overviewProbeButton("测试代理 URL", kind: "proxy")
@@ -1955,7 +1944,7 @@ struct SystemView: View {
             } header: {
                 Text("系统组件")
             } footer: {
-                Text("安装或更新后台组件需管理员授权，用户配置与运行状态会自动保留；日常修改配置无需重复授权。")
+                Text("更新或修复后台组件会保留现有配置。")
             }
 
             Section("版本与规则数据") {

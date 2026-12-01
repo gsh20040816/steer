@@ -42,7 +42,7 @@ struct ConfigurationFormView: View {
             } header: {
                 Text("Bootstrap DNS")
             } footer: {
-                Text("必须填写 IP 地址，用于解析上游 DoH/DoT 域名，避免解析环路。")
+                Text("请填写 IP 地址（如 223.5.5.5 或 1.1.1.1）。")
             }
 
             Section {
@@ -57,7 +57,7 @@ struct ConfigurationFormView: View {
             } header: {
                 Text("DNS 缓存")
             } footer: {
-                Text("留空使用默认值；自定义范围为 1,024–10,000,000。")
+                Text("留空使用默认容量。")
             }
 
             Section {
@@ -67,7 +67,7 @@ struct ConfigurationFormView: View {
             } header: {
                 Text("连通性探测")
             } footer: {
-                Text("探测地址必须使用 HTTPS，且不能包含凭据或 # 片段。")
+                Text("仅支持 HTTPS 地址。")
             }
 
             Section {
@@ -84,7 +84,7 @@ struct ConfigurationFormView: View {
             } header: {
                 Text("出站接口与直连域名")
             } footer: {
-                Text("默认出站接口留空时将自动检测活跃网卡；基础服务直连域名会强制走直连，用于防止引导 DNS 或订阅域名解析环路。")
+                Text("接口留空自动检测；直连域名强制绕过代理。")
             }
         }
         .formStyle(.grouped)
