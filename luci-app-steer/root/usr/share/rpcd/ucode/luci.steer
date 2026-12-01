@@ -574,6 +574,18 @@ const methods = {
 				request.reply(result || failure('NODE_EXPORT_FAILED', 'Unable to export the Node share link.'));
 			});
 		}
+	},
+	telemetry: {
+		call: function() {
+			return command_json('/usr/sbin/steer telemetry');
+		}
+	},
+	close_connection: {
+		args: { id: '' },
+		call: function(request) {
+			const id = request?.args?.id || '';
+			return command_json('/usr/sbin/steer close-connection ' + shellquote(id));
+		}
 	}
 };
 

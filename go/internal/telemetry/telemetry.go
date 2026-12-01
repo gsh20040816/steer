@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package telemetry reads live runtime metrics (connections, traffic totals,
+// proxy delays, kernel 0x2024 nftables bypass counters, and recent logs) from
+// sing-box's local Clash API and OS subsystems.
+package telemetry
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gsh20040816/steer/go/internal/compiler"
+)
+
+type Connection struct {
+	ID              string   `json:"id"`
+	Host            string   `json:"host"`
+	DestinationIP   string   `json:"destination_ip,omitempty"`
+	DestinationPort string   `json:"destination_port,omitempty"`
+	SourceIP        string   `json:"source_ip,omitempty"`
+	Network         string   `json:"network,omitempty"`
+	Type            string   `json:"type,omitempty"`
+	Rule            string   `json:"rule,omitempty"`
+	RulePayload     string   `json:"rule_payload,omitempty"`
+	Chains          []string `json:"chains,omitempty"`
+	Upload          uint64   `json:"upload"`
+	Download        uint64   `json:"download"`
+	Start           string   `json:"start,omitempty"`
+}
+
+type Proxy struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type,omitempty"`
+	Now     string   `json:"now,omitempty"`
+	All     []string `json:"all,omitempty"`
+	DelayMS int      `json:"delay_ms,omitempty"`
+}
+
+type KernelBypassStat struct {
+	Available bool   `json:"available"`
+	Packets   uint64 `json:"packets"`
+	Bytes     uint64 `json:"bytes"`
+}
+
+type Snapshot struct {
+	Available       bool             `json:"available"`
+	ClashAddr       string           `json:"clash_addr"`
+	DownloadTotal   uint64           `json:"download_total"`
+	UploadTotal     uint64           `json:"upload_total"`
+	Connections     []Connection     `json:"connections"`
+	Proxies         map[string]Proxy `json:"proxies,omitempty"`
+	KernelBypass    KernelBypassStat `json:"kernel_bypass"`
+	CollectedAtUnix int64            `json:"collected_at_unix"`
+}
+
+func defaultAddr(addr string) string {
+	if strings.TrimSpace(addr) == "" {
+		return compiler.DefaultClashAPIListen
+	}
+	return strings.TrimSpace(addr)
+}
+
+func httpClient() *http.Client {
+	return &http.Client{Timeout: 2 * time.Second}
+}
+
+// Collect gathers one live telemetry snapshot from sing-box Clash API and nftables.
+func Collect(ctx context.Context, clashAddr string) Snapshot {
+	addr := defaultAddr(clashAddr)
+	snap := Snapshot{
+		ClashAddr:       addr,
+		Connections:     []Connection{},
+		KernelBypass:    collectNFTBypass(ctx),
+		CollectedAtUnix: time.Now().Unix(),
+	}
+
+	client := httpClient()
+	if conns, down, up, ok := fetchConnections(ctx, client, addr); ok {
+		snap.Available = true
+		snap.Connections = conns
+		snap.DownloadTotal = down
+		snap.UploadTotal = up
+	}
+	if proxies, ok := fetchProxies(ctx, client, addr); ok {
+		snap.Available = true
+		snap.Proxies = proxies
+	}
+	return snap
+}
+
+func fetchConnections(ctx context.Context, client *http.Client, addr string) ([]Connection, uint64, uint64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/connections", nil)
+	if err != nil {
+		return nil, 0, 0, false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, 0, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, 0, 0, false
+	}
+	var raw struct {
+		DownloadTotal uint64 `json:"downloadTotal"`
+		UploadTotal   uint64 `json:"uploadTotal"`
+		Connections   []struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				Network         string `json:"network"`
+				Type            string `json:"type"`
+				SourceIP        string `json:"sourceIP"`
+				DestinationIP   string `json:"destinationIP"`
+				DestinationPort string `json:"destinationPort"`
+				Host            string `json:"host"`
+			} `json:"metadata"`
+			Upload      uint64   `json:"upload"`
+			Download    uint64   `json:"download"`
+			Start       string   `json:"start"`
+			Chains      []string `json:"chains"`
+			Rule        string   `json:"rule"`
+			RulePayload string   `json:"rulePayload"`
+		} `json:"connections"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
+		return nil, 0, 0, false
+	}
+	out := make([]Connection, 0, len(raw.Connections))
+	for _, c := range raw.Connections {
+		host := c.Metadata.Host
+		if host == "" {
+			host = c.Metadata.DestinationIP
+		}
+		out = append(out, Connection{
+			ID:              c.ID,
+			Host:            host,
+			DestinationIP:   c.Metadata.DestinationIP,
+			DestinationPort: c.Metadata.DestinationPort,
+			SourceIP:        c.Metadata.SourceIP,
+			Network:         strings.ToUpper(c.Metadata.Network),
+			Type:            c.Metadata.Type,
+			Rule:            c.Rule,
+			RulePayload:     c.RulePayload,
+			Chains:          c.Chains,
+			Upload:          c.Upload,
+			Download:        c.Download,
+			Start:           c.Start,
+		})
+	}
+	return out, raw.DownloadTotal, raw.UploadTotal, true
+}
+
+func fetchProxies(ctx context.Context, client *http.Client, addr string) (map[string]Proxy, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/proxies", nil)
+	if err != nil {
+		return nil, false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	var raw struct {
+		Proxies map[string]struct {
+			Name    string   `json:"name"`
+			Type    string   `json:"type"`
+			Now     string   `json:"now"`
+			All     []string `json:"all"`
+			History []struct {
+				Delay int `json:"delay"`
+			} `json:"history"`
+		} `json:"proxies"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&raw); err != nil {
+		return nil, false
+	}
+	out := make(map[string]Proxy, len(raw.Proxies))
+	for k, p := range raw.Proxies {
+		delay := 0
+		if len(p.History) > 0 {
+			delay = p.History[len(p.History)-1].Delay
+		}
+		name := p.Name
+		if name == "" {
+			name = k
+		}
+		out[k] = Proxy{
+			Name:    name,
+			Type:    p.Type,
+			Now:     p.Now,
+			All:     p.All,
+			DelayMS: delay,
+		}
+	}
+	return out, true
+}
+
+// CloseConnection closes one connection by ID, or all connections if id is empty.
+func CloseConnection(ctx context.Context, clashAddr, id string) error {
+	addr := defaultAddr(clashAddr)
+	target := "http://" + addr + "/connections"
+	if strings.TrimSpace(id) != "" {
+		target += "/" + url.PathEscape(strings.TrimSpace(id))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("close connection HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// SelectProxy switches the active member of a selector group via Clash API.
+func SelectProxy(ctx context.Context, clashAddr, group, node string) error {
+	addr := defaultAddr(clashAddr)
+	body, _ := json.Marshal(map[string]string{"name": node})
+	target := "http://" + addr + "/proxies/" + url.PathEscape(group)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("select proxy HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func collectNFTBypass(ctx context.Context) KernelBypassStat {
+	if runtime.GOOS != "linux" {
+		return KernelBypassStat{}
+	}
+	out, err := exec.CommandContext(ctx, "nft", "-j", "list", "table", "inet", "steer").Output()
+	if err != nil {
+		return KernelBypassStat{}
+	}
+	return parseNFTBypassCounters(out)
+}
+
+func parseNFTBypassCounters(raw []byte) KernelBypassStat {
+	var doc struct {
+		NFTables []struct {
+			Rule *struct {
+				Chain string            `json:"chain"`
+				Expr  []json.RawMessage `json:"expr"`
+			} `json:"rule"`
+		} `json:"nftables"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return KernelBypassStat{}
+	}
+	var stat KernelBypassStat
+	stat.Available = true
+	for _, item := range doc.NFTables {
+		if item.Rule == nil {
+			continue
+		}
+		if item.Rule.Chain != "bypass_prerouting" && item.Rule.Chain != "bypass_output" {
+			continue
+		}
+		for _, expr := range item.Rule.Expr {
+			var c struct {
+				Counter *struct {
+					Packets uint64 `json:"packets"`
+					Bytes   uint64 `json:"bytes"`
+				} `json:"counter"`
+			}
+			if json.Unmarshal(expr, &c) == nil && c.Counter != nil {
+				stat.Packets += c.Counter.Packets
+				stat.Bytes += c.Counter.Bytes
+			}
+		}
+	}
+	return stat
+}
+
+// RecentLogs returns up to maxLines recent steer/sing-box log lines.
+func RecentLogs(ctx context.Context, maxLines int) []string {
+	if maxLines <= 0 || maxLines > 500 {
+		maxLines = 120
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "linux":
+		if _, err := exec.LookPath("journalctl"); err == nil {
+			cmd = exec.CommandContext(ctx, "journalctl", "-u", "steer", "-u", "steerd", "-n", strconv.Itoa(maxLines), "--no-pager", "-o", "short-iso")
+		} else if _, err := exec.LookPath("logread"); err == nil {
+			cmd = exec.CommandContext(ctx, "logread", "-e", "steer", "-l", strconv.Itoa(maxLines))
+		}
+	case "darwin":
+		cmd = exec.CommandContext(ctx, "tail", "-n", strconv.Itoa(maxLines), "/var/log/steer/steer.log")
+	}
+	if cmd == nil {
+		return nil
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "\n")
+}

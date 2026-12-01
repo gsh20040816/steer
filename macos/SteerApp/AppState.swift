@@ -6,6 +6,7 @@ import SwiftUI
 
 enum AppPage: String, CaseIterable, Identifiable {
     case overview = "Overview"
+    case connections = "Connections"
     case general = "General"
     case configuration = "Configuration"
     case nodes = "Nodes"
@@ -23,6 +24,7 @@ enum AppPage: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .overview: return "circle.grid.2x2"
+        case .connections: return "arrow.up.arrow.down.circle"
         case .general: return "switch.2"
         case .configuration: return "doc.text"
         case .nodes: return "point.3.connected.trianglepath.dotted"

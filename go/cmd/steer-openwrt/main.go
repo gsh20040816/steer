@@ -25,6 +25,7 @@ import (
 	"github.com/gsh20040816/steer/go/internal/platform/openwrt"
 	coreprobe "github.com/gsh20040816/steer/go/internal/probe"
 	"github.com/gsh20040816/steer/go/internal/subscription"
+	"github.com/gsh20040816/steer/go/internal/telemetry"
 	"github.com/gsh20040816/steer/go/internal/uistate"
 )
 
@@ -59,6 +60,12 @@ func run(args []string) error {
 		return runHealth(args[1:])
 	case "status":
 		return runStatus(args[1:])
+	case "telemetry":
+		return runTelemetry(args[1:])
+	case "close-connection":
+		return runCloseConnection(args[1:])
+	case "logs":
+		return runLogs(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "subscription":
@@ -88,6 +95,40 @@ func run(args []string) error {
 	default:
 		return usage()
 	}
+}
+
+func runTelemetry(args []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	writeJSON(telemetry.Collect(ctx, ""))
+	return nil
+}
+
+func runCloseConnection(args []string) error {
+	id := ""
+	if len(args) > 0 {
+		id = args[0]
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := telemetry.CloseConnection(ctx, "", id); err != nil {
+		return err
+	}
+	writeJSON(map[string]any{"ok": true})
+	return nil
+}
+
+func runLogs(args []string) error {
+	lines := 120
+	if len(args) > 0 {
+		if n, err := strconv.Atoi(args[0]); err == nil && n > 0 {
+			lines = n
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	writeJSON(map[string]any{"lines": telemetry.RecentLogs(ctx, lines)})
+	return nil
 }
 
 type uiLifecycleState struct {

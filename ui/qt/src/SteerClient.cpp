@@ -72,6 +72,22 @@ void SteerClient::fetchState(Callback cb) {
     request({{"operation", "state"}}, std::move(cb));
 }
 
+void SteerClient::fetchTelemetry(Callback cb) {
+    request({{"operation", "telemetry"}}, std::move(cb));
+}
+
+void SteerClient::fetchLogs(int lines, Callback cb) {
+    request({{"operation", "logs"}, {"lines", lines}}, std::move(cb));
+}
+
+void SteerClient::closeConnection(const QString& connectionId, Callback cb) {
+    request({{"operation", "close-connection"}, {"connection_id", connectionId}}, std::move(cb));
+}
+
+void SteerClient::validateDocument(const QString& document, Callback cb) {
+    request({{"operation", "validate"}, {"document", document}}, std::move(cb));
+}
+
 void SteerClient::setEnabled(bool enabled, Callback cb) {
     request({{"operation", "set-enabled"}, {"enabled", enabled}}, std::move(cb));
 }
@@ -82,4 +98,8 @@ void SteerClient::applyDocument(const QString& document, const QString& expected
         {"document", document},
         {"expected_revision", expectedRevision},
     }, std::move(cb));
+}
+
+void SteerClient::runProbe(const QString& kind, Callback cb) {
+    request({{"operation", "probe"}, {"kind", kind}}, std::move(cb));
 }

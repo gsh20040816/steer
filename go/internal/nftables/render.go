@@ -140,27 +140,27 @@ func emitBypassChain(lines *[]string, name, hook, ifaceDir string, cfg Config, m
 		"\t\tmeta l4proto { tcp, udp } th dport 53 return",
 	)
 	if len(cfg.Bypass.Interfaces) > 0 {
-		add(fmt.Sprintf("\t\t%s { %s } meta mark set %s return", ifaceDir, quoteList(cfg.Bypass.Interfaces), markHex))
+		add(fmt.Sprintf("\t\t%s { %s } counter meta mark set %s return", ifaceDir, quoteList(cfg.Bypass.Interfaces), markHex))
 	}
 	// Underlay safety invariant MUST precede proxy_override to prevent routing loops.
-	add(fmt.Sprintf("\t\tip daddr @underlay_v4 meta mark set %s return", markHex),
-		fmt.Sprintf("\t\tip6 daddr @underlay_v6 meta mark set %s return", markHex),
+	add(fmt.Sprintf("\t\tip daddr @underlay_v4 counter meta mark set %s return", markHex),
+		fmt.Sprintf("\t\tip6 daddr @underlay_v6 counter meta mark set %s return", markHex),
 		"\t\tip daddr @proxy_override_v4 return",
 		"\t\tip6 daddr @proxy_override_v6 return",
-		fmt.Sprintf("\t\tip saddr @bypass_src_v4 meta mark set %s return", markHex),
-		fmt.Sprintf("\t\tip6 saddr @bypass_src_v6 meta mark set %s return", markHex),
-		fmt.Sprintf("\t\tip daddr @bypass_dst_v4 meta mark set %s return", markHex),
-		fmt.Sprintf("\t\tip6 daddr @bypass_dst_v6 meta mark set %s return", markHex),
+		fmt.Sprintf("\t\tip saddr @bypass_src_v4 counter meta mark set %s return", markHex),
+		fmt.Sprintf("\t\tip6 saddr @bypass_src_v6 counter meta mark set %s return", markHex),
+		fmt.Sprintf("\t\tip daddr @bypass_dst_v4 counter meta mark set %s return", markHex),
+		fmt.Sprintf("\t\tip6 daddr @bypass_dst_v6 counter meta mark set %s return", markHex),
 	)
 	for _, suffix := range normalizeIPv6Suffixes(cfg.Bypass.IPv6Suffixes) {
-		add(fmt.Sprintf("\t\tip6 saddr & ::ffff:ffff:ffff:ffff == %s meta mark set %s return", suffix, markHex))
+		add(fmt.Sprintf("\t\tip6 saddr & ::ffff:ffff:ffff:ffff == %s counter meta mark set %s return", suffix, markHex))
 	}
 	if len(cfg.Bypass.Ports) > 0 {
-		add(fmt.Sprintf("\t\tmeta l4proto { tcp, udp } th dport { %s } meta mark set %s return", intList(cfg.Bypass.Ports), markHex))
+		add(fmt.Sprintf("\t\tmeta l4proto { tcp, udp } th dport { %s } counter meta mark set %s return", intList(cfg.Bypass.Ports), markHex))
 	}
 	if cfg.Bypass.GeoIPCN {
-		add(fmt.Sprintf("\t\tip daddr @geoip_cn_v4 meta mark set %s return", markHex),
-			fmt.Sprintf("\t\tip6 daddr @geoip_cn_v6 meta mark set %s return", markHex),
+		add(fmt.Sprintf("\t\tip daddr @geoip_cn_v4 counter meta mark set %s return", markHex),
+			fmt.Sprintf("\t\tip6 daddr @geoip_cn_v6 counter meta mark set %s return", markHex),
 		)
 	}
 	add("\t}")

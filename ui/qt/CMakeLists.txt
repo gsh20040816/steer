@@ -9,6 +9,8 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
 add_executable(steer-qt
     src/main.cpp
+    src/Charts.h
+    src/Charts.cpp
     src/SteerClient.h
     src/SteerClient.cpp
     src/MainWindow.h

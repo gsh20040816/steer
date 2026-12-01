@@ -30,6 +30,8 @@ const callRouteSpeedtest = rpc.declare({ object: 'luci.steer', method: 'route_sp
 const callOverviewProbe = rpc.declare({ object: 'luci.steer', method: 'overview_probe', params: [ 'kind' ], expect: { '': {} } });
 const callNodeImport = rpc.declare({ object: 'luci.steer', method: 'node_import', params: [ 'document' ], expect: { '': {} } });
 const callNodeExport = rpc.declare({ object: 'luci.steer', method: 'node_export', params: [ 'node' ], expect: { '': {} } });
+const callTelemetry = rpc.declare({ object: 'luci.steer', method: 'telemetry', expect: { '': {} } });
+const callCloseConnection = rpc.declare({ object: 'luci.steer', method: 'close_connection', params: [ 'id' ], expect: { '': {} } });
 const callSessionAccess = rpc.declare({
 	object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }
 });
@@ -1015,6 +1017,14 @@ return baseclass.extend({
 			.then(() => uci.changes())
 			.then((changes) => ui.changes.renderChangeIndicator(changes))
 			.then(() => window.dispatchEvent?.(new Event('steer-uci-state-changed')));
+	},
+
+	telemetry: function() {
+		return L.resolveDefault(callTelemetry(), {});
+	},
+
+	closeConnection: function(id) {
+		return L.resolveDefault(callCloseConnection(id || ''), {});
 	},
 
 	refreshStatus: function(status, validation) {

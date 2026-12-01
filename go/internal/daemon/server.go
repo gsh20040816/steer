@@ -23,6 +23,7 @@ import (
 
 	coreapply "github.com/gsh20040816/steer/go/internal/apply"
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/gsh20040816/steer/go/internal/telemetry"
 )
 
 const (
@@ -43,6 +44,8 @@ type Request struct {
 	Kind             string `json:"kind,omitempty"`
 	NodeID           string `json:"node_id,omitempty"`
 	RouteID          string `json:"route_id,omitempty"`
+	ConnectionID     string `json:"connection_id,omitempty"`
+	Lines            int    `json:"lines,omitempty"`
 }
 
 type Response struct {
@@ -254,6 +257,47 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			Document:         buf.String(),
 			ExpectedRevision: expected,
 		})
+
+	case "validate":
+		value, err := model.DecodeJSON(strings.NewReader(req.Document))
+		if err != nil {
+			resp.Error = fmt.Sprintf("decode intent: %v", err)
+			return resp
+		}
+		validation := s.cfg.Driver.Validate(value)
+		resp.OK = validation.OK
+		resp.Validation = &validation
+		return resp
+
+	case "telemetry":
+		snap := telemetry.Collect(ctx, "")
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Payload = raw
+		return resp
+
+	case "close-connection":
+		if err := telemetry.CloseConnection(ctx, "", req.ConnectionID); err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		return resp
+
+	case "logs":
+		lines := telemetry.RecentLogs(ctx, req.Lines)
+		raw, err := json.Marshal(map[string]any{"lines": lines})
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Payload = raw
+		return resp
 
 	case "probe":
 		out, err := s.cfg.Driver.Probe(ctx, req)

@@ -20,7 +20,10 @@ import (
 // DNS server domains are resolved through it, so every sing-box configuration
 // that carries compiled outbounds, including temporary probe configurations,
 // must define a DNS server with this tag.
-const BootstrapDNSServerTag = "steer-dns-bootstrap"
+const (
+	BootstrapDNSServerTag = "steer-dns-bootstrap"
+	DefaultClashAPIListen = "127.0.0.1:9099"
+)
 
 type Output struct {
 	IntentDigest         string         `json:"intent_digest"`
@@ -35,6 +38,7 @@ type Options struct {
 	StateDirectory   string
 	GeoDataDirectory string
 	GeoDataBaseURL   string
+	ClashAPIListen   string // default DefaultClashAPIListen; set "off" to disable
 	Target           Target
 }
 
@@ -94,6 +98,9 @@ func Compile(intent model.Intent, options Options) Output {
 	if options.GeoDataBaseURL == "" {
 		options.GeoDataBaseURL = "https://gsh20040816.github.io/steer/geodata/latest/rules"
 	}
+	if options.ClashAPIListen == "" {
+		options.ClashAPIListen = DefaultClashAPIListen
+	}
 	geoSets := collectGeoRuleSets(intent, options.GeoDataDirectory, options.GeoDataBaseURL)
 	dnsPaths := collectDNSPaths(intent)
 	underlay := CollectUnderlay(intent)
@@ -103,7 +110,7 @@ func Compile(intent model.Intent, options Options) Output {
 		GeoRuleSets:          geoSets,
 		Underlay:             underlay,
 	}
-	output.SingBox = compileSingBox(expandWireGuardRules(intent), options.Target, dnsPaths, geoSets, underlay, options.StateDirectory)
+	output.SingBox = compileSingBox(expandWireGuardRules(intent), options.Target, dnsPaths, geoSets, underlay, options.StateDirectory, options.ClashAPIListen)
 	output.RuntimeDigest = RuntimeDigest(intent, output.SingBox)
 	return output
 }
@@ -224,7 +231,7 @@ func addGeoSet(result *[]GeoRuleSet, seen map[string]bool, seedDirectory, baseUR
 	})
 }
 
-func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoRuleSets []GeoRuleSet, underlay Underlay, stateDirectory string) map[string]any {
+func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoRuleSets []GeoRuleSet, underlay Underlay, stateDirectory, clashListen string) map[string]any {
 	profiles := indexDNSProfiles(intent.DNSProfiles)
 	routes := indexRoutes(intent.Routes)
 
@@ -467,6 +474,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		result["http_clients"] = []any{map[string]any{"tag": "steer-geodata"}}
 		routeOptions["default_http_client"] = "steer-geodata"
 	}
+	experimental := map[string]any{}
 	if len(geoRuleSets) > 0 || intent.Main.DNSCachePersist {
 		cacheFile := map[string]any{
 			"enabled": true, "path": strings.TrimRight(stateDirectory, "/") + "/cache.db", "cache_id": "steer",
@@ -474,7 +482,15 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		if intent.Main.DNSCachePersist {
 			cacheFile["store_dns"] = true
 		}
-		result["experimental"] = map[string]any{"cache_file": cacheFile}
+		experimental["cache_file"] = cacheFile
+	}
+	if clashListen != "" && clashListen != "off" {
+		experimental["clash_api"] = map[string]any{
+			"external_controller": clashListen,
+		}
+	}
+	if len(experimental) > 0 {
+		result["experimental"] = experimental
 	}
 	return result
 }

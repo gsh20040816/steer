@@ -17,8 +17,13 @@ public:
 
     void request(const QJsonObject& payload, Callback cb);
     void fetchState(Callback cb);
+    void fetchTelemetry(Callback cb);
+    void fetchLogs(int lines, Callback cb);
+    void closeConnection(const QString& connectionId, Callback cb);
+    void validateDocument(const QString& document, Callback cb);
     void setEnabled(bool enabled, Callback cb);
     void applyDocument(const QString& document, const QString& expectedRevision, Callback cb);
+    void runProbe(const QString& kind, Callback cb);
 
 private:
     QString m_socketPath;

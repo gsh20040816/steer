@@ -34,14 +34,14 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 		"type route hook output priority mangle - 3;",
 		"meta l4proto { icmp, icmpv6 } meta mark set 0x2024 return",
 		"meta l4proto { tcp, udp } th dport 53 return",
-		`iifname { "docker0" } meta mark set 0x2024 return`,
+		`iifname { "docker0" } counter meta mark set 0x2024 return`,
 		"ip daddr @proxy_override_v4 return",
-		"ip daddr @underlay_v4 meta mark set 0x2024 return",
-		"ip6 daddr @underlay_v6 meta mark set 0x2024 return",
-		"ip daddr @geoip_cn_v4 meta mark set 0x2024 return",
-		"ip6 daddr @geoip_cn_v6 meta mark set 0x2024 return",
-		"meta l4proto { tcp, udp } th dport { 6881, 51413 } meta mark set 0x2024 return",
-		"ip6 saddr & ::ffff:ffff:ffff:ffff == ::42:acff:fe11:10 meta mark set 0x2024 return",
+		"ip daddr @underlay_v4 counter meta mark set 0x2024 return",
+		"ip6 daddr @underlay_v6 counter meta mark set 0x2024 return",
+		"ip daddr @geoip_cn_v4 counter meta mark set 0x2024 return",
+		"ip6 daddr @geoip_cn_v6 counter meta mark set 0x2024 return",
+		"meta l4proto { tcp, udp } th dport { 6881, 51413 } counter meta mark set 0x2024 return",
+		"ip6 saddr & ::ffff:ffff:ffff:ffff == ::42:acff:fe11:10 counter meta mark set 0x2024 return",
 		"meta l4proto udp udp dport 123 counter meta mark set 0x2024 return",
 		`include "/usr/share/steer/geodata-seed/rules/steer-geoip-cn.nft"`,
 	}
@@ -51,9 +51,9 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 		}
 	}
 	// Underlay safety invariant MUST precede proxy_override, which MUST precede geoip_cn.
-	underlayIdx := strings.Index(out, "ip daddr @underlay_v4 meta mark set 0x2024 return")
+	underlayIdx := strings.Index(out, "ip daddr @underlay_v4 counter meta mark set 0x2024 return")
 	overrideIdx := strings.Index(out, "ip daddr @proxy_override_v4 return")
-	geoIdx := strings.Index(out, "ip daddr @geoip_cn_v4 meta mark set 0x2024 return")
+	geoIdx := strings.Index(out, "ip daddr @geoip_cn_v4 counter meta mark set 0x2024 return")
 	if underlayIdx < 0 || overrideIdx < 0 || geoIdx < 0 || underlayIdx >= overrideIdx || overrideIdx >= geoIdx {
 		t.Fatalf("expected underlay < proxy_override < geoip_cn ordering")
 	}

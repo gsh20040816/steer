@@ -128,6 +128,7 @@ private struct SidebarView: View {
                     ForEach(group.items) { item in
                         if let page = AppPage(contractKey: item.key) {
                             sidebarRow(page, count: count(for: page))
+                            if page == .overview { sidebarRow(.connections, count: TelemetryMonitor.shared.connections.count) }
                             if page == .nodes { sidebarRow(.wireguard, count: count(for:.wireguard)) }
                         }
                     }
@@ -199,6 +200,8 @@ struct PageView: View {
             switch model.selectedPage {
             case .overview:
                 OverviewView(model: model)
+            case .connections:
+                LiveConnectionsView(monitor: TelemetryMonitor.shared)
             case .general:
                 ConfigurationFormView(model: model)
             case .configuration:
@@ -233,9 +236,8 @@ private struct PageHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(page.eyebrow)
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
-                .textCase(.uppercase)
             Text(page.navigationLabel)
                 .font(.largeTitle.weight(.semibold))
             Text(page.subtitle)
@@ -254,6 +256,11 @@ struct OverviewView: View {
 
     var body: some View {
         List {
+            Section {
+                TelemetryOverviewCard(monitor: TelemetryMonitor.shared)
+            } header: {
+                Label("实时吞吐与流量", systemImage: "waveform.path.ecg")
+            }
             Section {
                 executionContent
             } header: {
@@ -1965,7 +1972,8 @@ private extension AppPage {
 
     var navigationLabel: String {
         switch self {
-        case .overview: return "总览"
+        case .overview: return "概览与统计"
+        case .connections: return "实时连接"
         case .general: return "基础设置"
         case .configuration: return "高级配置"
         case .nodes: return "节点"
@@ -1983,6 +1991,7 @@ private extension AppPage {
     var eyebrow: String {
         switch self {
         case .overview: return "Steer for macOS"
+        case .connections: return "实时监控"
         case .general: return "配置"
         case .configuration: return "JSON"
         case .nodes: return "节点"
@@ -1999,7 +2008,8 @@ private extension AppPage {
 
     var subtitle: String {
         switch self {
-        case .overview: return "配置概览与服务运行状态"
+        case .overview: return "实时吞吐、流量统计与服务运行态"
+        case .connections: return "活跃连接监控、规则命中排查与单条断开"
         case .general: return "运行、连通性探测、DNS 缓存与启动解析设置"
         case .configuration: return "高级编辑与校验；所有可视化页面共享同一份工作副本"
         case .nodes: return "手动节点可编辑，订阅节点保持只读"
