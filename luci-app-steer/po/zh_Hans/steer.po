@@ -30,20 +30,8 @@ msgstr "%d 个端口"
 msgid "%d valid %s names are available for dynamic completion."
 msgstr "当前有 %d 个合法 %s 名称可用于动态补全。"
 
-msgid "%d. %s"
-msgstr "%d. %s"
-
-msgid "Add proxy node"
-msgstr "添加代理节点"
-
-msgid "Add subscription"
-msgstr "添加订阅"
-
 msgid "Add steering rule"
 msgstr "添加分流规则"
-
-msgid "All conditions"
-msgstr "所有条件"
 
 msgid "Applying Steer"
 msgstr "正在应用 Steer"
@@ -54,17 +42,8 @@ msgstr "拒绝"
 msgid "Bootstrap DNS"
 msgstr "引导 DNS"
 
-msgid "Cancel"
-msgstr "取消"
-
 msgid "Certificate verification"
 msgstr "证书校验"
-
-msgid "Choose DNS profile"
-msgstr "选择 DNS 配置"
-
-msgid "Choose route"
-msgstr "选择路由"
 
 msgid "Client IP/CIDR"
 msgstr "客户端 IP/CIDR"
@@ -75,29 +54,11 @@ msgstr "客户端 MAC 地址"
 msgid "Configuration"
 msgstr "配置"
 
-msgid "Connection test"
-msgstr "连接测速"
-
-msgid "Batch connection test"
-msgstr "批量连接测速"
-
-msgid "Create or enable a proxy node before adding a single-node route."
-msgstr "请先创建或启用代理节点，再添加单节点路由。"
-
-msgid "Create Reject route"
-msgstr "创建拒绝路由"
-
-msgid "Credentials"
-msgstr "凭据"
-
 msgid "DNS continues to the next rule"
 msgstr "DNS 继续匹配下一条规则"
 
 msgid "DNS profile"
 msgstr "DNS 配置"
-
-msgid "DNS-visible conditions"
-msgstr "DNS 可见条件"
 
 msgid "Default"
 msgstr "默认"
@@ -126,29 +87,14 @@ msgstr "域名匹配"
 msgid "Download Mbps"
 msgstr "下载 Mbps"
 
-msgid "Download test"
-msgstr "下载测速"
-
-msgid "Batch download test"
-msgstr "批量下载测速"
-
 msgid "Failed"
 msgstr "失败"
-
-msgid "Testing…"
-msgstr "测速中…"
-
-msgid "%d/%d succeeded; click to test again."
-msgstr "%d/%d 个节点成功；点击可重新测速。"
 
 msgid "Enable Steer"
 msgstr "启用 Steer"
 
 msgid "Enabled"
 msgstr "启用"
-
-msgid "First"
-msgstr "第一个"
 
 msgid "Flow"
 msgstr "流程"
@@ -165,9 +111,6 @@ msgstr "本地代理"
 msgid "Match"
 msgstr "匹配"
 
-msgid "Match the request"
-msgstr "匹配请求"
-
 msgid "Missing: %s"
 msgstr "缺失：%s"
 
@@ -177,9 +120,6 @@ msgstr "名称"
 msgid "Network"
 msgstr "网络"
 
-msgid "Node subscriptions"
-msgstr "节点订阅"
-
 msgid "Transport"
 msgstr "传输方式"
 
@@ -188,9 +128,6 @@ msgstr "无匹配条件"
 
 msgid "Node"
 msgstr "节点"
-
-msgid "Node import failed"
-msgstr "节点导入失败"
 
 msgid "None"
 msgstr "无"
@@ -222,14 +159,8 @@ msgstr "端口跳跃间隔"
 msgid "Port hopping ranges"
 msgstr "端口跳跃范围"
 
-msgid "Present; hidden from preview"
-msgstr "已提供；预览中隐藏"
-
 msgid "Protocol"
 msgstr "协议"
-
-msgid "REALITY parameters"
-msgstr "REALITY 参数"
 
 msgid "REALITY public key"
 msgstr "REALITY 公钥"
@@ -243,17 +174,11 @@ msgstr "路由"
 msgid "Routes"
 msgstr "路由"
 
-msgid "Rule execution model"
-msgstr "规则执行模型"
-
 msgid "Rules"
 msgstr "规则"
 
 msgid "Server"
 msgstr "服务器"
-
-msgid "See diagnostic logs for details."
-msgstr "详细原因请查看诊断日志。"
 
 msgid "Single node"
 msgstr "单节点"
@@ -285,9 +210,6 @@ msgstr "UUID"
 msgid "Unnamed"
 msgstr "未命名"
 
-msgid "Unnamed node"
-msgstr "未命名节点"
-
 msgid "Upload Mbps"
 msgstr "上传 Mbps"
 
@@ -306,56 +228,8 @@ msgstr "等待已提交的 Steer 配置重载超时。"
 msgid "uTLS fingerprint"
 msgstr "uTLS 指纹"
 
-msgid "Action"
-msgstr "操作"
-
-msgid "Last update"
-msgstr "最近更新"
-
-msgid "No subscriptions configured."
-msgstr "未配置订阅。"
-
 msgid "Nodes"
 msgstr "节点"
-
-msgid "Not fetched"
-msgstr "尚未获取"
-
-msgid "Group: %s"
-msgstr "分组：%s"
-
-msgid "Manual nodes"
-msgstr "手动添加"
-
-msgid "Missing references"
-msgstr "缺失引用"
-
-msgid "Missing node"
-msgstr "节点缺失"
-
-msgid "Node groups"
-msgstr "节点分组"
-
-msgid "Proxy nodes — %s (%d)"
-msgstr "代理节点 — %s（%d）"
-
-msgid "Downloading and validating every node."
-msgstr "正在下载并验证全部节点。"
-
-msgid "Subscription update failed"
-msgstr "订阅更新失败"
-
-msgid "Subscription node removal failed"
-msgstr "删除订阅节点失败"
-
-msgid "Subscription cannot be removed"
-msgstr "无法删除订阅"
-
-msgid "Update now"
-msgstr "立即更新"
-
-msgid "Updating subscription"
-msgstr "正在更新订阅"
 
 msgid "Subscription status"
 msgstr "订阅状态"
@@ -363,47 +237,11 @@ msgstr "订阅状态"
 msgid "Subscription URL"
 msgstr "订阅地址"
 
-msgid "Test"
-msgstr "测试"
-
-msgid "Chain connection test"
-msgstr "代理链连接测试"
-
-msgid "Chain download test"
-msgstr "代理链下载测速"
-
-msgid "Detour route"
-msgstr "前置路由"
-
-msgid "Direct connection"
-msgstr "直接连接"
-
-msgid "Missing route"
-msgstr "路由缺失"
-
-msgid "Not tested"
-msgstr "尚未测试"
-
-msgid "This older configuration has no Reject route. Create the fixed disabled system route once, then enable it when needed."
-msgstr "此旧配置缺少拒绝路由。请一次性创建固定且默认禁用的系统路由，并在需要时启用。"
-
-msgid "%d invalid node(s) were skipped; the complete valid batch is listed below."
-msgstr "已跳过 %d 个无效节点；下方列出了完整的有效批次。"
-
-msgid "%d node(s) ready to import"
-msgstr "%d 个节点可以导入"
-
-msgid "Review every node below. Credentials are reported only as present or absent and their contents stay hidden."
-msgstr "请检查下方每个节点。凭据只显示存在或不存在，具体内容始终隐藏。"
-
 msgid "Go to field"
 msgstr "前往字段"
 
 msgid "Go to reference"
 msgstr "前往引用"
-
-msgid "Node is still referenced"
-msgstr "节点仍被引用"
 
 msgid "Object is still referenced"
 msgstr "对象仍被引用"
@@ -414,44 +252,17 @@ msgstr "协议：%s"
 msgid "Remove or change these references first; Steer will not cascade configuration changes."
 msgstr "请先删除或修改这些引用；Steer 不会级联改写配置。"
 
-msgid "Route is still referenced"
-msgstr "路由仍被引用"
-
 msgid "Validation warnings"
 msgstr "配置校验警告"
 
 msgid "Advanced"
 msgstr "高级"
 
-msgid "Configured secret is hidden. Leave this field blank to keep it unchanged."
-msgstr "已配置的 Secret 处于隐藏状态；留空即可保持原值不变。"
-
-msgid "Reveal configured secret"
-msgstr "临时显示已配置的 Secret"
-
-msgid "Clear configured secret"
-msgstr "清除已配置的 Secret"
-
-msgid "Secret will be cleared on save"
-msgstr "保存时将清除 Secret"
-
-msgid "Revealed until this editor is closed"
-msgstr "将在关闭此编辑器后恢复隐藏"
-
 msgid "DNS Profiles"
 msgstr "DNS 配置"
 
 msgid "Diagnostics"
 msgstr "诊断"
-
-msgid "No valid node was returned."
-msgstr "未返回有效节点。"
-
-msgid "Parsing and validating nodes…"
-msgstr "正在解析并校验节点…"
-
-msgid "Proxy nodes"
-msgstr "代理节点"
 
 msgid "Subscriptions"
 msgstr "订阅"
@@ -462,62 +273,11 @@ msgstr "系统默认"
 msgid "Status"
 msgstr "状态"
 
-msgid "Required · always enabled"
-msgstr "系统必需 · 始终启用"
-
-msgid "Single-node routes"
-msgstr "单节点路由"
-
-msgid "Add single-node route"
-msgstr "添加单节点路由"
-
-msgid "Import nodes"
-msgstr "导入节点"
-
 msgid "Drag to reorder"
 msgstr "拖动整行调整顺序"
 
-msgid "Order"
-msgstr "顺序"
-
-msgid "Local"
-msgstr "本地"
-
-msgid "Import into pending configuration"
-msgstr "导入到待保存配置"
-
-msgid "Parse and preview"
-msgstr "解析并预览"
-
-msgid "Disabled subscriptions cannot be updated. Enable and save this subscription first."
-msgstr "已停用的订阅不能更新。请先启用并保存该订阅。"
-
-msgid "Disabled Nodes cannot be tested. Enable and apply this Node first."
-msgstr "已停用的节点不能测速。请先启用并应用该节点。"
-
-msgid "Apply or discard pending Steer changes before testing the committed configuration."
-msgstr "测试已提交配置前，请先应用或放弃待处理的 Steer 修改。"
-
 msgid "Error"
 msgstr "错误"
-
-msgid "Pending Steer changes must be applied or discarded before testing committed Nodes or Routes."
-msgstr "测试已提交的节点或路由前，必须先应用或放弃待处理的 Steer 修改。"
-
-msgid "Probe is locked"
-msgstr "探测已锁定"
-
-msgid "Probe is unavailable"
-msgstr "探测不可用"
-
-msgid "Succeeded"
-msgstr "成功"
-
-msgid "Last failure: %s · %s"
-msgstr "最近失败：%s · %s"
-
-msgid "Subscription inventory is locked"
-msgstr "订阅节点库已锁定"
 
 msgid "Discard pending changes"
 msgstr "丢弃待处理修改"
@@ -699,9 +459,6 @@ msgstr "NTP"
 msgid "NaiveProxy"
 msgstr "NaiveProxy"
 
-msgid "Node import is not permitted"
-msgstr "不允许导入节点"
-
 msgid "PacketAddr"
 msgstr "PacketAddr"
 
@@ -722,9 +479,6 @@ msgstr "优先 IPv6"
 
 msgid "Private key"
 msgstr "私钥"
-
-msgid "Probe is not permitted"
-msgstr "不允许执行探测"
 
 msgid "QUIC"
 msgstr "QUIC"
@@ -906,9 +660,6 @@ msgstr "UDP over stream"
 msgid "UDP relay mode"
 msgstr "UDP 中继模式"
 
-msgid "Update interval"
-msgstr "更新周期"
-
 msgid "VLESS"
 msgstr "VLESS"
 
@@ -929,15 +680,6 @@ msgstr "XTLS Vision"
 
 msgid "XUDP"
 msgstr "XUDP"
-
-msgid "Your session does not have permission to import Nodes."
-msgstr "当前会话没有导入 Node 的权限。"
-
-msgid "Your session does not have permission to perform this action."
-msgstr "当前会话没有执行此操作的权限。"
-
-msgid "Your session does not have permission to test committed Nodes or Routes."
-msgstr "当前会话没有测试已提交 Node 或 Route 的权限。"
 
 msgid "aes-128-ctr"
 msgstr "aes-128-ctr"
@@ -1008,9 +750,6 @@ msgstr "zero"
 msgid "Node: %s"
 msgstr "节点：%s"
 
-msgid "Subscription: %s"
-msgstr "订阅：%s"
-
 msgid "not selected"
 msgstr "未选择"
 
@@ -1059,12 +798,6 @@ msgstr "每行一条 IP、CIDR 或 geoip: 表达式；仅影响流量路由，�
 msgid "One expression per line. Matches by domain, prefix, regular expression or GeoSite."
 msgstr "每行一条规则；支持按完整域名、前缀、正则表达式或 GeoSite 匹配。"
 
-msgid "The selected single-node route dials through the detour proxy first."
-msgstr "所选单节点路由将先通过前置代理节点建立连接。"
-
-msgid "%d current / %d unavailable / %d skipped"
-msgstr "当前 %d 个 / 已失效 %d 个 / 已跳过 %d 个"
-
 msgid "Addresses reachable from other devices require authentication."
 msgstr "可被其他设备访问的地址必须设置用户名和密码。"
 
@@ -1086,9 +819,6 @@ msgstr "监听地址必须是 IP 地址，不能填写域名。"
 msgid "Local proxy entry"
 msgstr "本地代理入口"
 
-msgid "Paste one node link per line, or paste a Base64 subscription document. You can preview the parsed nodes before adding them."
-msgstr "每行粘贴一个节点分享链接，也可粘贴 Base64 订阅内容；添加前可以预览解析结果。"
-
 msgid "Preparing and applying the configuration."
 msgstr "正在准备并应用配置。"
 
@@ -1098,17 +828,11 @@ msgstr "规则效果"
 msgid "Stopped"
 msgstr "已停止"
 
-msgid "Subscription nodes updated. The running configuration was not changed. Removed unreferenced nodes were deleted automatically; nodes still used by Routes were kept and should be unreferenced soon. Added %d, current %d, unavailable %d, skipped %d."
-msgstr "订阅节点已更新，当前运行配置未改变；无引用的消失节点已自动删除，仍被路由使用的节点已保留并应尽快解除引用。新增 %d 个，当前 %d 个，已失效 %d 个，已跳过 %d 个。"
-
 msgid "The running configuration may have changed. Check Diagnostics before relying on traffic stability."
 msgstr "运行配置可能已经变化；确认流量稳定性前请检查诊断页面。"
 
 msgid "The service continues using the previous running configuration."
 msgstr "服务继续使用此前的运行配置。"
-
-msgid "Unavailable node"
-msgstr "已失效节点"
 
 msgid "Unsaved changes"
 msgstr "有未保存修改"
@@ -1118,12 +842,6 @@ msgstr "工作副本"
 
 msgid "Duplicate %d"
 msgstr "同名项 %d"
-
-msgid "Outdated"
-msgstr "已过期"
-
-msgid "Tested at"
-msgstr "上次测试"
 
 msgid "Active configuration"
 msgstr "运行配置"
@@ -1145,62 +863,14 @@ msgstr "无法丢弃待处理的 Steer 配置。"
 
 msgid "ALPN"
 msgstr "ALPN"
-msgid "Automatic copy failed. Copy the selected link manually."
-msgstr "自动复制失败，请手动复制已选中的链接。"
-
-msgid "Automatic copy is unavailable. Copy the selected link manually."
-msgstr "当前无法自动复制，请手动复制已选中的链接。"
-
-msgid "Close"
-msgstr "关闭"
-
-msgid "Copy Node link"
-msgstr "复制节点链接"
-
-msgid "Copy link"
-msgstr "复制链接"
-
-msgid "Export Node link"
-msgstr "导出节点链接"
-
-msgid "Export link"
-msgstr "导出链接"
-
-msgid "Generating the Node share link…"
-msgstr "正在生成节点分享链接…"
-
-msgid "Node export is unavailable"
-msgstr "节点导出不可用"
-
-msgid "Node link copied"
-msgstr "节点链接已复制"
-
-msgid "SSH Nodes that only use a private key cannot be exported as share links."
-msgstr "仅使用私钥的 SSH 节点无法导出为分享链接。"
-
-msgid "Share link"
-msgstr "分享链接"
-
-msgid "Share links contain the complete Node credentials. Store and share them only through trusted channels."
-msgstr "分享链接包含完整节点凭据，请仅通过可信渠道保存或分享。"
-
 msgid "The Node share link could not be exported."
 msgstr "无法导出节点分享链接。"
-
-msgid "The Node share link was copied to the clipboard."
-msgstr "节点分享链接已复制到剪贴板。"
 
 msgid "The requested Node does not exist."
 msgstr "请求的节点不存在。"
 
 msgid "This Node cannot be represented as a supported share link."
 msgstr "此节点无法表示为受支持的分享链接。"
-
-msgid "Tor Nodes do not have a share-link format."
-msgstr "Tor 节点没有分享链接格式。"
-
-msgid "Your session does not have permission to export Nodes."
-msgstr "当前会话没有导出节点的权限。"
 
 msgid "Normal direct"
 msgstr "常规直连"
@@ -1231,12 +901,6 @@ msgstr "运行配置没有变化，未重启"
 
 msgid "Subscription nodes could not be loaded."
 msgstr "订阅节点读取失败"
-
-msgid "Subscription node change failed"
-msgstr "订阅节点修改失败"
-
-msgid "Disabled Nodes cannot be tested. Enable this Node first."
-msgstr "已停用的节点不能测速。请先启用该节点。"
 
 msgid "Choose whether the subscription node is enabled."
 msgstr "请选择是否启用该订阅节点。"
@@ -1382,9 +1046,6 @@ msgstr "点击下方按钮探测直连或代理连通性。"
 msgid "Configuration applied."
 msgstr "配置已生效。"
 
-msgid "Configure Bootstrap DNS, DNS Profiles, Local Proxies, and system runtime parameters."
-msgstr "配置启动解析 DNS、DNS 方案、本地代理入站及系统运行参数。"
-
 msgid "Connections & Logs"
 msgstr "连接与日志"
 
@@ -1457,9 +1118,6 @@ msgstr "尚未配置路由。"
 msgid "Nodes & Routes"
 msgstr "节点与出口"
 
-msgid "Not active"
-msgstr "未运行"
-
 msgid "Optimistic DNS Cache"
 msgstr "乐观 DNS 缓存"
 
@@ -1504,3 +1162,69 @@ msgstr "命中的流量在 nftables 直接打标 0x2024 绕过 sing-box，零用
 
 msgid "WAN interface used for direct outbound binding and underlay loop prevention (e.g. eth1)."
 msgstr "用于直连出站绑定与 underlay 环路防护的 WAN 接口（例如 eth1）。"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Blue: Down · Green: Up"
+msgstr "蓝线：下行 · 绿线：上行"
+
+msgid "Cipher Method"
+msgstr "加密方式"
+
+msgid "Detour Route"
+msgstr "前置跳板路由"
+
+msgid "Interface"
+msgstr "接口"
+
+msgid "Local Address"
+msgstr "本地地址"
+
+msgid "Log read error"
+msgstr "日志读取失败"
+
+msgid "Password / Secret"
+msgstr "密码 / 密钥"
+
+msgid "Primary Node"
+msgstr "主节点"
+
+msgid "Private Key"
+msgstr "私钥"
+
+msgid "Proxy Node"
+msgstr "代理节点"
+
+msgid "Proxy Nodes"
+msgstr "手动代理节点"
+
+msgid "Same as Primary"
+msgstr "同主节点"
+
+msgid "Subscription updated."
+msgstr "订阅已更新。"
+
+msgid "TLS Server Name (SNI)"
+msgstr "TLS 域名 (SNI)"
+
+msgid "UDP Node"
+msgstr "UDP 节点"
+
+msgid "Unable to read logs."
+msgstr "无法读取日志。"
+
+msgid "Update Interval"
+msgstr "更新周期"
+
+msgid "Update Now"
+msgstr "立即更新"
+
+msgid "Update failed."
+msgstr "更新失败。"
+
+msgid "WireGuard Tunnel"
+msgstr "WireGuard 隧道"
+
+msgid "WireGuard Tunnels"
+msgstr "WireGuard 隧道"

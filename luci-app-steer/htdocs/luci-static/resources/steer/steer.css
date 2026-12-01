@@ -303,3 +303,116 @@
 .steer-global-status__facts dt { color: var(--steer-muted); font-size: .75rem; }
 .steer-global-status__facts dd { margin: .1rem 0 0; font-size: .86rem; font-weight: 500; }
 .steer-global-status__actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+
+/* ---------- Argon Compatibility & Desktop Table Discipline ---------- */
+[data-page^="admin-services-steer-"] .cbi-map > h2:empty,
+[data-page^="admin-services-steer-"] .cbi-map-descr:empty {
+	display: none;
+}
+
+/* Prevent Argon's 1152px mobile card-table blowup on normal desktop viewports */
+@media (min-width: 768px) {
+	[data-page^="admin-services-steer-"] .table,
+	[data-page^="admin-services-steer-"] table.table {
+		display: table !important;
+		width: 100%;
+		border-collapse: collapse;
+	}
+	[data-page^="admin-services-steer-"] .table .tr,
+	[data-page^="admin-services-steer-"] table.table tr {
+		display: table-row !important;
+		border-bottom: 1px solid var(--steer-line);
+	}
+	[data-page^="admin-services-steer-"] .table .th,
+	[data-page^="admin-services-steer-"] .table .td,
+	[data-page^="admin-services-steer-"] table.table th,
+	[data-page^="admin-services-steer-"] table.table td {
+		display: table-cell !important;
+		padding: .5rem .65rem !important;
+		vertical-align: middle !important;
+		text-align: left !important;
+		width: auto !important;
+	}
+	[data-page^="admin-services-steer-"] .table .td::before,
+	[data-page^="admin-services-steer-"] .cbi-section-table-row[data-title]::before,
+	[data-page^="admin-services-steer-"] .cbi-section-table-titles.named::before {
+		display: none !important;
+		content: none !important;
+	}
+	[data-page^="admin-services-steer-"] .table .table-titles,
+	[data-page^="admin-services-steer-"] table.table thead {
+		display: table-header-group !important;
+	}
+	[data-page^="admin-services-steer-"] table.table thead tr {
+		display: table-row !important;
+	}
+	[data-page^="admin-services-steer-"] table.table tbody {
+		display: table-row-group !important;
+	}
+}
+
+/* Fix double dropdown carets under Argon */
+[data-page^="admin-services-steer-"] select,
+[data-page^="admin-services-steer-"] .cbi-input-select {
+	-webkit-appearance: none !important;
+	-moz-appearance: none !important;
+	appearance: none !important;
+}
+
+/* Crisp button contrast and spacing */
+.steer-btn-group {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .5rem;
+}
+
+.steer-page .cbi-button {
+	border: 1px solid var(--steer-line);
+	border-radius: 6px;
+	padding: .35rem .85rem;
+	font-size: .82rem;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+/* Connections table: no mid-IP/mid-domain wrapping, crisp headers */
+.steer-conn-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: .82rem;
+	table-layout: fixed;
+}
+.steer-conn-table th {
+	padding: .5rem .6rem;
+	text-align: left;
+	font-size: .74rem;
+	font-weight: 600;
+	color: var(--steer-muted);
+	border-bottom: 1px solid var(--steer-line);
+	white-space: nowrap;
+}
+.steer-conn-table td {
+	padding: .5rem .6rem;
+	border-bottom: 1px solid var(--steer-line);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.steer-conn-table .col-target { width: 34%; }
+.steer-conn-table .col-proto { width: 10%; }
+.steer-conn-table .col-src { width: 18%; }
+.steer-conn-table .col-out { width: 18%; }
+.steer-conn-table .col-bytes { width: 20%; text-align: right; }
+
+.steer-chart-wrap {
+	position: relative;
+}
+.steer-chart-ymax {
+	position: absolute;
+	top: 4px;
+	right: 6px;
+	font-size: .7rem;
+	color: var(--steer-subtle);
+	pointer-events: none;
+}

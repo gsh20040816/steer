@@ -349,7 +349,8 @@ async function main() {
 		{ ok: false, activated: true, restarted: false }, { ok: true, activated: true } ])
 		assert.equal(helper.applyUnchangedNotice(result), '', `no unchanged notice for ${JSON.stringify(result)}`);
 	const currentView = { handleSave: () => { runtime.sequence.push('capture-form'); return Promise.resolve(); } };
-	helper.loadStyle(currentView);
+	helper.mountLifecycleBar(currentView);
+	helper.mountLifecycleBar(currentView);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.ok(textContent(runtime.lifecycleBar).includes('Steer status'));
 	assert.ok(textContent(runtime.lifecycleBar).includes('Enable Steer'));
@@ -362,7 +363,7 @@ async function main() {
 		desired: { enabled: true, validation: { ok: true, errors: [], warnings: [] } },
 		saved: { enabled: true, digest: 'saved-b' }, active: { generation: 'generation-old', healthy: true }
 	};
-	helper.loadStyle(currentView);
+	helper.mountLifecycleBar(currentView);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.ok(textContent(runtime.lifecycleBar).includes('Apply Saved configuration'),
 		'every configuration page exposes Apply Saved when the runtime projection is pending');
@@ -378,7 +379,7 @@ async function main() {
 		desired: { enabled: false, validation: { ok: false, errors: [ { code: 'DANGLING_ROUTE' } ], warnings: [] } },
 		saved: { enabled: true }, active: { generation: 'generation-a', healthy: true }
 	};
-	helper.loadStyle(currentView);
+	helper.mountLifecycleBar(currentView);
 	await new Promise((resolve) => setImmediate(resolve));
 	const invalidToggle = findElement(runtime.lifecycleBar, (node) => node.attributes?.role == 'switch');
 	assert.equal(invalidToggle.attributes.disabled, null);
@@ -389,7 +390,7 @@ async function main() {
 		desired: { enabled: false, validation: { ok: true, errors: [], warnings: [] } },
 		saved: { enabled: false }, active: { generation: 'generation-a', healthy: true }
 	};
-	helper.loadStyle(currentView);
+	helper.mountLifecycleBar(currentView);
 	await new Promise((resolve) => setImmediate(resolve));
 	const partialText = textContent(runtime.lifecycleBar);
 	assert.ok(partialText.includes('Saved configuration') && partialText.includes('Disabled') &&

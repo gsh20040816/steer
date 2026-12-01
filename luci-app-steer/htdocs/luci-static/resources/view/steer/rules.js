@@ -272,7 +272,7 @@ return view.extend({
 		const routeReferences = collectReferences(routes, rules, 'route', routeReferenceLabel);
 		const inboundReferences = collectReferences(localProxies, rules, 'inbound');
 
-		m = new form.Map('steer', _('Rules & Bypass'));
+		m = new form.Map('steer', '');
 
 		const bypass = m.section(form.NamedSection, 'main', 'steer', _('Kernel 0x2024 Bypass'),
 			_('Traffic matching these primitives is marked 0x2024 directly in nftables and bypasses sing-box with zero userspace overhead.'));
@@ -404,22 +404,7 @@ return view.extend({
 		o.rmempty = false;
 		addReferences(o, routeReferences);
 
-		const intent = E('div', { 'class': 'steer-intent', 'aria-label': _('Rule execution model') }, [
-			E('div', { 'class': 'steer-intent__step steer-intent__step--match' }, [
-				E('span', { 'class': 'steer-intent__label' }, _('First')), E('strong', {}, _('Match the request'))
-			]),
-			E('span', { 'class': 'steer-intent__arrow', 'aria-hidden': 'true' }, '→'),
-			E('div', { 'class': 'steer-intent__step steer-intent__step--dns' }, [
-				E('span', { 'class': 'steer-intent__label' }, _('DNS-visible conditions')), E('strong', {}, _('Choose DNS profile'))
-			]),
-			E('span', { 'class': 'steer-intent__arrow', 'aria-hidden': 'true' }, '→'),
-			E('div', { 'class': 'steer-intent__step steer-intent__step--route' }, [
-				E('span', { 'class': 'steer-intent__label' }, _('All conditions')), E('strong', {}, _('Choose route'))
-			])
-		]);
-
-		return m.render().then((formNode) => steer.focusSection(orderedSection, 'rule').then(() =>
-			E([], [ intent, formNode ])));
+		return m.render().then((formNode) => steer.focusSection(orderedSection, 'rule').then(() => formNode));
 	},
 
 	handleSaveApply: function(ev, mode) {

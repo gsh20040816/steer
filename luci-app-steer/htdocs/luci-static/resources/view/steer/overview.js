@@ -28,10 +28,10 @@ function formatRate(bps) {
 
 function renderSparkSVG(downHist, upHist) {
 	const w = 640, h = 118, pad = 6;
-	const maxVal = Math.max(64, ...downHist, ...upHist) * 1.15;
+	const maxKB = Math.max(64, ...downHist, ...upHist) * 1.15;
 	const makePath = (arr) => arr.map((v, i) => {
 		const x = pad + (i / Math.max(1, arr.length - 1)) * (w - pad * 2);
-		const y = pad + (h - pad * 2) - (v / maxVal) * (h - pad * 2);
+		const y = pad + (h - pad * 2) - (v / maxKB) * (h - pad * 2);
 		return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
 	}).join(' ');
 	const ns = 'http://www.w3.org/2000/svg';
@@ -56,7 +56,7 @@ function renderSparkSVG(downHist, upHist) {
 	};
 	addPath(makePath(downHist), 'steer-telemetry-line-down');
 	addPath(makePath(upHist), 'steer-telemetry-line-up');
-	return svg;
+	return { svg, maxLabel: formatRate(maxKB * 1024) };
 }
 
 return view.extend({
@@ -82,6 +82,16 @@ return view.extend({
 			prevUp: null
 		};
 
+		// Map raw UCI node/tunnel IDs to human-readable display names
+		const nameById = {};
+		(uci.sections('steer', 'node') || []).forEach((n) => {
+			nameById[n['.name']] = n.name || n['.name'];
+		});
+		(uci.sections('steer', 'wireguard_tunnel') || []).forEach((w) => {
+			nameById[w['.name']] = w.name || w.interface || w['.name'];
+		});
+		const labelFor = (id) => nameById[id] || id;
+
 		const active = overviewState?.active || {};
 		const enabled = uci.get('steer', 'main', 'enabled') === '1';
 		const healthy = active?.healthy === true;
@@ -89,8 +99,6 @@ return view.extend({
 		const statusDot = E('span', { 'class': 'steer-dot ' + (enabled ? (healthy ? 'is-ok' : 'is-warn') : '') });
 		const statusTitle = E('span', { 'class': 'steer-header__name' },
 			enabled ? (healthy ? _('Steer Running') : _('Steer Degraded')) : _('Steer Paused'));
-		const statusMeta = E('span', { 'class': 'steer-subtle steer-mono' },
-			active?.generation ? `gen ${String(active.generation).replace(/^.*\//, '')}` : _('Not active'));
 
 		const toggleBtn = E('button', {
 			'class': 'cbi-button ' + (enabled ? 'cbi-button-reset' : 'cbi-button-action'),
@@ -117,6 +125,7 @@ return view.extend({
 		const metricConns = E('div', { 'class': 'steer-metric__value' }, '0');
 
 		const chartHost = E('div');
+		const chartYMax = E('span', { 'class': 'steer-chart-ymax steer-mono' }, '');
 		const ratioBypass = E('div', { 'class': 'steer-ratio-bypass', 'style': 'width:0%' });
 		const ratioProxy = E('div', { 'class': 'steer-ratio-proxy', 'style': 'width:0%' });
 		const ratioText = E('div', { 'class': 'steer-subtle steer-mono' }, '');
@@ -134,20 +143,25 @@ return view.extend({
 			});
 		};
 
-		// Build active routes list from UCI
 		const routes = uci.sections('steer', 'route') || [];
 		const routeRows = routes.map((r) => {
 			const name = r.name || r['.name'];
 			const kind = r.kind || 'single';
-			const nodes = Array.isArray(r.nodes) ? r.nodes.join(' → ') : (r.node || r.tunnel || '—');
-			const udp = r.udp_node ? `UDP: ${r.udp_node}` : '';
+			let target = '—';
+			if (kind === 'direct') target = _('Direct');
+			else if (kind === 'block') target = _('Reject');
+			else if (Array.isArray(r.nodes) && r.nodes.length) target = r.nodes.map(labelFor).join(' → ');
+			else if (r.node) target = labelFor(r.node);
+			else if (r.tunnel) target = labelFor(r.tunnel);
+
+			const udp = r.udp_node ? `UDP: ${labelFor(r.udp_node)}` : '';
 			return E('div', { 'class': 'steer-route-row' }, [
 				E('div', {}, [
 					E('div', { 'style': 'font-weight:500;' }, name),
 					E('div', { 'class': 'steer-subtle steer-mono' }, `${kind}${udp ? ' · ' + udp : ''}`)
 				]),
-				E('div', { 'style': 'display:flex;gap:.4rem;align-items:center;' }, [
-					E('span', { 'class': 'steer-pill ' + (kind === 'direct' ? 'is-ok' : 'is-accent') }, nodes),
+				E('div', { 'class': 'steer-btn-group' }, [
+					E('span', { 'class': 'steer-pill ' + (kind === 'direct' ? 'is-ok' : 'is-accent') }, target),
 					r.enabled === '0' ? E('span', { 'class': 'steer-pill is-warn' }, _('Disabled')) : ''
 				])
 			]);
@@ -184,21 +198,21 @@ return view.extend({
 			metricConns.textContent = String((snap.connections || []).length);
 			ratioBypass.style.width = `${bPct.toFixed(1)}%`;
 			ratioProxy.style.width = `${pPct.toFixed(1)}%`;
-			ratioText.textContent = `${_('Kernel 0x2024 Bypass')}: ${formatBytes(bypassBytes)} (${bPct.toFixed(1)}%) · ${_('Proxy Tunnel')}: ${formatBytes(proxyTotal)} (${pPct.toFixed(1)}%)`;
-			dom.content(chartHost, [ renderSparkSVG(state.downHist, state.upHist) ]);
+			ratioText.textContent = `${_('Kernel 0x2024 Bypass')}: ${formatBytes(bypassBytes)} · ${_('Proxy Tunnel')}: ${formatBytes(proxyTotal)}`;
+			const chart = renderSparkSVG(state.downHist, state.upHist);
+			chartYMax.textContent = chart.maxLabel;
+			dom.content(chartHost, [ chart.svg ]);
 		};
 
 		applyTelemetry(initialTelemetry);
 		poll.add(() => L.resolveDefault(callTelemetry(), {}).then(applyTelemetry), 2);
 
 		return E('div', { 'class': 'steer-page' }, [
-			// Quiet top bar
 			E('div', { 'class': 'steer-header' }, [
-				E('div', { 'class': 'steer-header__title' }, [ statusDot, statusTitle, statusMeta ]),
-				E('div', { 'class': 'steer-header__actions' }, [ toggleBtn, applyBtn ])
+				E('div', { 'class': 'steer-header__title' }, [ statusDot, statusTitle ]),
+				E('div', { 'class': 'steer-header__actions steer-btn-group' }, [ toggleBtn, applyBtn ])
 			]),
 
-			// 4-cell metrics strip
 			E('div', { 'class': 'steer-metrics' }, [
 				E('div', { 'class': 'steer-metric' }, [ E('div', { 'class': 'steer-metric__label' }, _('Live Proxy Rate')), metricRate ]),
 				E('div', { 'class': 'steer-metric' }, [ E('div', { 'class': 'steer-metric__label' }, _('Proxy / Kernel Bypass')), metricTraffic ]),
@@ -206,14 +220,13 @@ return view.extend({
 				E('div', { 'class': 'steer-metric' }, [ E('div', { 'class': 'steer-metric__label' }, _('Active Connections')), metricConns ])
 			]),
 
-			// Chart + Routes Grid
 			E('div', { 'class': 'steer-grid-2' }, [
 				E('div', { 'class': 'steer-panel' }, [
 					E('div', { 'class': 'steer-panel__head' }, [
 						E('span', { 'class': 'steer-panel__title' }, _('Live Throughput (60s window)')),
-						E('span', { 'class': 'steer-subtle steer-mono' }, 'Clash API · nftables 0x2024')
+						E('span', { 'class': 'steer-subtle' }, _('Blue: Down · Green: Up'))
 					]),
-					chartHost,
+					E('div', { 'class': 'steer-chart-wrap' }, [ chartYMax, chartHost ]),
 					E('div', { 'class': 'steer-ratio-track' }, [ ratioBypass, ratioProxy ]),
 					ratioText
 				]),
@@ -234,13 +247,12 @@ return view.extend({
 				])
 			]),
 
-			// Connectivity Self-Check Strip
 			E('div', { 'class': 'steer-panel' }, [
 				E('div', { 'class': 'steer-panel__head' }, [
 					E('span', { 'class': 'steer-panel__title' }, _('Connectivity Probe')),
-					E('div', { 'style': 'display:flex;gap:.45rem;' }, [
-						E('button', { 'class': 'cbi-button', 'click': () => runProbe('direct') }, _('Direct Probe')),
-						E('button', { 'class': 'cbi-button', 'click': () => runProbe('proxy') }, _('Proxy Probe'))
+					E('div', { 'class': 'steer-btn-group' }, [
+						E('button', { 'class': 'cbi-button cbi-button-action', 'click': () => runProbe('direct') }, _('Direct Probe')),
+						E('button', { 'class': 'cbi-button cbi-button-action', 'click': () => runProbe('proxy') }, _('Proxy Probe'))
 					])
 				]),
 				probeOutput

@@ -434,7 +434,7 @@ const methods = {
 	},
 	logs: {
 		call: function() {
-			return recent_logs();
+			return command_json('/usr/sbin/steer logs 150');
 		}
 	},
 	diagnostics: {

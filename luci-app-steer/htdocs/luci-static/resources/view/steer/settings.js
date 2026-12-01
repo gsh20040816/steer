@@ -14,10 +14,9 @@ return view.extend({
 	render: function() {
 		steer.loadStyle(this);
 
-		const m = new form.Map('steer', _('Network & Settings'),
-			_('Configure Bootstrap DNS, DNS Profiles, Local Proxies, and system runtime parameters.'));
+		const m = new form.Map('steer', '');
 
-		// 1. System & Runtime (main section)
+		// 1. System & Runtime
 		const main = m.section(form.NamedSection, 'main', 'steer', _('System & DNS Cache'));
 		main.anonymous = true;
 		main.addremove = false;
@@ -74,11 +73,12 @@ return view.extend({
 		// 3. DNS Profiles
 		const dns = m.section(form.GridSection, 'dns_profile', _('DNS Profiles'));
 		dns.addremove = true;
-		dns.anonymous = false;
+		dns.anonymous = true;
 		dns.nodescriptions = true;
 
 		o = dns.option(form.Flag, 'enabled', _('Enabled'));
 		o.default = '1';
+		o.editable = true;
 		o = dns.option(form.Value, 'name', _('Name'));
 		o = dns.option(form.ListValue, 'protocol', _('Protocol'));
 		o.value('https', 'DoH');
@@ -98,11 +98,12 @@ return view.extend({
 		// 4. Local Proxies
 		const lp = m.section(form.GridSection, 'local_proxy', _('Local Proxy Inbounds'));
 		lp.addremove = true;
-		lp.anonymous = false;
+		lp.anonymous = true;
 		lp.nodescriptions = true;
 
 		o = lp.option(form.Flag, 'enabled', _('Enabled'));
 		o.default = '1';
+		o.editable = true;
 		o = lp.option(form.Value, 'name', _('Name'));
 		o = lp.option(form.ListValue, 'protocol', _('Protocol'));
 		o.value('mixed', 'Mixed (HTTP + SOCKS5)');

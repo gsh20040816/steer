@@ -2,6 +2,7 @@
 
 'use strict';
 'require view';
+'require uci';
 'require poll';
 'require dom';
 'require rpc';
@@ -34,26 +35,50 @@ return view.extend({
 
 	load: function() {
 		return Promise.all([
+			uci.load('steer'),
 			fetchTelemetry(),
 			L.resolveDefault(callLogs(), {})
 		]);
 	},
 
-	render: function([ initial, initialLogs ]) {
+	render: function([ , initial, initialLogs ]) {
 		steer.loadStyle();
 
+		// Map internal sing-box route/node tags to human-readable UCI names
+		const tagNames = {};
+		(uci.sections('steer', 'route') || []).forEach((r) => {
+			const label = r.name || r['.name'];
+			tagNames['steer-route-' + r['.name']] = label;
+			tagNames[r['.name']] = label;
+		});
+		(uci.sections('steer', 'node') || []).forEach((n) => {
+			const label = n.name || n['.name'];
+			tagNames['steer-node-' + n['.name']] = label;
+			tagNames[n['.name']] = label;
+		});
+		const prettyChain = (chains) => (chains || []).map((t) => tagNames[t] || t).join(' → ');
+
+		const extractLogs = (res) => {
+			if (res && res.ok === false) return { text: '', err: res.error || _('Unable to read logs.') };
+			if (Array.isArray(res?.lines)) return { text: res.lines.join('\n'), err: '' };
+			if (typeof(res?.logs) === 'string') return { text: res.logs, err: '' };
+			return { text: '', err: '' };
+		};
+
+		const initLog = extractLogs(initialLogs);
 		const state = {
 			subtab: 'connections',
 			filter: '',
 			logFilter: '',
 			selectedId: null,
 			lastSnap: initial || {},
-			rawLogs: String(initialLogs?.logs || (Array.isArray(initialLogs?.lines) ? initialLogs.lines.join('\n') : ''))
+			rawLogs: initLog.text,
+			logError: initLog.err
 		};
 
 		const tbody = E('tbody');
 		const inspector = E('div', { 'class': 'steer-inspector' });
-		const logBox = E('pre', { 'class': 'steer-log-box' }, state.rawLogs || _('No log entries available.'));
+		const logBox = E('pre', { 'class': 'steer-log-box' }, '');
 
 		const searchInput = E('input', {
 			'type': 'text',
@@ -76,10 +101,14 @@ return view.extend({
 		});
 
 		const renderLogs = () => {
+			if (state.logError) {
+				logBox.textContent = `${_('Log read error')}: ${state.logError}`;
+				return;
+			}
 			const lines = state.rawLogs ? state.rawLogs.split('\n') : [];
 			const q = state.logFilter;
 			const filtered = q ? lines.filter((l) => l.toLowerCase().indexOf(q) >= 0) : lines;
-			logBox.textContent = filtered.length ? filtered.join('\n') : _('No matching log lines.');
+			logBox.textContent = filtered.length ? filtered.join('\n') : (lines.length ? _('No matching log lines.') : _('No log entries available.'));
 		};
 
 		const renderInspector = (conn) => {
@@ -95,7 +124,7 @@ return view.extend({
 					E('dt', {}, _('Protocol')), E('dd', { 'class': 'steer-mono' }, conn.network || '—'),
 					E('dt', {}, _('Source IP')), E('dd', { 'class': 'steer-mono' }, conn.source_ip || '—'),
 					E('dt', {}, _('Matched Rule')), E('dd', { 'class': 'steer-mono' }, `${conn.rule || '—'} ${conn.rule_payload || ''}`.trim()),
-					E('dt', {}, _('Outbound Chain')), E('dd', { 'class': 'steer-mono' }, (conn.chains || []).join(' → ') || '—'),
+					E('dt', {}, _('Outbound Chain')), E('dd', { 'class': 'steer-mono' }, prettyChain(conn.chains) || '—'),
 					E('dt', {}, _('Traffic')), E('dd', { 'class': 'steer-mono' }, `↓ ${formatBytes(conn.download)} / ↑ ${formatBytes(conn.upload)}`)
 				]),
 				E('button', {
@@ -111,29 +140,31 @@ return view.extend({
 			const q = state.filter;
 			const filtered = conns.filter((c) => {
 				if (!q) return true;
-				const hay = [ c.host, c.destination_ip, c.source_ip, c.rule, c.rule_payload, ...(c.chains || []) ].join(' ').toLowerCase();
+				const hay = [ c.host, c.destination_ip, c.source_ip, c.rule, c.rule_payload, prettyChain(c.chains) ].join(' ').toLowerCase();
 				return hay.indexOf(q) >= 0;
 			});
 			const rows = filtered.map((c) => {
 				const target = c.destination_port ? `${c.host || c.destination_ip}:${c.destination_port}` : (c.host || c.destination_ip);
+				const out = prettyChain(c.chains);
+				const traffic = `↓ ${formatBytes(c.download)}`;
 				return E('tr', {
-					'class': 'tr steer-conn-row' + (state.selectedId === c.id ? ' is-selected' : ''),
+					'class': 'steer-conn-row' + (state.selectedId === c.id ? ' is-selected' : ''),
 					'click': () => {
 						state.selectedId = c.id;
 						renderConnections();
 						renderInspector(c);
 					}
 				}, [
-					E('td', { 'class': 'td steer-mono' }, target),
-					E('td', { 'class': 'td steer-mono' }, c.network || ''),
-					E('td', { 'class': 'td steer-mono' }, c.source_ip || ''),
-					E('td', { 'class': 'td steer-mono' }, (c.chains || []).join(' → ')),
-					E('td', { 'class': 'td steer-mono' }, `↓ ${formatBytes(c.download)} / ↑ ${formatBytes(c.upload)}`)
+					E('td', { 'class': 'col-target steer-mono', 'title': target }, target),
+					E('td', { 'class': 'col-proto steer-mono' }, c.network || ''),
+					E('td', { 'class': 'col-src steer-mono', 'title': c.source_ip || '' }, c.source_ip || ''),
+					E('td', { 'class': 'col-out steer-mono', 'title': out }, out),
+					E('td', { 'class': 'col-bytes steer-mono' }, traffic)
 				]);
 			});
 			if (!rows.length) {
-				rows.push(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td', 'colspan': '5' }, state.lastSnap?.available ? _('No matching active connections.') : _('Waiting for sing-box Clash API (127.0.0.1:9099)...'))
+				rows.push(E('tr', {}, [
+					E('td', { 'colspan': '5', 'style': 'text-align:center;padding:1.5rem;' }, state.lastSnap?.available ? _('No matching active connections.') : _('Waiting for sing-box Clash API (127.0.0.1:9099)...'))
 				]));
 			}
 			dom.content(tbody, rows);
@@ -157,15 +188,15 @@ return view.extend({
 				}, _('Close All'))
 			]),
 			E('div', { 'class': 'steer-conn-split' }, [
-				E('div', { 'class': 'steer-conn-table-wrap steer-panel', 'style': 'padding:.4rem .6rem;' }, [
-					E('table', { 'class': 'table' }, [
+				E('div', { 'class': 'steer-conn-table-wrap steer-panel', 'style': 'padding:.35rem .5rem;' }, [
+					E('table', { 'class': 'steer-conn-table' }, [
 						E('thead', {}, [
-							E('tr', { 'class': 'tr table-titles' }, [
-								E('th', { 'class': 'th' }, _('Target')),
-								E('th', { 'class': 'th' }, _('Proto')),
-								E('th', { 'class': 'th' }, _('Source')),
-								E('th', { 'class': 'th' }, _('Outbound')),
-								E('th', { 'class': 'th' }, _('Traffic'))
+							E('tr', {}, [
+								E('th', { 'class': 'col-target' }, _('Target')),
+								E('th', { 'class': 'col-proto' }, _('Proto')),
+								E('th', { 'class': 'col-src' }, _('Source')),
+								E('th', { 'class': 'col-out' }, _('Outbound')),
+								E('th', { 'class': 'col-bytes' }, _('Traffic'))
 							])
 						]),
 						tbody
@@ -179,9 +210,11 @@ return view.extend({
 			E('div', { 'class': 'steer-toolbar' }, [
 				logSearchInput,
 				E('button', {
-					'class': 'cbi-button',
+					'class': 'cbi-button cbi-button-action',
 					'click': () => L.resolveDefault(callLogs(), {}).then((res) => {
-						state.rawLogs = String(res?.logs || (Array.isArray(res?.lines) ? res.lines.join('\n') : ''));
+						const parsed = extractLogs(res);
+						state.rawLogs = parsed.text;
+						state.logError = parsed.err;
 						renderLogs();
 					})
 				}, _('Refresh Logs'))
@@ -203,6 +236,7 @@ return view.extend({
 		btnLogs.addEventListener('click', () => switchSub('logs'));
 
 		applySnapshot(initial);
+		renderLogs();
 		poll.add(() => {
 			if (state.subtab === 'connections') fetchTelemetry().then(applySnapshot);
 		}, 2);

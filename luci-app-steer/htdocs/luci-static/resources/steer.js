@@ -412,17 +412,7 @@ return baseclass.extend({
 			document.head.appendChild(E('link', { id: 'steer-stylesheet', rel: 'stylesheet', href: L.resource('steer/steer.css') }));
 		if (view) {
 			this._lifecycleView = view;
-			if (typeof(view.handleSave) == 'function' && view._steerLifecycleSaveWrapped !== true) {
-				const owner = this;
-				const handleSave = view.handleSave;
-				view.handleSave = function() {
-					return Promise.resolve(handleSave.apply(this, arguments)).then((result) =>
-						owner.mountLifecycleBar(view).then(() => result));
-				};
-				view._steerLifecycleSaveWrapped = true;
-			}
 		}
-		this.mountLifecycleBar(this._lifecycleView);
 	},
 
 	mountLifecycleBar: function(view) {

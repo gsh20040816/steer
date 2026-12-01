@@ -98,8 +98,6 @@ required_localized = {
     "Live Logs": "实时日志",
     "Steer Running": "Steer 运行中",
     "Steer Paused": "Steer 已暂停",
-    "Single-node routes": "单节点路由",
-    "Add single-node route": "添加单节点路由",
 }
 unlocalized_required = sorted(
     key for key, expected in required_localized.items()
