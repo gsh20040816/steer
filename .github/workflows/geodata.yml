@@ -52,7 +52,8 @@ jobs:
           read -r current_version current_sing_box_version current_geoview_ref < <(jq -r \
             '[.upstream.version, .tools.sing_box_version, .tools.geoview_ref] | @tsv' \
             <<<"$current_manifest")
-          if [ "$current_version" = "$version" ] \
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] \
+            && [ "$current_version" = "$version" ] \
             && [ "$current_sing_box_version" = "$SING_BOX_VERSION" ] \
             && [ "$current_geoview_ref" = "$GEOVIEW_REF" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
