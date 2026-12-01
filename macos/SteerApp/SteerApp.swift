@@ -58,7 +58,7 @@ struct SteerApp: App {
         }
         .defaultSize(width: 1_180, height: 760)
         .commands {
-            CommandGroup(replacing: .appInfo) {
+            CommandGroup(after: .appInfo) {
                 Button("校验配置") { model.validate() }
                     .keyboardShortcut("v", modifiers: [.command, .option])
             }

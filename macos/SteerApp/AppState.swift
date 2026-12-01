@@ -2,6 +2,7 @@
 
 import Foundation
 import CryptoKit
+import Darwin
 import SwiftUI
 
 enum AppPage: String, CaseIterable, Identifiable {
@@ -863,7 +864,7 @@ enum BackendClientError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .helperUnavailable:
-            return "未安装 Steer 系统组件；请在“系统”页完成首次安装。"
+            return "未安装 Steer 系统组件；请在“网络与设置 → 系统组件”完成首次安装。"
         case .invalidResponse:
             return "Steer 服务返回了无法识别的信息。"
         case .validationFailed:
@@ -937,13 +938,13 @@ struct HelperBackendClient: BackendClient {
         } ?? false
 
         var facts = [
-            Self.fileFact(id: "helper", label: "steer-macos helper", path: Self.installedHelperPath, executable: true),
-            Self.fileFact(id: "sing_box", label: "sing-box", path: Self.installedSingBoxPath, executable: true),
-            Self.fileFact(id: "runtime_plist", label: "Runtime LaunchDaemon plist", path: Self.runtimePlistPath),
-            Self.fileFact(id: "control_plist", label: "Control LaunchDaemon plist", path: Self.controlPlistPath),
-            Self.fileFact(id: "subscription_plist", label: "Subscription LaunchDaemon plist", path: Self.subscriptionPlistPath),
-            Self.fileFact(id: "config", label: "Canonical configuration", path: Self.configurationPath, readable: true),
-            Self.fileFact(id: "geo_seed", label: "Geo seed manifest", path: Self.geoManifestPath),
+            Self.fileFact(id: "helper", label: "Steer 管理程序", path: Self.installedHelperPath, executable: true),
+            Self.fileFact(id: "sing_box", label: "sing-box 核心", path: Self.installedSingBoxPath, executable: true),
+            Self.fileFact(id: "runtime_plist", label: "核心运行服务配置", path: Self.runtimePlistPath),
+            Self.fileFact(id: "control_plist", label: "控制服务配置", path: Self.controlPlistPath),
+            Self.fileFact(id: "subscription_plist", label: "订阅服务配置", path: Self.subscriptionPlistPath),
+            Self.fileFact(id: "config", label: "系统配置文件", path: Self.configurationPath, readable: true),
+            Self.fileFact(id: "geo_seed", label: "Geo 规则数据清单", path: Self.geoManifestPath),
         ]
 
         if let embeddedHelper {
@@ -970,13 +971,13 @@ struct HelperBackendClient: BackendClient {
 
         facts.append(await Self.serviceFact(
             id: "runtime_service",
-            label: "Runtime LaunchDaemon",
+            label: "核心运行守护服务",
             launchdLabel: "com.steer.steer",
             requiredForInstallation: false,
             inactiveDetail: savedEnabled == false ? "按停用配置未加载" : "未加载"
         ))
-        facts.append(await Self.serviceFact(id: "control_service", label: "Control LaunchDaemon", launchdLabel: "com.steer.steer.control"))
-        facts.append(await Self.serviceFact(id: "subscription_service", label: "Subscription LaunchDaemon", launchdLabel: "com.steer.steer.subscription"))
+        facts.append(await Self.serviceFact(id: "control_service", label: "控制守护服务", launchdLabel: "com.steer.steer.control"))
+        facts.append(await Self.serviceFact(id: "subscription_service", label: "订阅更新守护服务", launchdLabel: "com.steer.steer.subscription"))
         facts.append(Self.socketFact())
 
         let programPaths = [
@@ -1366,7 +1367,7 @@ struct HelperBackendClient: BackendClient {
             return SystemComponentFact(id: id, label: label, path: path, state: .missing, detail: "缺失")
         }
         guard attributes[.type] as? FileAttributeType == .typeRegular else {
-            return SystemComponentFact(id: id, label: label, path: path, state: .invalid, detail: "不是 regular file")
+            return SystemComponentFact(id: id, label: label, path: path, state: .invalid, detail: "不是常规文件")
         }
         if executable && !FileManager.default.isExecutableFile(atPath: url.path) {
             return SystemComponentFact(id: id, label: label, path: path, state: .invalid, detail: "不可执行")
@@ -1461,13 +1462,13 @@ struct HelperBackendClient: BackendClient {
     private static func socketFact() -> SystemComponentFact {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: controlSocketPath) else {
             return SystemComponentFact(
-                id: "control_socket", label: "Control socket", path: controlSocketPath, state: .missing, detail: "缺失"
+                id: "control_socket", label: "本地控制 Socket", path: controlSocketPath, state: .missing, detail: "缺失"
             )
         }
         let ready = attributes[.type] as? FileAttributeType == .typeSocket
         return SystemComponentFact(
-            id: "control_socket", label: "Control socket", path: controlSocketPath,
-            state: ready ? .ready : .invalid, detail: ready ? "就绪" : "不是 Unix socket"
+            id: "control_socket", label: "本地控制 Socket", path: controlSocketPath,
+            state: ready ? .ready : .invalid, detail: ready ? "就绪" : "不是 Unix Socket"
         )
     }
 
@@ -1610,6 +1611,7 @@ final class AppModel: ObservableObject {
     private var subscriptionNodeInventorySequence: UInt64 = 0
     private(set) var draftDecodeCount = 0
     private var initialStateLoadInProgress = false
+    private var didValidateInitialOverview = false
     private var terminationReply: ((Bool) -> Void)?
 
     init(backend: BackendClient? = nil) {
@@ -1751,7 +1753,7 @@ final class AppModel: ObservableObject {
                 guard components.installed else {
                     self.hasInitializedDraft = true
                     self.message = components.embeddedInstallerAvailable
-                        ? "尚未安装系统组件；请在“系统”页完成一次管理员授权安装"
+                        ? "尚未安装系统组件；请在“网络与设置 → 系统组件”完成一次管理员授权安装"
                         : "尚未安装系统组件；当前为源码开发构建"
                     return
                 }
@@ -1773,6 +1775,7 @@ final class AppModel: ObservableObject {
                 await self.refreshSubscriptionNodesIfAvailable()
                 if !preservedConcurrentDraft {
                     self.validation = lifecycle.saved.validation
+                    self.didValidateInitialOverview = true
                 } else {
                     let document = self.rawJSON
                     let sequence = self.draftMutationSequence
@@ -1932,6 +1935,24 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    func validateCleanInitialDraftIfNeeded() {
+        guard !didValidateInitialOverview,
+              hasInitializedDraft,
+              !isDirty,
+              validation == nil,
+              draftSyntaxError == nil,
+              !isBusy,
+              pendingDraftAction == nil else { return }
+        didValidateInitialOverview = true
+        let document = rawJSON
+        let sequence = draftMutationSequence
+        Task {
+            guard let result = try? await backend.validate(document: document),
+                  draftMatches(document: document, sequence: sequence) else { return }
+            validation = result
+        }
+    }
+
     func validate() {
         let document = rawJSON
         let sequence = draftMutationSequence
@@ -2009,14 +2030,29 @@ final class AppModel: ObservableObject {
         guard !trimmed.isEmpty else { return "" }
         if trimmed == "direct" { return "直连" }
         if trimmed == "reject" || trimmed == "block" { return "拒绝" }
+        if trimmed == "steer-dns" { return "系统 DNS" }
+        if trimmed == "steer-tun" { return "TUN 虚拟网卡" }
+        if trimmed == "steer-geodata" { return "Geo 规则数据" }
+        if trimmed == "steer-dns-bootstrap" { return "Bootstrap DNS" }
 
         let root = parseDraft()?.objectValue
+        func objectTitle(_ object: [String: JSONValue], collection: String) -> String {
+            if let name = object["name"]?.stringValue, !name.isEmpty { return name }
+            let kind = object["type"]?.stringValue
+                ?? object["kind"]?.stringValue
+                ?? object["protocol"]?.stringValue
+                ?? (object["default"]?.boolValue == true ? "default" : "")
+            if collection == "routes" {
+                if kind == "direct" { return "直连" }
+                if kind == "block" { return "拒绝" }
+            }
+            return draftItemFallbackTitle(key: collection, kind: kind)
+        }
         func lookupName(collection: String, id: String) -> String? {
             guard let items = root?[collection]?.arrayValue else { return nil }
             for item in items {
                 guard let obj = item.objectValue, obj["id"]?.stringValue == id else { continue }
-                if let name = obj["name"]?.stringValue, !name.isEmpty { return name }
-                return id
+                return objectTitle(obj, collection: collection)
             }
             return nil
         }
@@ -2025,10 +2061,16 @@ final class AppModel: ObservableObject {
             for sub in subscriptionNodeInventory.subscriptions {
                 for node in sub.nodes where node.id == id {
                     if let name = node.object["name"]?.stringValue, !name.isEmpty { return name }
-                    return id
+                    return "未命名节点"
                 }
             }
             return nil
+        }
+        func lookupRouteName(id: String) -> String {
+            if let found = lookupName(collection: "routes", id: id) { return found }
+            if id == "direct" { return "直连" }
+            if id == "block" || id == "reject" { return "拒绝" }
+            return "未命名路由"
         }
 
         if trimmed.hasPrefix("steer-route-") {
@@ -2036,34 +2078,67 @@ final class AppModel: ObservableObject {
             if let nodeRange = rest.range(of: "-node-") {
                 let routeID = String(rest[..<nodeRange.lowerBound])
                 let nodeID = String(rest[nodeRange.upperBound...])
-                let rName = lookupName(collection: "routes", id: routeID) ?? routeID
-                let nName = lookupNodeName(id: nodeID) ?? nodeID
+                let rName = lookupRouteName(id: routeID)
+                let nName = lookupNodeName(id: nodeID) ?? "未命名节点"
                 return "\(rName) / \(nName)"
             }
             if rest.hasSuffix("-udp") {
                 let routeID = String(rest.dropLast(4))
-                let rName = lookupName(collection: "routes", id: routeID) ?? routeID
+                let rName = lookupRouteName(id: routeID)
                 return "\(rName) (UDP)"
             }
-            return lookupName(collection: "routes", id: rest) ?? rest
+            return lookupRouteName(id: rest)
         }
         if trimmed.hasPrefix("steer-node-") {
             let id = String(trimmed.dropFirst("steer-node-".count))
-            return lookupNodeName(id: id) ?? id
+            return lookupNodeName(id: id) ?? "未命名节点"
         }
         if trimmed.hasPrefix("steer-wg-") {
             let id = String(trimmed.dropFirst("steer-wg-".count))
-            return lookupName(collection: "wireguard_tunnels", id: id) ?? id
+            return lookupName(collection: "wireguard_tunnels", id: id) ?? "未命名隧道"
         }
         if trimmed.hasPrefix("steer-local-") {
             let id = String(trimmed.dropFirst("steer-local-".count))
-            return lookupName(collection: "local_proxies", id: id) ?? id
+            return lookupName(collection: "local_proxies", id: id) ?? "未命名本地代理"
+        }
+        if trimmed.hasPrefix("steer-dns-") {
+            let rest = String(trimmed.dropFirst("steer-dns-".count))
+            if let viaRange = rest.range(of: "-via-") {
+                let profileID = String(rest[..<viaRange.lowerBound])
+                let routeID = String(rest[viaRange.upperBound...])
+                let pName = lookupName(collection: "dns_profiles", id: profileID) ?? "DNS"
+                let rName = lookupRouteName(id: routeID)
+                return "\(pName)（经 \(rName)）"
+            }
+            return lookupName(collection: "dns_profiles", id: rest) ?? "DNS"
         }
         if trimmed.hasPrefix("steer-geosite-") {
             return "geosite:" + trimmed.dropFirst("steer-geosite-".count)
         }
         if trimmed.hasPrefix("steer-geoip-") {
             return "geoip:" + trimmed.dropFirst("steer-geoip-".count)
+        }
+        if let found = lookupName(collection: "routes", id: trimmed)
+            ?? lookupNodeName(id: trimmed)
+            ?? lookupName(collection: "wireguard_tunnels", id: trimmed)
+            ?? lookupName(collection: "local_proxies", id: trimmed)
+            ?? lookupName(collection: "dns_profiles", id: trimmed)
+            ?? lookupName(collection: "rules", id: trimmed) {
+            return found
+        }
+        if trimmed.range(of: #"^cfg(?:[0-9a-f]{4,}|[-_][A-Za-z0-9_-]+)$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return "未命名出口"
+        }
+        for (prefix, fallback) in [
+            ("node-", "未命名节点"),
+            ("route-", "未命名路由"),
+            ("wg-", "未命名隧道"),
+            ("proxy-", "未命名本地代理"),
+            ("dns-", "DNS"),
+            ("rule-", "自定义规则"),
+            ("subscription-", "订阅"),
+        ] where trimmed.hasPrefix(prefix) {
+            return fallback
         }
         return trimmed
     }
@@ -2074,7 +2149,8 @@ final class AppModel: ObservableObject {
             .filter { !$0.isEmpty }
             .joined(separator: " ")
         guard !combined.isEmpty else { return "—" }
-        if combined == "final" { return "默认规则" }
+        let lowered = combined.lowercased()
+        if lowered == "final" || lowered == "default" { return "默认规则" }
 
         // Strip trailing " => route(...)" since the outbound chain column already displays it cleanly
         var text = combined
@@ -2086,8 +2162,9 @@ final class AppModel: ObservableObject {
             .replacingOccurrences(of: "steer-geosite-", with: "geosite:")
             .replacingOccurrences(of: "steer-geoip-", with: "geoip:")
 
-        // Replace any remaining embedded compiler tags (steer-route-*, steer-node-*, steer-wg-*, steer-local-*)
-        if let regex = try? NSRegularExpression(pattern: #"steer-(?:route|node|wg|local)-[A-Za-z0-9_-]+"#) {
+        // Replace embedded compiler tags (steer-route-*, steer-node-*, steer-wg-*, steer-local-*, steer-dns-*, etc.) and raw cfg* IDs
+        let pattern = #"steer-(?:route|node|wg|local|dns|tun|geodata)-[A-Za-z0-9_-]+|\bsteer-(?:dns|tun)\b|\bcfg(?:[0-9a-fA-F]{4,}|[-_][A-Za-z0-9_-]+)\b"#
+        if let regex = try? NSRegularExpression(pattern: pattern) {
             let ns = text as NSString
             let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
             var result = text
@@ -3077,24 +3154,155 @@ final class AppModel: ObservableObject {
     func importWireGuard(_ imported: WireGuardImportResult, name: String, createRule: Bool) -> Bool {
         guard canEditDraft, var root = parseDraft()?.objectValue,
               var tunnel = imported.tunnel.objectValue else { return false }
-        let suffix = String(UUID().uuidString.lowercased().prefix(8))
-        let tunnelID = "wg-" + suffix, routeID = "wg-route-" + suffix
+        let tunnelID = uniqueGeneratedID(for: "wireguard_tunnels", in: root)
+        let routeID = uniqueGeneratedID(for: "routes", in: root)
+        let ruleID = uniqueGeneratedID(for: "rules", in: root)
+        let displayName = name.isEmpty ? "WireGuard" : name
         tunnel["id"] = .string(tunnelID)
-        tunnel["name"] = .string(name.isEmpty ? "WireGuard" : name)
+        tunnel["name"] = .string(displayName)
         var tunnels = root["wireguard_tunnels"]?.arrayValue ?? []
         tunnels.append(.object(tunnel)); root["wireguard_tunnels"] = .array(tunnels)
         var routes = root["routes"]?.arrayValue ?? []
-        routes.append(.object(["id":.string(routeID), "enabled":.bool(true), "name":tunnel["name"]!, "kind":.string("wireguard"), "tunnel":.string(tunnelID)]))
+        routes.append(.object([
+            "id": .string(routeID),
+            "enabled": .bool(true),
+            "name": .string(displayName),
+            "kind": .string("wireguard"),
+            "tunnel": .string(tunnelID),
+        ]))
         root["routes"] = .array(routes)
         if createRule {
             var rules = root["rules"]?.arrayValue ?? []
             guard let index = rules.firstIndex(where: { $0.objectValue?["default"]?.boolValue == true }),
                   let dns = rules[index].objectValue?["dns_profile"] else { return false }
-            rules.insert(.object(["id":.string("wg-rule-"+suffix), "enabled":.bool(true), "default":.bool(false), "name":.string((name.isEmpty ? "WireGuard" : name)+" AllowedIPs"), "route":.string(routeID), "dns_profile":dns, "allowed_ips":.bool(true)]), at:index)
+            rules.insert(.object([
+                "id": .string(ruleID),
+                "enabled": .bool(true),
+                "default": .bool(false),
+                "name": .string("\(displayName) AllowedIPs"),
+                "route": .string(routeID),
+                "dns_profile": dns,
+                "allowed_ips": .bool(true),
+            ]), at: index)
             root["rules"] = .array(rules)
         }
-        writeDraft(.object(root), context:"wireguard_tunnels")
+        writeDraft(.object(root), context: "wireguard_tunnels")
         return true
+    }
+
+    func quickRuleUnavailableReason(for connection: LiveConnectionItem, direct: Bool) -> String? {
+        guard canEditDraft else { return "当前操作尚未完成，暂不可修改规则" }
+        guard draftSyntaxError == nil, parseDraft()?.objectValue != nil else {
+            return "当前 JSON 配置格式有误，无法添加规则"
+        }
+        guard quickRuleMatch(for: connection) != nil else {
+            return "该连接缺少可用的目标域名或 IP"
+        }
+        guard draftItems(for: "dns_profiles").contains(where: \.enabled) else {
+            return "请先添加并启用至少一个 DNS Profile"
+        }
+        if direct {
+            guard draftItems(for: "routes").contains(where: { $0.enabled && $0.kind == "direct" }) else {
+                return "未找到已启用的直连路由"
+            }
+        } else {
+            guard draftItems(for: "routes").contains(where: {
+                $0.enabled && ($0.kind == "single" || $0.kind == "wireguard")
+            }) else {
+                return "请先添加并启用至少一条代理或 WireGuard 路由"
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func createQuickRule(for connection: LiveConnectionItem, direct: Bool) -> Bool {
+        if let reason = quickRuleUnavailableReason(for: connection, direct: direct) {
+            message = reason
+            return false
+        }
+        guard let root = parseDraft()?.objectValue,
+              let match = quickRuleMatch(for: connection),
+              let dnsID = draftItems(for: "dns_profiles").first(where: \.enabled)?.identifier else {
+            return false
+        }
+        let routes = draftItems(for: "routes")
+        let routeID: String?
+        if direct {
+            routeID = routes.first(where: { $0.enabled && $0.kind == "direct" })?.identifier
+        } else {
+            routeID = routes.first(where: { $0.enabled && ($0.kind == "single" || $0.kind == "wireguard") })?.identifier
+        }
+        guard let routeID else { return false }
+
+        let ruleID = uniqueGeneratedID(for: "rules", in: root)
+        let ruleObject = SteerUISpec.creationObject(
+            for: "rules",
+            id: ruleID,
+            overrides: [
+                "enabled": .bool(true),
+                "default": .bool(false),
+                "name": .string("\(direct ? "直连" : "代理") \(match.target)"),
+                "dns_profile": .string(dnsID),
+                "route": .string(routeID),
+                match.field: .array([.string(match.expression)]),
+            ]
+        )
+        guard appendDraftItem(to: "rules", object: ruleObject) else { return false }
+        message = "已添加\(direct ? "直连" : "代理")规则「\(match.target)」到工作副本；保存并应用后生效"
+        return true
+    }
+
+    private func quickRuleMatch(for connection: LiveConnectionItem) -> (field: String, expression: String, target: String)? {
+        var host = connection.host
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if host.hasPrefix("[") && host.hasSuffix("]") && host.count > 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        if !host.isEmpty {
+            if let cidr = ipCIDRLiteral(host) {
+                return ("ip_match", cidr, host)
+            }
+            return ("domain_match", "full:\(host)", host)
+        }
+        let ip = connection.destinationIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ip.isEmpty, let cidr = ipCIDRLiteral(ip) {
+            return ("ip_match", cidr, ip)
+        }
+        return nil
+    }
+
+    private func ipCIDRLiteral(_ value: String) -> String? {
+        let stripped = value.split(separator: "%", maxSplits: 1).first.map(String.init) ?? value
+        var ipv4 = in_addr()
+        if stripped.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 {
+            return "\(stripped)/32"
+        }
+        var ipv6 = in6_addr()
+        if stripped.withCString({ inet_pton(AF_INET6, $0, &ipv6) }) == 1 {
+            return "\(stripped)/128"
+        }
+        return nil
+    }
+
+    private func uniqueGeneratedID(for collection: String, in root: [String: JSONValue]? = nil) -> String {
+        let source = root ?? parseDraft()?.objectValue ?? [:]
+        var used = Set<String>()
+        for key in ["main", "bootstrap"] {
+            if let id = source[key]?.objectValue?["id"]?.stringValue { used.insert(id) }
+        }
+        for key in ["nodes", "subscriptions", "routes", "dns_profiles", "local_proxies", "rules", "wireguard_tunnels"] {
+            for item in source[key]?.arrayValue ?? [] {
+                if let id = item.objectValue?["id"]?.stringValue { used.insert(id) }
+            }
+        }
+        for node in subscriptionNodeItems { used.insert(node.identifier) }
+        var candidate = SteerUISpec.generatedID(for: collection)
+        while used.contains(candidate) {
+            candidate = SteerUISpec.generatedID(for: collection)
+        }
+        return candidate
     }
 
     func newDraftItemObject(for key: String) -> [String: JSONValue]? {
@@ -3631,6 +3839,7 @@ final class AppModel: ObservableObject {
         if key == "rules", kind == "default" { return "Default" }
         switch key {
         case "nodes": return "未命名节点"
+        case "wireguard_tunnels": return "未命名隧道"
         case "dns_profiles": return "未命名 DNS Profile"
         case "local_proxies": return "未命名本地代理"
         case "rules": return "未命名规则"

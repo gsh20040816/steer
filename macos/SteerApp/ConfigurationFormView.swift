@@ -69,6 +69,23 @@ struct ConfigurationFormView: View {
             } footer: {
                 Text("探测地址必须使用 HTTPS，且不能包含凭据或 # 片段。")
             }
+
+            Section {
+                TextField(
+                    "默认出站接口",
+                    text: stringBinding("main", "default_interface"),
+                    prompt: Text("留空自动检测（如 en0）")
+                )
+                MultilineStringListEditor(
+                    label: "基础服务直连域名",
+                    text: stringListBinding("main", "infra_domains"),
+                    example: "ntp.aliyun.com"
+                )
+            } header: {
+                Text("出站接口与直连域名")
+            } footer: {
+                Text("默认出站接口留空时将自动检测活跃网卡；基础服务直连域名会强制走直连，用于防止引导 DNS 或订阅域名解析环路。")
+            }
         }
         .formStyle(.grouped)
         .disabled(!model.canEditDraft)
@@ -126,6 +143,23 @@ struct ConfigurationFormView: View {
                 } else {
                     model.setDraftValue(in: section, key: key, value: nil)
                 }
+            }
+        )
+    }
+
+    private func stringListBinding(_ section: String, _ key: String) -> Binding<String> {
+        Binding(
+            get: {
+                let values = model.draftValue(in: section, key: key)?.arrayValue?.compactMap(\.stringValue) ?? []
+                return DraftStringListCodec.text(from: values)
+            },
+            set: { raw in
+                let values = DraftStringListCodec.values(from: raw).map(JSONValue.string)
+                model.setDraftValue(
+                    in: section,
+                    key: key,
+                    value: values.isEmpty ? nil : .array(values)
+                )
             }
         )
     }

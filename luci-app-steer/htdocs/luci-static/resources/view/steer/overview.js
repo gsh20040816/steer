@@ -87,17 +87,26 @@ return view.extend({
 		// Map raw UCI + subscription node/tunnel IDs to human-readable display names
 		const nameById = {};
 		(uci.sections('steer', 'node') || []).forEach((n) => {
-			nameById[n['.name']] = n.name || n['.name'];
+			nameById[n['.name']] = n.name || _('Unnamed');
 		});
 		(subNodesResp?.subscriptions || []).forEach((sub) => {
 			(sub.nodes || []).forEach((n) => {
-				if (n.id) nameById[n.id] = n.name || n.id;
+				if (n.id) nameById[n.id] = n.name || _('Unnamed');
 			});
 		});
 		(uci.sections('steer', 'wireguard_tunnel') || []).forEach((w) => {
-			nameById[w['.name']] = w.name || w.interface || w['.name'];
+			nameById[w['.name']] = w.name || w.interface || _('Unnamed');
 		});
-		const labelFor = (id) => nameById[id] || id;
+		const labelFor = (id) => nameById[id] || _('Missing node');
+		const routeKindLabel = (kind) => {
+			switch (kind) {
+			case 'direct': return _('Direct');
+			case 'block': return _('Reject');
+			case 'single': return steer.uiSpecLabel('Single node');
+			case 'wireguard': return steer.uiSpecLabel('WireGuard');
+			default: return _('Route');
+			}
+		};
 
 		const active = overviewState?.active || {};
 		const enabled = uci.get('steer', 'main', 'enabled') === '1';
@@ -152,8 +161,8 @@ return view.extend({
 
 		const routes = uci.sections('steer', 'route') || [];
 		const routeRows = routes.map((r) => {
-			const name = r.name || r['.name'];
 			const kind = r.kind || 'single';
+			const name = r.name || (kind === 'direct' ? _('Direct') : (kind === 'block' ? _('Reject') : _('Unnamed')));
 			let target = '—';
 			if (kind === 'direct') target = _('Direct');
 			else if (kind === 'block') target = _('Reject');
@@ -165,7 +174,7 @@ return view.extend({
 			return E('div', { 'class': 'steer-route-row' }, [
 				E('div', {}, [
 					E('div', { 'style': 'font-weight:500;' }, name),
-					E('div', { 'class': 'steer-subtle steer-mono' }, `${kind}${udp ? ' · ' + udp : ''}`)
+					E('div', { 'class': 'steer-subtle steer-mono' }, `${routeKindLabel(kind)}${udp ? ' · ' + udp : ''}`)
 				]),
 				E('div', { 'class': 'steer-btn-group' }, [
 					E('span', { 'class': 'steer-pill ' + (kind === 'direct' ? 'is-ok' : 'is-accent') }, target),

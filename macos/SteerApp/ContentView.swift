@@ -120,6 +120,23 @@ struct ContentView: View {
     }
 }
 
+private struct GlassSurfaceModifier: ViewModifier {
+    var cornerRadius: CGFloat = 14
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            content
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(.separator.opacity(0.6), lineWidth: 0.5)
+                )
+        }
+    }
+}
+
 private struct PendingChangesBar: View {
     @ObservedObject var model: AppModel
 
@@ -131,34 +148,33 @@ private struct PendingChangesBar: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 12) {
-                Image(systemName: (model.draftSyntaxError != nil || model.validation?.ok == false) ? "exclamationmark.triangle.fill" : "circle.inset.filled")
-                    .foregroundStyle((model.draftSyntaxError != nil || model.validation?.ok == false) ? .orange : .accentColor)
-                Text(summary)
-                    .font(.callout)
-                Spacer()
-                Button("校验") { model.validate() }
-                    .disabled(model.isBusy || model.draftSyntaxError != nil)
-                if model.canSaveDraft {
-                    Button("仅保存") { model.saveDraft() }
-                        .disabled(model.isBusy)
-                }
-                if model.canSaveAndApplyDraft {
-                    Button("保存并应用") { model.saveAndApplyDraft() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.isBusy)
-                } else if model.canApplySaved {
-                    Button("立即应用") { model.applySaved() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.isBusy)
-                }
+        HStack(spacing: 12) {
+            Image(systemName: (model.draftSyntaxError != nil || model.validation?.ok == false) ? "exclamationmark.triangle.fill" : "circle.inset.filled")
+                .foregroundStyle((model.draftSyntaxError != nil || model.validation?.ok == false) ? .orange : .accentColor)
+            Text(summary)
+                .font(.callout)
+            Spacer()
+            Button("校验") { model.validate() }
+                .disabled(model.isBusy || model.draftSyntaxError != nil)
+            if model.canSaveDraft {
+                Button("仅保存") { model.saveDraft() }
+                    .disabled(model.isBusy)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.regularMaterial)
+            if model.canSaveAndApplyDraft {
+                Button("保存并应用") { model.saveAndApplyDraft() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isBusy)
+            } else if model.canApplySaved {
+                Button("立即应用") { model.applySaved() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isBusy)
+            }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .modifier(GlassSurfaceModifier(cornerRadius: 14))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
     }
 }
 
@@ -400,9 +416,7 @@ struct OverviewView: View {
         }
         .onAppear {
             monitor.start()
-            if model.hasInitializedDraft, model.validation == nil, model.draftSyntaxError == nil, !model.isBusy {
-                model.validate()
-            }
+            model.validateCleanInitialDraftIfNeeded()
         }
     }
 
@@ -484,14 +498,6 @@ struct ConfigurationView: View {
             HStack(spacing: 10) {
                 Label("原始 JSON 配置", systemImage: "doc.plaintext")
                     .font(.headline)
-                if model.isDirty {
-                    Text("已修改")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(.orange.opacity(0.16), in: Capsule())
-                        .foregroundStyle(.orange)
-                }
                 Spacer()
                 Button("重新载入") { model.loadDraft() }
                     .disabled(model.isBusy)
@@ -553,7 +559,7 @@ private struct SubscriptionStaleList: View {
             HStack {
                 Label("已失效节点", systemImage: "clock.badge.exclamationmark")
                     .font(.headline)
-                Text(status.name ?? status.id)
+                Text(status.name?.isEmpty == false ? status.name! : "未命名订阅")
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text("\(status.stale.count) 项")
@@ -623,7 +629,7 @@ private struct DefaultRuleCard: View {
             Text(detail)
                 .font(.callout.monospaced())
                 .foregroundStyle(.secondary)
-            Text("第 \(item.index + 1) 条 · 只能修改显示名称、DNS Profile 与路由")
+            Text("只能修改显示名称、DNS Profile 与路由")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -670,6 +676,7 @@ struct DraftCollectionView: View {
     @State private var actionError = ""
     @State private var blockedReferences: [UIObjectReference] = []
     @State private var nodeImportPresented = false
+    @State private var wireGuardImportPresented = false
     @State private var nodeExportTarget: DraftItem?
     @State private var selectedNodeGroup = "_manual"
     @State private var nodeSortMode = "default"
@@ -742,20 +749,14 @@ struct DraftCollectionView: View {
                 Spacer()
                 if isSubscriptionNodeGroup {
                     subscriptionNodeHeaderActions
-                } else {
-                    Button { editSelected() } label: {
-                        Label("编辑", systemImage: "square.and.pencil")
+                }
+                if descriptor.key == "wireguard_tunnels" {
+                    Button {
+                        wireGuardImportPresented = true
+                    } label: {
+                        Label("导入 .conf", systemImage: "square.and.arrow.down")
                     }
-                    .disabled(model.isBusy || model.draftSyntaxError != nil
-                              || selectedItem == nil || selectedItem?.subscriptionOwned == true)
-                    Button { moveSelected(offset: -1) } label: {
-                        Label("上移", systemImage: "arrow.up")
-                    }
-                    .disabled(model.isBusy || model.draftSyntaxError != nil || !canMoveSelected(offset: -1))
-                    Button { moveSelected(offset: 1) } label: {
-                        Label("下移", systemImage: "arrow.down")
-                    }
-                    .disabled(model.isBusy || model.draftSyntaxError != nil || !canMoveSelected(offset: 1))
+                    .disabled(!model.canEditDraft || model.draftSyntaxError != nil)
                 }
                 if descriptor.key == "nodes" {
                     Button {
@@ -791,6 +792,11 @@ struct DraftCollectionView: View {
                 .disabled(model.isBusy || model.draftSyntaxError != nil)
             }
 
+            if descriptor.key == "wireguard_tunnels" {
+                Label("出站通过路由与规则选择；远端只能访问明确开放的本机服务。", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if descriptor.key == "rules", model.draftItems(for:"wireguard_tunnels").contains(where: \.enabled) {
                 Text("已启用 WireGuard：私网直连兜底位于下列普通规则之后、Default 之前；WG 入站由隧道的远端访问规则独立控制。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -823,7 +829,7 @@ struct DraftCollectionView: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .lineLimit(4)
-                        Text("请先在高级配置页面修复后再继续。")
+                        Text("请先在“网络与设置 → 原始 JSON”中修复后再继续。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -878,6 +884,10 @@ struct DraftCollectionView: View {
                 }
             }
 
+            if descriptor.key == "wireguard_tunnels", !model.runtime.wireguard.isEmpty {
+                WireGuardPeerStatusCard(model: model)
+            }
+
             if descriptor.key == "subscriptions", let selectedItem,
                let status = model.subscriptionStatus(selectedItem.identifier), !status.stale.isEmpty {
                 SubscriptionStaleList(model: model, status: status)
@@ -893,32 +903,33 @@ struct DraftCollectionView: View {
                 }
             }
 
-            HStack {
-                if !actionError.isEmpty {
-                    Label(actionError, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                } else if descriptor.key == "nodes", !model.subscriptionNodeError.isEmpty {
-                    Label(model.subscriptionNodeError, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                } else if descriptor.key == "rules" {
-                    Label("从上到下严格匹配；Default 必须位于最后。", systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
-                } else if isSubscriptionNodeGroup {
-                    Label(SteerUISpec.subscriptionNodeMessage("read_only_note"), systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
+            if hasFooterMessage {
+                HStack {
+                    if !actionError.isEmpty {
+                        Label(actionError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                    } else if descriptor.key == "nodes", !model.subscriptionNodeError.isEmpty {
+                        Label(model.subscriptionNodeError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                    } else if descriptor.key == "rules" {
+                        Label("从上到下严格匹配；Default 必须位于最后。", systemImage: "info.circle")
+                            .foregroundStyle(.secondary)
+                    } else if isSubscriptionNodeGroup {
+                        Label(SteerUISpec.subscriptionNodeMessage("read_only_note"), systemImage: "info.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
-                Spacer()
-                if model.isDirty {
-                    Label("工作副本已修改", systemImage: "circle.fill")
-                        .foregroundStyle(.orange)
-                }
+                .font(.caption)
             }
-            .font(.caption)
             if !blockedReferences.isEmpty {
                 HStack(spacing: 8) {
                     Text("先修改引用：").foregroundStyle(.secondary)
                     ForEach(blockedReferences, id: \.sourceID) { reference in
-                        Button(reference.sourceLabel) {
+                        let label = model.draftItems(for: reference.sourceCollection)
+                            .first(where: { $0.identifier == reference.sourceID })?.title
+                            ?? reference.sourceLabel
+                        Button(label) {
                             model.focusValidationIssue(ValidationIssue(
                                 code: "STILL_REFERENCED", objectType: reference.sourceObjectType,
                                 objectID: reference.sourceID, option: reference.field,
@@ -937,6 +948,9 @@ struct DraftCollectionView: View {
         }
         .sheet(isPresented: $nodeImportPresented) {
             NodeImportSheet(model: model)
+        }
+        .sheet(isPresented: $wireGuardImportPresented) {
+            WireGuardImportSheet(model: model)
         }
         .sheet(item: $nodeExportTarget) { item in
             NodeExportSheet(model: model, item: item)
@@ -1001,18 +1015,46 @@ struct DraftCollectionView: View {
         .listStyle(.inset(alternatesRowBackgrounds: true))
     }
 
-    private var nodeListHeader: some View {
-        HStack(spacing: 10) {
-            headerLabel("状态", width: 48)
-            headerLabel("名称", width: 130, alignment: .leading)
-            headerLabel("类型", width: 76, alignment: .leading)
-            nodeSortHeader("连接测速", mode: "connect", width: 140)
-            nodeSortHeader("下载测速", mode: "download", width: 140)
-            headerLabel("操作", width: 100, alignment: .leading)
-            headerLabel("详情", alignment: .leading)
-            headerLabel("顺序", width: 62)
+    private var hasFooterMessage: Bool {
+        !actionError.isEmpty
+            || (descriptor.key == "nodes" && !model.subscriptionNodeError.isEmpty)
+            || descriptor.key == "rules"
+            || isSubscriptionNodeGroup
+    }
+
+    private var nodeStatusWidth: CGFloat { 44 }
+    private var nodeNameWidth: CGFloat { 128 }
+    private var nodeKindWidth: CGFloat { 96 }
+    private var nodeProbeWidth: CGFloat { 136 }
+    private var nodeActionsWidth: CGFloat { 76 }
+    private var nodeOrderWidth: CGFloat { 58 }
+
+    private var standardStatusWidth: CGFloat { 44 }
+    private var standardNameWidth: CGFloat { 172 }
+    private var standardKindWidth: CGFloat { 96 }
+    private var standardOrderWidth: CGFloat { 58 }
+    private var standardActionsWidth: CGFloat {
+        switch descriptor.key {
+        case "routes": return 148
+        case "subscriptions": return 76
+        default: return 56
         }
-        .padding(.horizontal, 10)
+    }
+
+    private var nodeListHeader: some View {
+        HStack(spacing: 8) {
+            headerLabel("状态", width: nodeStatusWidth)
+            headerLabel("名称", width: nodeNameWidth, alignment: .leading)
+            headerLabel("类型", width: nodeKindWidth, alignment: .leading)
+            nodeSortHeader("连接测速", mode: "connect", width: nodeProbeWidth)
+            nodeSortHeader("下载测速", mode: "download", width: nodeProbeWidth)
+            headerLabel("操作", width: nodeActionsWidth, alignment: .leading)
+            headerLabel("详情", alignment: .leading)
+            if !isSubscriptionNodeGroup {
+                nodeOrderHeader(width: nodeOrderWidth)
+            }
+        }
+        .padding(.horizontal, 16)
         .padding(.vertical, 7)
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1020,14 +1062,16 @@ struct DraftCollectionView: View {
 
     private var standardListHeader: some View {
         HStack(spacing: 10) {
-            headerLabel("状态", width: 48)
-            headerLabel("名称", width: 180, alignment: .leading)
-            headerLabel("类型", width: 90, alignment: .leading)
-            headerLabel("操作", width: 200, alignment: .leading)
+            headerLabel("状态", width: standardStatusWidth)
+            headerLabel("名称", width: standardNameWidth, alignment: .leading)
+            headerLabel("类型", width: standardKindWidth, alignment: .leading)
+            headerLabel("操作", width: standardActionsWidth, alignment: .leading)
             headerLabel("详情", alignment: .leading)
-            headerLabel(descriptor.ordered ? "顺序" : "", width: 62)
+            if descriptor.ordered {
+                headerLabel("顺序", width: standardOrderWidth)
+            }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 16)
         .padding(.vertical, 7)
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1039,6 +1083,7 @@ struct DraftCollectionView: View {
         alignment: Alignment = .center
     ) -> some View {
         Text(label)
+            .lineLimit(1)
             .frame(width: width, alignment: alignment)
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: alignment)
     }
@@ -1053,33 +1098,56 @@ struct DraftCollectionView: View {
                     Image(systemName: nodeSortWorstFirst ? "arrow.down" : "arrow.up")
                 }
             }
-            .frame(width: width)
+            .frame(width: width, alignment: .leading)
         }
         .buttonStyle(.plain)
     }
 
+    private func nodeOrderHeader(width: CGFloat) -> some View {
+        Button {
+            nodeSortMode = "default"
+            nodeSortWorstFirst = false
+        } label: {
+            HStack(spacing: 3) {
+                Text("顺序")
+                if nodeSortMode != "default" {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.caption2)
+                }
+            }
+            .frame(width: width, alignment: .center)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(nodeSortMode != "default" ? Color.accentColor : Color.secondary)
+        .help(nodeSortMode != "default" ? "点击恢复工作副本默认顺序" : "工作副本顺序")
+    }
+
     private func nodeListRow(_ item: DraftItem) -> some View {
-        HStack(spacing: 10) {
-            statusCell(item).frame(width: 48)
-            nameCell(item).frame(width: 130, alignment: .leading)
-            Text(kindLabel(item)).font(.caption.weight(.medium)).frame(width: 76, alignment: .leading)
-            nodeProbeCell(item, download: false).frame(width: 140, alignment: .leading)
-            nodeProbeCell(item, download: true).frame(width: 140, alignment: .leading)
-            collectionActions(item).frame(width: 100, alignment: .leading)
+        HStack(spacing: 8) {
+            statusCell(item).frame(width: nodeStatusWidth)
+            nameCell(item).frame(width: nodeNameWidth, alignment: .leading)
+            kindCell(item).frame(width: nodeKindWidth, alignment: .leading)
+            nodeProbeCell(item, download: false).frame(width: nodeProbeWidth, alignment: .leading)
+            nodeProbeCell(item, download: true).frame(width: nodeProbeWidth, alignment: .leading)
+            collectionActions(item).frame(width: nodeActionsWidth, alignment: .leading)
             detailCell(item).frame(maxWidth: .infinity, alignment: .leading)
-            orderingCell(item).frame(width: 62)
+            if !isSubscriptionNodeGroup {
+                orderingCell(item).frame(width: nodeOrderWidth)
+            }
         }
         .padding(.vertical, 3)
     }
 
     private func standardListRow(_ item: DraftItem) -> some View {
         HStack(spacing: 10) {
-            statusCell(item).frame(width: 48)
-            nameCell(item).frame(width: 180, alignment: .leading)
-            Text(kindLabel(item)).font(.caption.weight(.medium)).frame(width: 90, alignment: .leading)
-            collectionActions(item).frame(width: 200, alignment: .leading)
+            statusCell(item).frame(width: standardStatusWidth)
+            nameCell(item).frame(width: standardNameWidth, alignment: .leading)
+            kindCell(item).frame(width: standardKindWidth, alignment: .leading)
+            collectionActions(item).frame(width: standardActionsWidth, alignment: .leading)
             detailCell(item).frame(maxWidth: .infinity, alignment: .leading)
-            orderingCell(item).frame(width: 62)
+            if descriptor.ordered {
+                orderingCell(item).frame(width: standardOrderWidth)
+            }
         }
         .padding(.vertical, 3)
     }
@@ -1101,15 +1169,6 @@ struct DraftCollectionView: View {
         guard orderingEnabled, isMovable(item),
               let position = movableItems.firstIndex(where: { $0.id == item.id }) else { return false }
         return movableItems.indices.contains(position + offset)
-    }
-
-    private func canMoveSelected(offset: Int) -> Bool {
-        selectedItem.map { canMove($0, offset: offset) } ?? false
-    }
-
-    private func moveSelected(offset: Int) {
-        guard let selectedItem else { return }
-        move(selectedItem, offset: offset)
     }
 
     private func move(_ item: DraftItem, offset: Int) {
@@ -1195,7 +1254,7 @@ struct DraftCollectionView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .frame(width: 680)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .modifier(GlassSurfaceModifier(cornerRadius: 10))
     }
 
     private func previewListDrag(over targetID: DraftItem.ID) {
@@ -1241,11 +1300,6 @@ struct DraftCollectionView: View {
             key: descriptor.key, index: nil, title: descriptor.addLabel,
             object: object
         )
-    }
-
-    private func editSelected() {
-        guard let selectedItem else { return }
-        edit(selectedItem)
     }
 
     private func enableActionLabel(_ item: DraftItem) -> String {
@@ -1368,7 +1422,11 @@ struct DraftCollectionView: View {
         selection = item.id
         guard !item.subscriptionOwned,
               let object = model.draftItemObject(for: descriptor.key, at: item.index) else {
-            actionError = "已定位只读对象 \(item.title) / \(issue.option ?? "")"
+            if let option = issue.option, !option.isEmpty {
+                actionError = "已定位只读对象「\(item.title)」· \(localizedFieldOptionLabel(option))"
+            } else {
+                actionError = "已定位只读对象「\(item.title)」"
+            }
             return
         }
         editorTarget = DraftEditorTarget(
@@ -1426,19 +1484,29 @@ struct DraftCollectionView: View {
 
     private func nameCell(_ item: DraftItem) -> AnyView {
         AnyView(
-            HStack {
-                HStack(spacing: 6) {
-                    Text(item.title).fontWeight(.medium)
-                    if descriptor.key == "nodes", item.pinnedStale {
-                        Label(SteerUISpec.subscriptionNodeMessage("stale_marker"), systemImage: "pin.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .help("原订阅中已不再包含此节点；因仍在使用而暂时保留")
-                    }
+            HStack(spacing: 6) {
+                Text(item.title)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if descriptor.key == "nodes", item.pinnedStale {
+                    Label(SteerUISpec.subscriptionNodeMessage("stale_marker"), systemImage: "pin.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .help("原订阅中已不再包含此节点；因仍在使用而暂时保留")
                 }
                 Spacer(minLength: 0)
             }
         )
+    }
+
+    private func kindCell(_ item: DraftItem) -> some View {
+        Text(kindLabel(item))
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     private func detailCell(_ item: DraftItem) -> AnyView {
@@ -1465,11 +1533,17 @@ struct DraftCollectionView: View {
         let movable = orderingEnabled && isMovable(item)
         let help = movable ? "拖动或使用上移/下移调整工作副本顺序" : orderingRestriction(item)
         let handle = HStack(spacing: 7) {
-            Text(item.index + 1, format: .number)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+            if orderingEnabled {
+                Text(item.index + 1, format: .number)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("—")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
             Image(systemName: movable ? "line.3.horizontal" : "pin.fill")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(orderingEnabled ? .secondary : .tertiary)
         }
             .frame(maxWidth: .infinity, minHeight: 32)
             .contentShape(Rectangle())
@@ -1557,7 +1631,8 @@ struct DraftCollectionView: View {
                          ? String(presentation.text.dropFirst(prefix.count))
                          : presentation.text)
                         .font(.caption2.monospaced())
-                        .lineLimit(2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .foregroundStyle(
                             presentation.stale ? Color.orange : (presentation.ok ? Color.green : Color.red)
                         )
@@ -1784,7 +1859,50 @@ struct DiagnosticsView: View {
         case "INVALID_DURATION": return "\(SteerUISpec.nodeFieldLabel("hop_interval"))必须是大于零的时长"
         case "INVALID_UPDATE_INTERVAL": return "更新间隔必须是大于零的时长"
         case "DNS_PROJECTION_EMPTY": return "该规则仅含连接阶段条件，不影响 DNS 上游选择"
-        default: return SteerUISpec.subscriptionNodeValidationIssueText(code: issue.code) ?? issue.message
+        case "DNS_REJECT_PROJECTION_SKIPPED": return "DNS 无法评估连接阶段条件，DNS 查询将继续匹配后续规则"
+        case "INSECURE_TLS": return "TLS 证书验证已关闭"
+        case "SUBSCRIPTION_NODE_STALE": return "订阅已不再提供此节点，请尽快修改引用该节点的路由"
+        case "PORT_COLLISION": return "监听地址与另一个已启用的本地入口冲突"
+        case "INVALID_LISTEN_ADDRESS": return "监听地址必须是 IPv4 或 IPv6 地址，不能填写域名"
+        case "INCOMPLETE_LOCAL_PROXY_AUTH": return "用户名和密码必须同时设置或同时留空"
+        case "DEFAULT_COUNT": return "必须有且仅有一条已启用的 Default 规则"
+        case "DIRECT_ROUTE_COUNT": return "必须有且仅有一条已启用的直连（Direct）路由"
+        case "RULE_AFTER_DEFAULT": return "已启用的规则不能位于 Default 规则之后"
+        case "DEFAULT_HAS_MATCH": return "Default 规则不能设置匹配条件"
+        case "EMPTY_MATCH": return "普通规则必须至少设置一个匹配条件"
+        case "BOOTSTRAP_NOT_IP": return "Bootstrap DNS 服务器必须填写 IP 地址"
+        case "INVALID_DOMAIN_STRATEGY": return "域名解析策略无效"
+        case "INVALID_INTERFACE": return "默认出站接口名称无效"
+        case "INVALID_INFRA_DOMAIN": return "基础服务直连域名格式无效"
+        case "INVALID_CACHE_CAPACITY": return "DNS 缓存容量必须在 1,024 到 10,000,000 之间"
+        case "INVALID_PORT": return "端口号必须在 1 到 65535 之间"
+        case "INVALID_PROBE_URL": return "探测地址必须是有效的 HTTPS URL，且不能包含凭据或 # 片段"
+        case "INVALID_SUBSCRIPTION_URL": return "订阅地址必须是有效的 HTTP 或 HTTPS URL"
+        case "INVALID_DOMAIN_MATCH": return "域名匹配表达式格式无效"
+        case "INVALID_IP_CIDR": return "IP 或 CIDR 格式无效"
+        case "INVALID_GEO_CATEGORY": return "Geo 规则分类不存在或格式无效"
+        case "PLATFORM_UNSUPPORTED_SOURCE_MAC": return "当前平台不支持源 MAC 地址匹配"
+        case "PLATFORM_UNSUPPORTED_WIREGUARD": return "当前平台不支持托管 WireGuard 隧道"
+        case "GLOBAL_DUPLICATE_ID", "INVALID_ID": return "配置标识冲突或格式无效"
+        case "AMBIGUOUS_ROUTE_NODES", "DUPLICATE_ROUTE_NODE": return "路由中的节点配置冲突或重复"
+        case "INCOMPLETE_REALITY": return "REALITY 配置缺少必填参数"
+        default:
+            if let shared = SteerUISpec.subscriptionNodeValidationIssueText(code: issue.code) {
+                return shared
+            }
+            if issue.code == "REQUIRED" || issue.code.hasPrefix("REQUIRED_") || issue.code.hasPrefix("INCOMPLETE_") {
+                return "必填配置缺失或不完整"
+            }
+            if issue.code.hasPrefix("INVALID_") {
+                return "字段格式或取值无效"
+            }
+            if issue.code.hasPrefix("UNSUPPORTED_") {
+                return "当前配置使用了不支持的选项"
+            }
+            if issue.code.hasPrefix("UNEXPECTED_") {
+                return "当前类型不支持该字段"
+            }
+            return "配置项校验未通过"
         }
     }
 

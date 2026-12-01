@@ -20,32 +20,6 @@ struct LiveConnectionItem: Identifiable, Hashable {
         let base = host.isEmpty ? destinationIP : host
         return destinationPort.isEmpty ? base : "\(base):\(destinationPort)"
     }
-
-    var chainsDisplay: String {
-        chains.map { raw in
-            if let range = raw.range(of: "-node-"), raw.hasPrefix("steer-route-") {
-                return String(raw[range.upperBound...])
-            }
-            var t = raw
-                .replacingOccurrences(of: "steer-route-", with: "")
-                .replacingOccurrences(of: "steer-node-", with: "")
-                .replacingOccurrences(of: "steer-wg-", with: "")
-                .replacingOccurrences(of: "steer-local-", with: "")
-            if t.hasSuffix("-udp") {
-                t = String(t.dropLast(4)) + " (UDP)"
-            }
-            return t
-        }.joined(separator: " → ")
-    }
-
-    var ruleDisplay: String {
-        let raw = "\(rule) \(rulePayload)".trimmingCharacters(in: .whitespaces)
-        return raw
-            .replacingOccurrences(of: "steer-geosite-", with: "geosite:")
-            .replacingOccurrences(of: "steer-geoip-", with: "geoip:")
-            .replacingOccurrences(of: "steer-route-", with: "")
-            .replacingOccurrences(of: "steer-node-", with: "")
-    }
 }
 
 @MainActor
@@ -84,15 +58,24 @@ final class TelemetryMonitor: ObservableObject {
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                    self.available = false
+                    self.resetUnavailableState()
                     return
                 }
                 let decoded = try JSONDecoder().decode(ClashConnectionsPayload.self, from: data)
                 self.apply(decoded)
             } catch {
-                self.available = false
+                self.resetUnavailableState()
             }
         }
+    }
+
+    func resetUnavailableState() {
+        available = false
+        downRateBps = 0
+        upRateBps = 0
+        connections = []
+        prevDown = nil
+        prevUp = nil
     }
 
     func closeConnection(id: String?) {
@@ -242,7 +225,7 @@ struct TelemetryOverviewCard: View {
                 Divider().frame(height: 28)
                 statCell(title: "活跃连接", value: "\(monitor.connections.count) 条")
                 Spacer()
-                Text(monitor.available ? "Clash API 已连接" : "等待 sing-box 遥测")
+                Text(monitor.available ? "实时遥测已连接" : "等待本地服务遥测")
                     .font(.caption)
                     .foregroundStyle(monitor.available ? .green : .secondary)
             }
@@ -304,40 +287,58 @@ struct LiveConnectionsView: View {
             Divider()
 
             HSplitView {
-                List(filtered, selection: $selectedID) { conn in
+                VStack(spacing: 0) {
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(conn.targetDisplay)
-                                .font(.callout.weight(.medium).monospaced())
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Text("\(conn.sourceIP) · \(formattedRule(conn))")
-                                .font(.caption)
+                        Text("目标与命中规则")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("协议")
+                            .frame(width: 38, alignment: .center)
+                        Text("出口链路")
+                            .frame(width: 150, alignment: .trailing)
+                        Text("下行流量")
+                            .frame(width: 82, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    Divider()
+
+                    List(filtered, selection: $selectedID) { conn in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(conn.targetDisplay)
+                                    .font(.callout.weight(.medium).monospaced())
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text("\(conn.sourceIP) · \(formattedRule(conn))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(conn.network)
+                                .font(.caption2.monospaced())
+                                .frame(width: 38, alignment: .center)
+                                .padding(.vertical, 2)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                            Text(formattedChains(conn))
+                                .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+                                .frame(width: 150, alignment: .trailing)
+                            Text("↓ \(formatSteerBytes(conn.download))")
+                                .font(.caption.monospacedDigit())
+                                .lineLimit(1)
+                                .frame(width: 82, alignment: .trailing)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(conn.network)
-                            .font(.caption2.monospaced())
-                            .frame(width: 38, alignment: .center)
-                            .padding(.vertical, 2)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                        Text(formattedChains(conn))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(width: 150, alignment: .trailing)
-                        Text("↓ \(formatSteerBytes(conn.download))")
-                            .font(.caption.monospacedDigit())
-                            .lineLimit(1)
-                            .frame(width: 82, alignment: .trailing)
+                        .padding(.vertical, 2)
+                        .tag(conn.id)
                     }
-                    .padding(.vertical, 2)
-                    .tag(conn.id)
+                    .listStyle(.inset)
                 }
-                .listStyle(.inset)
                 .frame(minWidth: 480)
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -351,19 +352,36 @@ struct LiveConnectionsView: View {
                         detailRow("出口链路", formattedChains(c))
                         detailRow("下载 / 上传", "\(formatSteerBytes(c.download)) / \(formatSteerBytes(c.upload))")
                         Spacer()
+                        let directReason = model.quickRuleUnavailableReason(for: c, direct: true)
+                        let proxyReason = model.quickRuleUnavailableReason(for: c, direct: false)
+                        HStack(spacing: 8) {
+                            Button("设为直连规则") {
+                                _ = model.createQuickRule(for: c, direct: true)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .disabled(directReason != nil)
+                            .help(directReason ?? "在默认规则前插入一条直连规则")
+
+                            Button("设为代理规则") {
+                                _ = model.createQuickRule(for: c, direct: false)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .disabled(proxyReason != nil)
+                            .help(proxyReason ?? "在默认规则前插入一条代理规则")
+                        }
                         Button("断开此连接", role: .destructive) {
                             monitor.closeConnection(id: c.id)
                         }
                         .frame(maxWidth: .infinity)
                     } else {
-                        Text(monitor.available ? "暂无活跃连接" : "未检测到活跃的 sing-box 遥测接口 (127.0.0.1:9099)")
+                        Text(monitor.available ? "暂无活跃连接" : "等待本地服务遥测")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .padding(16)
-                .frame(minWidth: 240, maxWidth: 320)
+                .frame(minWidth: 260, maxWidth: 340)
             }
         }
         .onAppear { monitor.start() }
@@ -373,7 +391,10 @@ struct LiveConnectionsView: View {
         HStack(alignment: .top) {
             Text(k).font(.caption).foregroundStyle(.secondary)
             Spacer()
-            Text(v).font(.caption.monospaced()).multilineTextAlignment(.trailing)
+            Text(v)
+                .font(.caption.monospaced())
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
         }
     }
 }

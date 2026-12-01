@@ -104,8 +104,8 @@ struct DraftItemEditor: View {
                     Text(target.title)
                         .font(.title2.weight(.semibold))
                     if let option = target.focusOption, !option.isEmpty {
-                        Label("已定位字段：\(option)", systemImage: "scope")
-                            .font(.caption.monospaced())
+                        Label("已定位字段：\(localizedFieldOptionLabel(option))", systemImage: "scope")
+                            .font(.caption)
                             .foregroundStyle(.orange)
                     }
                 }
@@ -449,11 +449,11 @@ private struct SharedNodeDraftForm: View {
             TextField(label, value: nodeIntBinding(field), format: .number)
         case "select":
             Picker(label, selection: nodeStringBinding(field)) {
-                ForEach(field.options) { option in Text(option.displayLabel).tag(option.value) }
+                ForEach(field.options) { option in Text(localizedOptionLabel(option)).tag(option.value) }
             }
         case "select-integer":
             Picker(label, selection: nodeIntBinding(field)) {
-                ForEach(field.options) { option in Text(option.displayLabel).tag(Int(option.value) ?? 0) }
+                ForEach(field.options) { option in Text(localizedOptionLabel(option)).tag(Int(option.value) ?? 0) }
             }
         case "string-list":
             MultilineStringListEditor(
@@ -493,21 +493,17 @@ private struct SharedNodeDraftForm: View {
     }
 
     private func localizedLabel(_ field: UIFieldSpec) -> String {
-        let labels = [
-            "enabled": "启用节点", "name": "名称", "server": "服务器", "server_port": "服务器端口",
-            "username": "用户名", "password": "密码", "method": "加密方法", "plugin": "插件", "plugin_options": "插件参数",
-            "security": "Security", "alter_id": "Alter ID", "network": "Network", "packet_encoding": "Packet encoding",
-            "flow": "Flow", "transport": "传输类型", "transport_path": "路径", "transport_host": "Host",
-            "service_name": "Service name", "server_ports": "端口范围", "obfs_type": "混淆",
-            "obfs_password": "混淆密码", "up_mbps": "上传 Mbps", "down_mbps": "下载 Mbps", "version": "版本",
-            "congestion_control": "拥塞控制", "udp_relay_mode": "UDP relay", "udp_over_stream": "UDP over stream",
-            "zero_rtt_handshake": "Zero-RTT handshake", "heartbeat": "Heartbeat", "quic_congestion_control": "QUIC congestion control",
-            "insecure_concurrency": "Insecure concurrency", "private_key": "Private key", "host_key": "Host key",
-            "host_key_algorithms": "Host key algorithms", "executable_path": "可执行文件", "extra_args": "额外参数",
-            "data_directory": "数据目录", "tls_server_name": "TLS 服务器名", "alpn": "ALPN", "utls_fingerprint": "uTLS 指纹",
-            "insecure": "跳过证书验证", "reality_public_key": "REALITY Public key", "reality_short_id": "REALITY Short ID",
-        ]
-        return field.zhCN ?? labels[field.key] ?? field.label
+        field.zhCN ?? localizedFieldOptionLabel(field.key, fallback: field.label)
+    }
+
+    private func localizedOptionLabel(_ option: UIChoice) -> String {
+        if let zhCN = option.zhCN, !zhCN.isEmpty { return zhCN }
+        switch option.label {
+        case "Default": return "默认"
+        case "None": return "无"
+        case "System default": return "系统默认"
+        default: return option.label
+        }
     }
 
     private func nodeStringBinding(_ field: UIFieldSpec) -> Binding<String> {
@@ -559,16 +555,21 @@ private struct RouteDraftForm: View {
 
     private func nodeLabel(_ identifier: String) -> String {
         guard let item = model.nodeItems.first(where: { $0.identifier == identifier }) else {
-            return identifier
+            return "未知节点"
         }
         return model.draftReferenceLabel(item, in: "nodes")
     }
 
     private func detourLabel(_ identifier: String) -> String {
         guard let item = model.draftItems(for: "routes").first(where: { $0.identifier == identifier }) else {
-            return identifier
+            return "未知路由"
         }
         return model.draftReferenceLabel(item, in: "routes")
+    }
+
+    private var selectedTunnelID: String { draftString(object, "tunnel") }
+    private var enabledTunnels: [DraftItem] {
+        model.draftItems(for: "wireguard_tunnels").filter(\.enabled)
     }
 
     var body: some View {
@@ -598,10 +599,18 @@ private struct RouteDraftForm: View {
         }
         if kind == "wireguard" {
             Section("WireGuard 出口") {
-                Picker("隧道",selection:stringBinding($object,"tunnel",required:true)) {
+                Picker("隧道", selection: stringBinding($object, "tunnel", required: true)) {
                     Text("请选择隧道").tag("")
-                    ForEach(model.draftItems(for:"wireguard_tunnels").filter(\.enabled)) { item in
+                    ForEach(enabledTunnels) { item in
                         Text(item.title).tag(item.identifier)
+                    }
+                    if !selectedTunnelID.isEmpty,
+                       !enabledTunnels.contains(where: { $0.identifier == selectedTunnelID }) {
+                        let missingLabel = model.draftItems(for: "wireguard_tunnels")
+                            .first(where: { $0.identifier == selectedTunnelID })?.title ?? "未知隧道"
+                        Text("\(missingLabel) · 不可用")
+                            .foregroundStyle(.red)
+                            .tag(selectedTunnelID)
                     }
                 }
             }
@@ -703,6 +712,12 @@ private struct DNSDraftForm: View {
             }
             TextField("服务器", text: stringBinding($object, "server", required: true), prompt: Text("1.1.1.1"))
             TextField("端口", value: intBinding($object, "server_port"), format: .number)
+            Picker("域名解析策略", selection: stringBinding($object, "domain_strategy")) {
+                Text("跟随默认").tag("")
+                ForEach(SteerUISpec.contract.bootstrapStrategies) { option in
+                    Text(option.displayLabel).tag(option.value)
+                }
+            }
         }
         if protocolSpec?.fields.isEmpty == false {
             Section("加密传输") {
@@ -763,7 +778,7 @@ private struct LocalProxyDraftForm: View {
     }
 }
 
-private struct MultilineStringListEditor: View {
+struct MultilineStringListEditor: View {
     let label: String
     let example: String
     @Binding private var text: String
@@ -885,18 +900,35 @@ private struct RuleDecisionSection: View {
     @ObservedObject var model: AppModel
     @Binding var object: [String: JSONValue]
 
+    private var selectedRouteID: String { draftString(object, "route") }
+    private var selectedDNSProfileID: String { draftString(object, "dns_profile") }
+
     var body: some View {
+        let routes = model.draftItems(for: "routes")
+        let dnsProfiles = model.draftItems(for: "dns_profiles")
         Section("决策") {
             Picker("路由", selection: stringBinding($object, "route", required: true)) {
                 Text("请选择路由").tag("")
-                ForEach(model.draftItems(for: "routes")) { item in
+                ForEach(routes) { item in
                     Text(model.draftReferenceLabel(item, in: "routes")).tag(item.identifier)
+                }
+                if !selectedRouteID.isEmpty,
+                   !routes.contains(where: { $0.identifier == selectedRouteID }) {
+                    Text("原路由不存在")
+                        .foregroundStyle(.red)
+                        .tag(selectedRouteID)
                 }
             }
             Picker("DNS Profile", selection: stringBinding($object, "dns_profile", required: true)) {
                 Text("请选择 DNS Profile").tag("")
-                ForEach(model.draftItems(for: "dns_profiles")) { item in
+                ForEach(dnsProfiles) { item in
                     Text(model.draftReferenceLabel(item, in: "dns_profiles")).tag(item.identifier)
+                }
+                if !selectedDNSProfileID.isEmpty,
+                   !dnsProfiles.contains(where: { $0.identifier == selectedDNSProfileID }) {
+                    Text("原 DNS Profile 不存在")
+                        .foregroundStyle(.red)
+                        .tag(selectedDNSProfileID)
                 }
             }
         }
@@ -947,7 +979,7 @@ private struct RuleDraftForm: View {
                     .font(.caption.monospaced()).textSelection(.enabled)
             }
             MatchListEditor(
-                label: "Domain match",
+                label: "域名匹配",
                 key: "domain_match",
                 example: "domain:example.com / geosite:cn / regexp:^api[0-9]{1,3}\\.example\\.com$",
                 catalogLabel: "GeoSite",
@@ -956,7 +988,7 @@ private struct RuleDraftForm: View {
                 object: $object
             )
             MatchListEditor(
-                label: "IP match",
+                label: "IP 匹配",
                 key: "ip_match",
                 example: "10.0.0.0/8 / geoip:cn",
                 catalogLabel: "GeoIP",
@@ -968,7 +1000,7 @@ private struct RuleDraftForm: View {
         }
         Section("来源匹配") {
             MultilineStringListEditor(
-                label: "Source IP CIDR",
+                label: "源 IP CIDR",
                 text: stringListBinding($object, "source_ip_cidr"),
                 example: "192.168.1.0/24"
             )
@@ -981,14 +1013,17 @@ private struct RuleDraftForm: View {
                     }
                 }
             }
-            ForEach(missingInbounds, id: \.self) { identifier in
-                Toggle("缺失本地入口：\(identifier)", isOn: membershipBinding($object, "inbound", identifier))
+            ForEach(Array(missingInbounds.enumerated()), id: \.element) { offset, identifier in
+                let suffix = missingInbounds.count > 1 ? " #\(offset + 1)" : ""
+                Toggle("已失效的本地入口\(suffix)（不存在）", isOn: membershipBinding($object, "inbound", identifier))
                     .foregroundStyle(.red)
             }
             let capability = SteerUISpec.contract.platformCapabilities["macos"]
-            Label("源 MAC 地址匹配不可用：\(capability?.sourceMACReason ?? "此平台不支持该匹配")", systemImage: "nosign")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if capability?.sourceMAC != true {
+                Label("源 MAC 地址匹配不可用：\(localizedSourceMACReason(capability?.sourceMACReason))", systemImage: "nosign")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         Section("连接条件") {
             ForEach(SteerUISpec.contract.ruleNetworks) { option in
@@ -1163,7 +1198,126 @@ private func splitIntegerList(_ raw: String) -> [String] {
         .filter { !$0.isEmpty }
 }
 
-private func normalizedObject(_ source: [String: JSONValue], key: String) -> [String: JSONValue] {
+func localizedSourceMACReason(_ rawReason: String?) -> String {
+    guard let rawReason, !rawReason.isEmpty else {
+        return "当前平台不支持源 MAC 地址匹配"
+    }
+    if rawReason.contains("utun") {
+        return "macOS 虚拟网卡 (utun) 流量不包含局域网邻居设备的原始 MAC 地址"
+    }
+    return rawReason
+}
+
+func localizedFieldOptionLabel(_ key: String, fallback: String? = nil) -> String {
+    if let shared = SteerUISpec.contract.nodeFields.first(where: { $0.key == key })?.zhCN, !shared.isEmpty {
+        return shared
+    }
+    let labels: [String: String] = [
+        // Node fields
+        "enabled": "启用",
+        "name": "名称",
+        "server": "服务器",
+        "server_port": "服务器端口",
+        "domain_strategy": "域名解析策略",
+        "uuid": "UUID",
+        "username": "用户名",
+        "password": "密码",
+        "method": "加密方法",
+        "plugin": "插件",
+        "plugin_options": "插件参数",
+        "security": "加密方式",
+        "alter_id": "额外 ID",
+        "network": "传输网络",
+        "packet_encoding": "UDP 数据包编码",
+        "flow": "流控模式",
+        "transport": "传输类型",
+        "transport_path": "传输路径",
+        "transport_host": "传输主机名",
+        "service_name": "gRPC 服务名称",
+        "server_ports": "端口跳跃范围",
+        "hop_interval": "端口跳跃间隔",
+        "obfs_type": "混淆类型",
+        "obfs_password": "混淆密码",
+        "up_mbps": "上传 Mbps",
+        "down_mbps": "下载 Mbps",
+        "version": "协议版本",
+        "congestion_control": "拥塞控制",
+        "udp_relay_mode": "UDP 中继模式",
+        "udp_over_stream": "流式 UDP 中继",
+        "zero_rtt_handshake": "0-RTT 握手",
+        "heartbeat": "心跳间隔",
+        "quic": "启用 QUIC",
+        "quic_congestion_control": "QUIC 拥塞控制",
+        "insecure_concurrency": "并发连接数",
+        "private_key": "私钥",
+        "host_key": "主机公钥",
+        "host_key_algorithms": "主机密钥算法",
+        "executable_path": "可执行文件",
+        "extra_args": "额外参数",
+        "data_directory": "数据目录",
+        "tls_server_name": "TLS 服务器名",
+        "alpn": "ALPN",
+        "utls_fingerprint": "uTLS 指纹",
+        "insecure": "跳过证书验证",
+        "reality_public_key": "REALITY 公钥",
+        "reality_short_id": "REALITY 短 ID",
+        // Route / DNS / LocalProxy / Rule / Subscription / WireGuard / General
+        "id": "配置标识",
+        "type": "协议类型",
+        "kind": "类型",
+        "node": "主节点",
+        "nodes": "节点列表",
+        "udp_node": "UDP 独立节点",
+        "detour": "前置路由",
+        "tunnel": "WireGuard 隧道",
+        "protocol": "协议",
+        "path": "HTTP 路径",
+        "listen": "监听地址",
+        "listen_port": "监听端口",
+        "route": "路由",
+        "dns_profile": "DNS Profile",
+        "allowed_ips": "出口 AllowedIPs",
+        "domain_match": "域名匹配",
+        "ip_match": "IP 匹配",
+        "source_ip_cidr": "源 IP CIDR",
+        "source_mac_address": "源 MAC 地址",
+        "inbound": "本地入口",
+        "port": "目标端口",
+        "url": "订阅地址",
+        "update_interval": "更新间隔",
+        "address": "本机隧道地址",
+        "endpoint_strategy": "Endpoint 地址策略",
+        "mtu": "MTU",
+        "peers": "Peer 列表",
+        "access": "远端访问本机",
+        "public_key": "公钥",
+        "pre_shared_key": "预共享密钥",
+        "persistent_keepalive": "Keepalive 间隔",
+        "source_subscription": "来源订阅",
+        "source_fingerprint": "来源指纹",
+        "pinned_stale": "订阅失效状态",
+        "schema_version": "配置格式版本",
+        "log_level": "日志级别",
+        "dns_cache_capacity": "DNS 缓存容量",
+        "dns_cache_persist": "持久化 DNS 缓存",
+        "dns_optimistic_cache": "乐观缓存",
+        "default_interface": "默认出站接口",
+        "infra_domains": "基础服务直连域名",
+        "probe_direct": "直连探测地址",
+        "probe_proxy": "代理探测地址",
+        "speedtest_proxy": "代理测速地址",
+        "strategy": "地址策略",
+        "bypass.interfaces": "旁路接口",
+        "bypass.source_cidrs": "旁路源 CIDR",
+        "bypass.dest_cidrs": "旁路目标 CIDR",
+        "bypass.ipv6_suffixes": "旁路 IPv6 后缀",
+        "bypass.ports": "旁路端口",
+        "bypass.proxy_override_ips": "强制代理 IP",
+    ]
+    return labels[key] ?? fallback ?? "相关配置项"
+}
+
+func normalizedObject(_ source: [String: JSONValue], key: String) -> [String: JSONValue] {
     var object = source
     object["id"] = .string(draftString(object, "id").trimmingCharacters(in: .whitespacesAndNewlines))
 
@@ -1190,6 +1344,8 @@ private func normalizedObject(_ source: [String: JSONValue], key: String) -> [St
 
     if key == "routes", draftString(object, "kind") != "single" {
         object.removeValue(forKey: "node")
+        object.removeValue(forKey: "nodes")
+        object.removeValue(forKey: "udp_node")
         object.removeValue(forKey: "detour")
     }
     if key == "routes", draftString(object,"kind") != "wireguard" { object.removeValue(forKey:"tunnel") }

@@ -15,6 +15,7 @@
 #include <QMainWindow>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
 #include <QTableWidget>
@@ -48,12 +49,45 @@ private:
     void markDirty();
     void syncIntentToViews();
     void syncBypassFromUI();
+    void syncBootstrapFromUI();
+    void syncMainSettingsFromUI();
+    void setRawJsonText(const QString& text);
+    void validateRawJson();
     void rebuildRulesTable();
     void rebuildConnectionsTable();
     void updateConnectionInspector(int row);
     void quickAddRuleFromSelectedConn(const QString& routeId);
     void updateStatusUI(const QJsonObject& resp);
     void updateTelemetryUI(const QJsonObject& snap);
+    void clearTelemetryUI(bool daemonDisconnected, const QString& statusMsg = QString());
+
+    QString generateUniqueId(const QString& prefix) const;
+    QString firstEnabledDnsProfileId() const;
+    QString firstEnabledRouteId(bool proxyOnly) const;
+    QString routeDisplayName(const QJsonObject& route) const;
+    QString formatValidationIssues(const QJsonObject& resp) const;
+
+    void openRouteDialog(int routeIndex);
+    void toggleRouteEnabled(int routeIndex);
+    void deleteRoute(int routeIndex);
+    void updateRouteActionButtons();
+
+    void openRuleDialog(const QString& ruleId);
+    void toggleRuleEnabled(const QString& ruleId);
+    void deleteRule(const QString& ruleId);
+    void moveRule(const QString& ruleId, int delta);
+    void updateRuleActionButtons();
+
+    void openDnsProfileDialog(const QString& dnsId);
+    void toggleDnsProfileEnabled(const QString& dnsId);
+    void deleteDnsProfile(const QString& dnsId);
+    void updateDnsActionButtons();
+
+    void openLocalProxyDialog(const QString& proxyId);
+    void toggleLocalProxyEnabled(const QString& proxyId);
+    void deleteLocalProxy(const QString& proxyId);
+    void updateLocalProxyActionButtons();
+
     static QString formatBytes(quint64 bytes);
     static QString formatRate(double bytesPerSec);
 
@@ -65,6 +99,9 @@ private:
     bool m_enabled = false;
     bool m_dirty = false;
     bool m_syncing = false;
+    bool m_daemonConnected = false;
+    bool m_rawJsonDirty = false;
+    bool m_updatingRawJson = false;
     QString m_revision;
     QJsonObject m_savedIntent;
     QJsonObject m_draftIntent;
@@ -99,6 +136,9 @@ private:
 
     // Nodes & Outbounds page
     QTableWidget* m_routesTable = nullptr;
+    QPushButton* m_routeEditBtn = nullptr;
+    QPushButton* m_routeToggleBtn = nullptr;
+    QPushButton* m_routeDeleteBtn = nullptr;
     QTableWidget* m_subsTable = nullptr;
     QTableWidget* m_nodesTable = nullptr;
     QTableWidget* m_wgTable = nullptr;
@@ -109,6 +149,11 @@ private:
     QComboBox* m_newRuleType = nullptr;
     QLineEdit* m_newRuleMatch = nullptr;
     QComboBox* m_newRuleRoute = nullptr;
+    QPushButton* m_ruleEditBtn = nullptr;
+    QPushButton* m_ruleToggleBtn = nullptr;
+    QPushButton* m_ruleUpBtn = nullptr;
+    QPushButton* m_ruleDownBtn = nullptr;
+    QPushButton* m_ruleDeleteBtn = nullptr;
     QCheckBox* m_bypassGeoIP = nullptr;
     QLineEdit* m_bypassIfaces = nullptr;
     QLineEdit* m_bypassSrcCIDRs = nullptr;
@@ -127,10 +172,27 @@ private:
     QPlainTextEdit* m_logsView = nullptr;
 
     // Network & Settings page
-    QLabel* m_bootstrapSummary = nullptr;
+    QComboBox* m_bootProtoCombo = nullptr;
+    QLineEdit* m_bootServerEdit = nullptr;
+    QSpinBox* m_bootPortSpin = nullptr;
+    QComboBox* m_bootStrategyCombo = nullptr;
     QTableWidget* m_dnsTable = nullptr;
+    QPushButton* m_dnsEditBtn = nullptr;
+    QPushButton* m_dnsToggleBtn = nullptr;
+    QPushButton* m_dnsDeleteBtn = nullptr;
     QTableWidget* m_localProxyTable = nullptr;
+    QPushButton* m_lpEditBtn = nullptr;
+    QPushButton* m_lpToggleBtn = nullptr;
+    QPushButton* m_lpDeleteBtn = nullptr;
+    QComboBox* m_logLevelCombo = nullptr;
     QLineEdit* m_defaultIfaceEdit = nullptr;
+    QSpinBox* m_dnsCacheCapSpin = nullptr;
+    QCheckBox* m_dnsCachePersistCheck = nullptr;
+    QCheckBox* m_dnsOptimisticCheck = nullptr;
+    QLineEdit* m_probeDirectEdit = nullptr;
+    QLineEdit* m_probeProxyEdit = nullptr;
+    QLineEdit* m_speedtestProxyEdit = nullptr;
     QLineEdit* m_infraDomainsEdit = nullptr;
+    QLabel* m_rawJsonStatusLabel = nullptr;
     QPlainTextEdit* m_rawJsonEditor = nullptr;
 };

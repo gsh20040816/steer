@@ -115,6 +115,8 @@ const issueOptionLabels = {
 	pinned_stale: _('Subscription status'),
 	dns_profile: _('DNS profile'),
 	route: _('Route'),
+	detour: _('Detour Route'),
+	tunnel: _('WireGuard Tunnel'),
 	inbound: _('Local proxy entry'),
 	node: _('Node')
 };
@@ -284,9 +286,14 @@ function issueText(issue) {
 }
 
 function issueDestination(issue) {
+	if (issue?.object_type == 'steer') {
+		const option = String(issue?.option || '');
+		return (option.startsWith('bypass_') || option == 'proxy_override_ip') ? 'rules' : 'settings';
+	}
 	return {
-		steer: 'general', bootstrap: 'general', node: 'nodes', route: 'routes',
-		dns_profile: 'dns', local_proxy: 'proxies', rule: 'rules', subscription: 'subscriptions'
+		bootstrap: 'settings', dns_profile: 'settings', local_proxy: 'settings',
+		node: 'nodes', route: 'nodes', subscription: 'nodes',
+		rule: 'rules'
 	}[issue?.object_type];
 }
 
@@ -298,6 +305,18 @@ function navigateIssue(issue) {
 	return true;
 }
 
+function sectionDisplayLabel(objectType, section) {
+	if (!section) return _('Unnamed');
+	if (section.name) return section.name;
+	if (objectType == 'route') {
+		if (section.kind == 'direct') return _('Direct');
+		if (section.kind == 'block') return _('Reject');
+	}
+	if (objectType == 'rule' && section.default == '1')
+		return _('Default');
+	return _('Unnamed');
+}
+
 function collectionReferences(targetCollection, targetId, subscriptionNodes) {
 	if (targetCollection == 'subscriptions') {
 		/* Subscription nodes live in the node store, not in UCI. The guard
@@ -307,7 +326,7 @@ function collectionReferences(targetCollection, targetId, subscriptionNodes) {
 			.flatMap((subscription) => subscription.nodes || [])
 			.map((node) => [ node.id, true ]));
 		return uci.sections('steer', 'route').filter((route) => owned[route.node]).map((route) => ({
-			objectType: 'route', id: route['.name'], label: route.name || route['.name'], option: 'node'
+			objectType: 'route', id: route['.name'], label: sectionDisplayLabel('route', route), option: 'node'
 		}));
 	}
 	const references = [];
@@ -320,7 +339,7 @@ function collectionReferences(targetCollection, targetId, subscriptionNodes) {
 					: value == targetId;
 				if (matched) references.push({
 					objectType: relation.source_object_type, id: source['.name'],
-					label: source.name || source['.name'], option: relation.field
+					label: sectionDisplayLabel(relation.source_object_type, source), option: relation.field
 				});
 			});
 		});
@@ -914,7 +933,7 @@ return baseclass.extend({
 				ui.addNotification(title || _('Object is still referenced'), E('div', {}, [
 					E('p', {}, _('Remove or change these references first; Steer will not cascade configuration changes.')),
 					E('ul', {}, references.map((reference) => E('li', {}, [
-						E('span', {}, '%s / %s'.format(reference.label || reference.id, reference.option)),
+						E('span', {}, '%s / %s'.format(reference.label || _('Unnamed'), issueOptionLabels[reference.option] || reference.option)),
 						E('button', { 'class': 'btn cbi-button-action', 'click': () => navigateIssue({
 							object_type: reference.objectType, object_id: reference.id, option: reference.option
 						}) }, _('Go to reference'))

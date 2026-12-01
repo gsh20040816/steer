@@ -15,6 +15,11 @@ final class WireGuardTests: XCTestCase {
         let tunnel = root["wireguard_tunnels"]!.arrayValue![0].objectValue!
         let route = root["routes"]!.arrayValue![1].objectValue!
         let rules = root["rules"]!.arrayValue!
+        XCTAssertTrue(tunnel["id"]?.stringValue?.hasPrefix("wg-") == true)
+        XCTAssertTrue(route["id"]?.stringValue?.hasPrefix("route-") == true)
+        XCTAssertFalse(route["id"]?.stringValue?.hasPrefix("wg-route-") == true)
+        XCTAssertTrue(rules[0].objectValue?["id"]?.stringValue?.hasPrefix("rule-") == true)
+        XCTAssertFalse(rules[0].objectValue?["id"]?.stringValue?.hasPrefix("wg-rule-") == true)
         XCTAssertEqual(route["tunnel"]?.stringValue,tunnel["id"]?.stringValue)
         XCTAssertEqual(rules[0].objectValue?["route"]?.stringValue,route["id"]?.stringValue)
         XCTAssertEqual(rules[0].objectValue?["allowed_ips"]?.boolValue,true)

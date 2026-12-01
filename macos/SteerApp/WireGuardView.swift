@@ -10,29 +10,61 @@ struct WireGuardImportResult: Decodable, Sendable {
 
 struct WireGuardPage: View {
     @ObservedObject var model: AppModel
-    @State private var importing = false
     var body: some View {
-        VStack(spacing:0) {
+        DraftCollectionView(model: model, descriptor: .wireguard)
+    }
+}
+
+struct WireGuardPeerStatusCard: View {
+    @ObservedObject var model: AppModel
+
+    private func tunnelTitle(for tunnelID: String) -> String? {
+        model.draftItems(for: "wireguard_tunnels").first(where: { $0.identifier == tunnelID })?.title
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("出站通过路由与规则选择；远端只能访问明确开放的本机服务。")
-                    .font(.caption).foregroundStyle(.secondary)
+                Label("Endpoint 解析状态", systemImage: "network")
+                    .font(.headline)
                 Spacer()
-                Button("导入 .conf") { importing = true }.disabled(!model.canEditDraft)
-            }.padding(.horizontal,24).padding(.top,12)
-            ForEach(Array(model.runtime.wireguard.enumerated()),id:\.offset) { _, peer in
-                HStack {
+                Text("\(model.runtime.wireguard.count) 项")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(Array(model.runtime.wireguard.enumerated()), id: \.offset) { _, peer in
+                HStack(spacing: 10) {
+                    if let title = tunnelTitle(for: peer.tunnel) {
+                        Text(title)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                    }
                     Text(peer.server)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text("→")
+                        .foregroundStyle(.tertiary)
                     Text(peer.address ?? "等待解析")
-                    if let error = peer.error, !error.isEmpty { Text(error).foregroundStyle(.orange) }
+                        .font(.callout.monospaced())
+                        .foregroundStyle(peer.address == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                    if let error = peer.error, !error.isEmpty {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                    }
                     Spacer()
-                }.font(.caption).padding(.horizontal,24)
+                }
             }
-            if !model.runtime.wireguard.isEmpty {
-                Text("以上为 Endpoint 解析状态，不代表握手成功。域名每 60 秒检查；地址变化会重载核心，现有连接可能中断。")
-                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal,24)
-            }
-            DraftCollectionView(model:model,descriptor:.wireguard)
-        }.sheet(isPresented:$importing) { WireGuardImportSheet(model:model) }
+            Text("以上为 Endpoint 解析状态，不代表握手成功。域名每 60 秒检查；地址变化会重载核心，现有连接可能中断。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary))
     }
 }
 
@@ -45,54 +77,122 @@ struct WireGuardImportSheet: View {
     @State private var preview: WireGuardImportResult?
     @State private var error = ""
     @State private var busy = false
+
     var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text("导入 WireGuard").font(.title2)
-            TextField("隧道名称",text:$name)
-            if let preview {
-                Text("\(preview.tunnel.objectValue?["peers"]?.arrayValue?.count ?? 0) 个 Peer")
-                Text(prefixes(preview).joined(separator:"\n")).font(.body.monospaced()).textSelection(.enabled)
-                if prefixes(preview).contains("0.0.0.0/0") || prefixes(preview).contains("::/0") {
-                    Text("包含全网段：自动分流规则会接管其后的剩余流量。").foregroundStyle(.orange)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("导入 WireGuard")
+                    .font(.title2.weight(.semibold))
+                Text("粘贴 .conf 配置或选择文件。私钥仅写入配置，不显示在导入摘要中。")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            Divider()
+
+            Form {
+                Section("基本设置") {
+                    TextField("隧道名称", text: $name)
                 }
-                ForEach(preview.warnings ?? [],id:\.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-                Toggle("创建 AllowedIPs 分流规则（位于默认规则之前）",isOn:$createRule)
-                Text("将创建一条隧道和一个 WireGuard 出口。保存并应用后生效。").font(.caption)
-            } else {
-                Text("粘贴配置或选择文件。私钥仅写入配置，不显示在导入摘要中。")
-                TextEditor(text:$document).font(.body.monospaced()).frame(minHeight:280)
-                Button("选择 .conf 文件") {
-                    let panel = NSOpenPanel(); panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK, let url = panel.url {
-                        do { document = try String(contentsOf:url,encoding:.utf8) }
-                        catch { self.error = error.localizedDescription }
+
+                if let preview {
+                    Section("解析结果") {
+                        LabeledContent(
+                            "Peer 数量",
+                            value: "\(preview.tunnel.objectValue?["peers"]?.arrayValue?.count ?? 0) 个"
+                        )
+                        if !prefixes(preview).isEmpty {
+                            LabeledContent("AllowedIPs") {
+                                Text(prefixes(preview).joined(separator: "\n"))
+                                    .font(.callout.monospaced())
+                                    .multilineTextAlignment(.trailing)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        if prefixes(preview).contains("0.0.0.0/0") || prefixes(preview).contains("::/0") {
+                            Label("包含全网段：自动分流规则会接管其后的剩余流量。", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        }
+                        ForEach(preview.warnings ?? [], id: \.self) { warning in
+                            Label(warning, systemImage: "info.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Section("分流与出口") {
+                        Toggle("创建 AllowedIPs 分流规则（位于默认规则之前）", isOn: $createRule)
+                        Text("将创建一条隧道和一个 WireGuard 出口。保存并应用后生效。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section("WireGuard 配置 (.conf)") {
+                        TextEditor(text: $document)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(minHeight: 240)
+                        HStack {
+                            Text("支持标准 WireGuard [Interface] 与 [Peer] 配置。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("选择 .conf 文件…") {
+                                let panel = NSOpenPanel()
+                                panel.allowsMultipleSelection = false
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    do { document = try String(contentsOf: url, encoding: .utf8) }
+                                    catch { self.error = error.localizedDescription }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.red) }
-            Spacer()
-            HStack {
-                Button("取消") { dismiss() }
+            .formStyle(.grouped)
+
+            Divider()
+            HStack(spacing: 12) {
+                if !error.isEmpty {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                }
                 Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 if let preview {
                     Button("返回") { self.preview = nil }
                     Button("导入到工作副本") {
-                        if model.importWireGuard(preview,name:name,createRule:createRule) { dismiss() }
-                        else { error = "无法导入；请确保配置包含默认规则及 DNS Profile" }
-                    }.keyboardShortcut(.defaultAction)
+                        if model.importWireGuard(preview, name: name, createRule: createRule) {
+                            dismiss()
+                        } else {
+                            error = createRule
+                                ? "无法导入；请确保配置包含默认规则及 DNS Profile"
+                                : "无法写入工作副本"
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                 } else {
-                    Button(busy ? "正在解析…" : "预览") {
-                        busy = true; error = ""
+                    Button(busy ? "正在解析…" : "解析并预览") {
+                        busy = true
+                        error = ""
                         Task {
                             do { preview = try await model.previewWireGuard(document) }
                             catch { self.error = error.localizedDescription }
                             busy = false
                         }
-                    }.disabled(busy || document.isEmpty)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || document.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-        }.padding(24).frame(width:720,height:620)
+            .padding(16)
+        }
+        .frame(minWidth: 720, minHeight: 560)
     }
+
     private func prefixes(_ value: WireGuardImportResult) -> [String] {
         (value.tunnel.objectValue?["peers"]?.arrayValue ?? []).flatMap {
             ($0.objectValue?["allowed_ips"]?.arrayValue ?? []).compactMap(\.stringValue)

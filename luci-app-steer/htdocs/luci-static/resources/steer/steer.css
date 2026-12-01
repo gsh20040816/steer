@@ -268,7 +268,6 @@
 .steer-route-list {
 	display: flex;
 	flex-direction: column;
-	divide-y: 1px solid var(--steer-line);
 }
 .steer-route-row {
 	display: flex;
@@ -404,7 +403,6 @@
 	text-overflow: ellipsis;
 }
 .steer-conn-table .col-bytes { text-align: right; }
-.steer-inspector__dl dd { white-space: nowrap; }
 
 .steer-chart-wrap {
 	position: relative;

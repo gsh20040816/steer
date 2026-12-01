@@ -15,21 +15,22 @@ function asList(value) {
 	return Array.isArray(value) ? value : [ value ];
 }
 
-function collectReferences(objects, rules, field, label) {
+function collectReferences(objects, rules, field, label, nodeNames, missingLabel) {
 	const known = {};
 	const references = [];
 	objects.forEach((object) => {
 		known[object['.name']] = true;
+		const nodeDisplay = object.node ? (nodeNames?.[object.node] || _('Missing node')) : _('not selected');
 		const detail = object.server && object.server_port ? '%s:%s'.format(object.server, object.server_port)
 			: (object.listen && object.listen_port ? '%s:%s'.format(object.listen, object.listen_port)
-				: (object.kind == 'single' ? _('Node: %s').format(object.node || _('not selected')) : ''));
-		references.push({ id: object['.name'], label: label ? label(object) : (object.name || object['.name']), detail });
+				: (object.kind == 'single' ? _('Node: %s').format(nodeDisplay) : ''));
+		references.push({ id: object['.name'], label: label ? label(object) : (object.name || _('Unnamed')), detail });
 	});
 	rules.forEach((rule) => {
 		asList(rule[field]).forEach((value) => {
 			if (value && !known[value]) {
 				known[value] = true;
-				references.push({ id: value, label: _('Missing: %s').format(value) });
+				references.push({ id: value, label: missingLabel || _('Missing reference') });
 			}
 		});
 	});
@@ -42,7 +43,7 @@ function routeReferenceLabel(route) {
 	switch (route.kind) {
 	case 'direct': return _('Direct');
 	case 'block': return _('Reject');
-	default: return route['.name'];
+	default: return _('Unnamed');
 	}
 }
 
@@ -256,21 +257,29 @@ function matchSummary(sectionId) {
 
 return view.extend({
 	load: function() {
-		return Promise.all([ uci.load('steer'), steer.geodataCatalog() ]);
+		return Promise.all([ uci.load('steer'), steer.geodataCatalog(), steer.subscriptionNodes() ]);
 	},
 
 	render: function(data) {
 		let m, s, o;
 		const catalog = data[1] || {};
+		const subNodesResp = data[2] || {};
 		steer.loadStyle(this);
 		const rules = uci.sections('steer', 'rule');
 		const dnsProfiles = uci.sections('steer', 'dns_profile');
 		const routes = uci.sections('steer', 'route');
 		const localProxies = uci.sections('steer', 'local_proxy');
+		const nodeNames = {};
+		(uci.sections('steer', 'node') || []).forEach((n) => { nodeNames[n['.name']] = n.name || _('Unnamed'); });
+		(subNodesResp?.subscriptions || []).forEach((sub) => {
+			(sub.nodes || []).forEach((n) => {
+				if (n.id) nodeNames[n.id] = n.name || _('Unnamed');
+			});
+		});
 		const defaultRule = rules.find((rule) => rule.default == '1');
-		const dnsReferences = collectReferences(dnsProfiles, rules, 'dns_profile');
-		const routeReferences = collectReferences(routes, rules, 'route', routeReferenceLabel);
-		const inboundReferences = collectReferences(localProxies, rules, 'inbound');
+		const dnsReferences = collectReferences(dnsProfiles, rules, 'dns_profile', null, nodeNames, _('Missing DNS profile'));
+		const routeReferences = collectReferences(routes, rules, 'route', routeReferenceLabel, nodeNames, _('Missing route'));
+		const inboundReferences = collectReferences(localProxies, rules, 'inbound', null, nodeNames, _('Missing local proxy'));
 
 		m = new form.Map('steer', '');
 
@@ -283,9 +292,9 @@ return view.extend({
 		o = bypass.option(form.DynamicList, 'bypass_iface', _('Bypass Interfaces'));
 		o.placeholder = 'br-qb';
 		o.rmempty = true;
-		o = bypass.option(form.DynamicList, 'bypass_src_cidr', _('Bypass Source CIDRs'));
+		o = bypass.option(form.DynamicList, 'bypass_source_cidr', _('Bypass Source CIDRs'));
 		o.rmempty = true;
-		o = bypass.option(form.DynamicList, 'bypass_dst_cidr', _('Bypass Destination CIDRs'));
+		o = bypass.option(form.DynamicList, 'bypass_dest_cidr', _('Bypass Destination CIDRs'));
 		o.rmempty = true;
 		o = bypass.option(form.DynamicList, 'bypass_ipv6_suffix', _('IPv6 Suffixes'));
 		o.placeholder = '::42:acff:fe11:10';

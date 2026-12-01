@@ -111,9 +111,6 @@ msgstr "本地代理"
 msgid "Match"
 msgstr "匹配"
 
-msgid "Missing: %s"
-msgstr "缺失：%s"
-
 msgid "Name"
 msgstr "名称"
 
@@ -1013,8 +1010,8 @@ msgstr "流量"
 msgid "Traffic & Connections"
 msgstr "流量与连接"
 
-msgid "Waiting for sing-box Clash API (127.0.0.1:9099)..."
-msgstr "等待 sing-box Clash API (127.0.0.1:9099)..."
+msgid "Waiting for live telemetry..."
+msgstr "等待本地服务遥测..."
 
 msgid "Active Routes"
 msgstr "活跃路由组"
@@ -1078,9 +1075,6 @@ msgstr "GeoIP CN 旁路已开"
 
 msgid "GeoIP CN Kernel Bypass"
 msgstr "国内 GeoIP 内核旁路"
-
-msgid "IPv4 Only"
-msgstr "仅 IPv4"
 
 msgid "IPv6 Suffixes"
 msgstr "IPv6 后缀"
@@ -1169,32 +1163,14 @@ msgstr "操作"
 msgid "Blue: Down · Green: Up"
 msgstr "蓝线：下行 · 绿线：上行"
 
-msgid "Cipher Method"
-msgstr "加密方式"
-
 msgid "Detour Route"
 msgstr "前置跳板路由"
-
-msgid "Interface"
-msgstr "接口"
-
-msgid "Local Address"
-msgstr "本地地址"
 
 msgid "Log read error"
 msgstr "日志读取失败"
 
-msgid "Password / Secret"
-msgstr "密码 / 密钥"
-
 msgid "Primary Node"
 msgstr "主节点"
-
-msgid "Private Key"
-msgstr "私钥"
-
-msgid "Proxy Node"
-msgstr "代理节点"
 
 msgid "Proxy Nodes"
 msgstr "手动代理节点"
@@ -1204,9 +1180,6 @@ msgstr "同主节点"
 
 msgid "Subscription updated."
 msgstr "订阅已更新。"
-
-msgid "TLS Server Name (SNI)"
-msgstr "TLS 域名 (SNI)"
 
 msgid "UDP Node"
 msgstr "UDP 节点"
@@ -1220,11 +1193,68 @@ msgstr "更新周期"
 msgid "Update Now"
 msgstr "立即更新"
 
-msgid "Update failed."
-msgstr "更新失败。"
-
 msgid "WireGuard Tunnel"
 msgstr "WireGuard 隧道"
 
-msgid "WireGuard Tunnels"
-msgstr "WireGuard 隧道"
+msgid "DNS Cache Capacity"
+msgstr "DNS 缓存容量"
+
+msgid "DNS profile is still referenced"
+msgstr "DNS 配置仍被引用"
+
+msgid "Default rule"
+msgstr "默认规则"
+
+msgid "HTTP path"
+msgstr "HTTP 路径"
+
+msgid "Leave empty to use the default value; custom range is 1,024–10,000,000."
+msgstr "留空使用默认值；自定义范围为 1,024–10,000,000。"
+
+msgid "Local"
+msgstr "本地"
+
+msgid "Local proxy is still referenced"
+msgstr "本地代理仍被引用"
+
+msgid "Missing DNS profile"
+msgstr "DNS 配置缺失"
+
+msgid "Missing local proxy"
+msgstr "本地代理缺失"
+
+msgid "Missing node"
+msgstr "节点缺失"
+
+msgid "Missing reference"
+msgstr "引用对象缺失"
+
+msgid "Missing route"
+msgstr "路由缺失"
+
+msgid "Node is still referenced"
+msgstr "节点仍被引用"
+
+msgid "Proxy Speedtest URL"
+msgstr "代理测速地址"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Route is still referenced"
+msgstr "路由仍被引用"
+
+msgid "Subscription cannot be removed"
+msgstr "无法删除订阅"
+
+msgid "System route cannot be removed"
+msgstr "系统路由不可删除"
+
+msgid "System routes (Direct and Reject) cannot be deleted."
+msgstr "系统路由（直连与拒绝）不可删除。"
+
+msgid "System routes cannot be deleted."
+msgstr "系统路由不可删除。"
+
+msgid "System routes cannot be disabled."
+msgstr "系统路由不可停用。"

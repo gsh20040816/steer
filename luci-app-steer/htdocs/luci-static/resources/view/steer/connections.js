@@ -46,35 +46,39 @@ return view.extend({
 	render: function([ , initial, initialLogs, subNodesResp ]) {
 		steer.loadStyle();
 
-		// Map all 7 compiler-generated sing-box tags to human-readable names
+		// Map all compiler-generated sing-box tags to human-readable names
 		const routeNames = {};
 		const nodeNames = {};
+		const dnsNames = {};
 		const tagNames = {};
 		(uci.sections('steer', 'node') || []).forEach((n) => {
-			const label = n.name || n['.name'];
+			const label = n.name || _('Unnamed');
 			nodeNames[n['.name']] = label;
 			tagNames['steer-node-' + n['.name']] = label;
 		});
 		(subNodesResp?.subscriptions || []).forEach((sub) => {
 			(sub.nodes || []).forEach((n) => {
 				if (n.id) {
-					const label = n.name || n.id;
+					const label = n.name || _('Unnamed');
 					nodeNames[n.id] = label;
 					tagNames['steer-node-' + n.id] = label;
 				}
 			});
 		});
 		(uci.sections('steer', 'wireguard_tunnel') || []).forEach((w) => {
-			const label = w.name || w.interface || w['.name'];
+			const label = w.name || w.interface || _('Unnamed');
 			tagNames['steer-wg-' + w['.name']] = label;
 		});
 		(uci.sections('steer', 'local_proxy') || []).forEach((lp) => {
-			const label = lp.name || lp['.name'];
+			const label = lp.name || _('Unnamed');
 			tagNames['steer-local-' + lp['.name']] = label;
+		});
+		(uci.sections('steer', 'dns_profile') || []).forEach((d) => {
+			dnsNames[d['.name']] = d.name || _('Unnamed');
 		});
 		(uci.sections('steer', 'route') || []).forEach((r) => {
 			const id = r['.name'];
-			const label = r.name || id;
+			const label = r.name || (r.kind === 'direct' ? _('Direct') : (r.kind === 'block' ? _('Reject') : _('Unnamed')));
 			routeNames[id] = label;
 			tagNames['steer-route-' + id] = label;
 			tagNames['steer-route-' + id + '-udp'] = r.udp_node
@@ -83,19 +87,25 @@ return view.extend({
 		});
 		const prettyTag = (t) => {
 			if (tagNames[t]) return tagNames[t];
+			if (t === 'steer-dns-bootstrap') return _('Bootstrap DNS');
+			const dns = /^steer-dns-(.+)-via-(.+)$/.exec(t);
+			if (dns) return `${dnsNames[dns[1]] || dns[1]} (${routeNames[dns[2]] || dns[2]})`;
 			const member = /^steer-route-(.+)-node-(.+)$/.exec(t);
 			if (member) return nodeNames[member[2]] || member[2];
 			const udp = /^steer-route-(.+)-udp$/.exec(t);
 			if (udp) return `${routeNames[udp[1]] || udp[1]} (UDP)`;
-			return t.replace(/^steer-(?:route|node|wg|local)-/, '');
+			return t.replace(/^steer-(?:route|node|wg|local|dns)-/, '');
 		};
 		const prettyChain = (chains) => (chains || []).map(prettyTag).join(' → ');
 		const prettyRule = (rule, payload) => {
 			let s = `${rule || ''} ${payload || ''}`.trim();
 			if (!s) return '—';
+			s = s.replace(/\s*=>\s*route\([^)]*\)/g, '').trim();
+			if (s === 'final') return _('Default rule');
+			s = s.replace(/rule_set=/g, '');
 			s = s.replace(/steer-geosite-/g, 'geosite:').replace(/steer-geoip-/g, 'geoip:');
-			s = s.replace(/\bsteer-(?:route|node|wg|local)-[A-Za-z0-9_.-]+/g, (m) => prettyTag(m));
-			return s;
+			s = s.replace(/\bsteer-(?:route|node|wg|local|dns)-[A-Za-z0-9_.-]+/g, (m) => prettyTag(m));
+			return s || '—';
 		};
 
 		const extractLogs = (res) => {
@@ -180,7 +190,7 @@ return view.extend({
 			const q = state.filter;
 			const filtered = conns.filter((c) => {
 				if (!q) return true;
-				const hay = [ c.host, c.destination_ip, c.source_ip, c.rule, c.rule_payload, prettyChain(c.chains) ].join(' ').toLowerCase();
+				const hay = [ c.host, c.destination_ip, c.source_ip, c.rule, c.rule_payload, prettyRule(c.rule, c.rule_payload), prettyChain(c.chains) ].join(' ').toLowerCase();
 				return hay.indexOf(q) >= 0;
 			});
 			const rows = filtered.map((c) => {
@@ -204,7 +214,7 @@ return view.extend({
 			});
 			if (!rows.length) {
 				rows.push(E('tr', {}, [
-					E('td', { 'colspan': '5', 'style': 'text-align:center;padding:1.5rem;' }, state.lastSnap?.available ? _('No matching active connections.') : _('Waiting for sing-box Clash API (127.0.0.1:9099)...'))
+					E('td', { 'colspan': '5', 'style': 'text-align:center;padding:1.5rem;' }, state.lastSnap?.available ? _('No matching active connections.') : _('Waiting for live telemetry...'))
 				]));
 			}
 			dom.content(tbody, rows);
@@ -222,6 +232,14 @@ return view.extend({
 		const connPane = E('div', {}, [
 			E('div', { 'class': 'steer-toolbar' }, [
 				searchInput,
+				E('button', {
+					'class': 'cbi-button cbi-button-action',
+					'click': (ev) => {
+						const btn = ev.currentTarget;
+						btn.disabled = true;
+						fetchTelemetry().then(applySnapshot).finally(() => { btn.disabled = false; });
+					}
+				}, _('Refresh')),
 				E('button', {
 					'class': 'cbi-button cbi-button-remove',
 					'click': () => requestCloseConnection('').then(() => fetchTelemetry()).then(applySnapshot)
