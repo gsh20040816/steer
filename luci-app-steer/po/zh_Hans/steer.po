@@ -783,8 +783,8 @@ msgstr "仅支持精确端口；在连接阶段进行评估。"
 msgid "Matches LAN clients by MAC address. Cannot be combined with a local proxy inbound."
 msgstr "按客户端 MAC 地址匹配；不能与本地代理入口同时使用。"
 
-msgid "One IP, CIDR or geoip: expression per line. This field affects traffic routing but not DNS selection."
-msgstr "每行一条 IP、CIDR 或 geoip: 表达式；仅影响流量路由，不参与 DNS 阶段。"
+msgid "One IP, CIDR or geoip: expression per line."
+msgstr "每行一条 IP、CIDR 或 geoip: 表达式。"
 
 msgid "One expression per line. Matches by domain, prefix, regular expression or GeoSite."
 msgstr "每行一条规则；支持按完整域名、前缀、正则表达式或 GeoSite 匹配。"
@@ -1145,8 +1145,8 @@ msgstr "Steer 运行中"
 msgid "System & DNS Cache"
 msgstr "系统与 DNS 缓存"
 
-msgid "Traffic matching these primitives is marked 0x2024 directly in nftables and bypasses sing-box with zero userspace overhead."
-msgstr "命中的流量在 nftables 直接打标 0x2024 绕过 sing-box，零用户态拷贝开销。"
+msgid "Matching traffic bypasses sing-box directly in nftables."
+msgstr "命中的流量在 nftables 内核层直接旁路 sing-box。"
 
 msgid "WAN interface used for direct outbound binding and underlay loop prevention (e.g. eth1)."
 msgstr "用于直连出站绑定与 underlay 环路防护的 WAN 接口（例如 eth1）。"
@@ -1202,8 +1202,8 @@ msgstr "默认规则"
 msgid "HTTP path"
 msgstr "HTTP 路径"
 
-msgid "Leave empty to use the default value; custom range is 1,024–10,000,000."
-msgstr "留空使用默认值；自定义范围为 1,024–10,000,000。"
+msgid "Leave empty to use default capacity."
+msgstr "留空使用默认容量。"
 
 msgid "Local"
 msgstr "本地"

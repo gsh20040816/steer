@@ -977,7 +977,7 @@ QWidget* MainWindow::buildSettingsPage() {
     m_dnsCacheCapSpin->setSpecialValueText(QStringLiteral("默认 (0)"));
     m_dnsCacheCapSpin->setToolTip(QStringLiteral("0 表示使用默认容量，自定义范围 1024..10000000"));
 
-    m_dnsCachePersistCheck = new QCheckBox(QStringLiteral("持久化 DNS 缓存 (store_dns)"), sysBox);
+    m_dnsCachePersistCheck = new QCheckBox(QStringLiteral("持久化 DNS 缓存"), sysBox);
     m_dnsOptimisticCheck = new QCheckBox(QStringLiteral("启用乐观 DNS 缓存"), sysBox);
 
     leftForm->addRow(QStringLiteral("日志级别:"), m_logLevelCombo);

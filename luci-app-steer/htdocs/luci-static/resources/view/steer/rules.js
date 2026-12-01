@@ -284,7 +284,7 @@ return view.extend({
 		m = new form.Map('steer', '');
 
 		const bypass = m.section(form.NamedSection, 'main', 'steer', _('Kernel 0x2024 Bypass'),
-			_('Traffic matching these primitives is marked 0x2024 directly in nftables and bypasses sing-box with zero userspace overhead.'));
+			_('Matching traffic bypasses sing-box directly in nftables.'));
 		bypass.anonymous = true;
 		bypass.addremove = false;
 		o = bypass.option(form.Flag, 'bypass_geoip_cn', _('GeoIP CN Kernel Bypass'));
@@ -368,7 +368,7 @@ return view.extend({
 		o.modalonly = true;
 		o.placeholder = '1.1.1.1\n10.0.0.0/8\ngeoip:cn';
 		configureMatchEditor(o, catalog, 'ip');
-		o.description = _('One IP, CIDR or geoip: expression per line. This field affects traffic routing but not DNS selection.') + ' ' + o.description;
+		o.description = _('One IP, CIDR or geoip: expression per line.') + ' ' + o.description;
 
 		o = s.taboption('match', form.DynamicList, 'source_ip_cidr', _('Client IP/CIDR'));
 		o.modalonly = true;

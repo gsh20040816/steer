@@ -71,7 +71,7 @@ return view.extend({
 		o.datatype = 'range(1024,10000000)';
 		o.placeholder = '4096';
 		o.rmempty = true;
-		o.description = _('Leave empty to use the default value; custom range is 1,024–10,000,000.');
+		o.description = _('Leave empty to use default capacity.');
 		o.cfgvalue = function(sectionId) {
 			const value = uci.get('steer', sectionId, 'dns_cache_capacity');
 			return value === '0' || value === 0 ? '' : value;
