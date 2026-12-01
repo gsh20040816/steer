@@ -356,7 +356,10 @@ func ContractValue() Contract {
 			"macos":   {RawEditor: true, SourceMAC: false, SourceMACReason: "macOS utun traffic does not expose the original LAN neighbor MAC address", SystemComponents: true},
 		},
 		Navigation: []NavigationGroup{
-			{Key: "status", Label: "Status", Items: []NavigationItem{{Key: "overview", Label: "Overview"}}},
+			{Key: "status", Label: "Status", Items: []NavigationItem{
+				{Key: "overview", Label: "Overview"},
+				{Key: "connections", Label: "Traffic & Connections"},
+			}},
 			{Key: "configuration", Label: "Configuration", Items: []NavigationItem{
 				{Key: "general", Label: "General"}, {Key: "nodes", Label: "Nodes"}, {Key: "routes", Label: "Routes"},
 				{Key: "dns", Label: "DNS Profiles"}, {Key: "proxies", Label: "Local Proxies"}, {Key: "rules", Label: "Rules"},

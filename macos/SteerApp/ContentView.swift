@@ -128,7 +128,6 @@ private struct SidebarView: View {
                     ForEach(group.items) { item in
                         if let page = AppPage(contractKey: item.key) {
                             sidebarRow(page, count: count(for: page))
-                            if page == .overview { sidebarRow(.connections, count: TelemetryMonitor.shared.connections.count) }
                             if page == .nodes { sidebarRow(.wireguard, count: count(for:.wireguard)) }
                         }
                     }
@@ -1955,6 +1954,7 @@ private extension AppPage {
     init?(contractKey: String) {
         switch contractKey {
         case "overview": self = .overview
+        case "connections": self = .connections
         case "general": self = .general
         case "nodes": self = .nodes
         case "wireguard": self = .wireguard

@@ -1633,3 +1633,75 @@ msgstr "域名解析策略"
 
 msgid "Follow default"
 msgstr "跟随默认"
+
+msgid "Active Connections"
+msgstr "活跃连接"
+
+msgid "Close All"
+msgstr "断开全部"
+
+msgid "Close Connection"
+msgstr "断开连接"
+
+msgid "Connection Details"
+msgstr "连接详情"
+
+msgid "Filter host, source IP, rule, or outbound..."
+msgstr "过滤目标域名、来源 IP、规则或出口..."
+
+msgid "Kernel 0x2024 Bypass"
+msgstr "内核 0x2024 旁路"
+
+msgid "Kernel 0x2024 Share"
+msgstr "内核 0x2024 占比"
+
+msgid "Live Proxy Rate"
+msgstr "实时代理速率"
+
+msgid "Live Throughput (60s window)"
+msgstr "实时吞吐（60 秒滑动窗）"
+
+msgid "Matched Rule"
+msgstr "命中规则"
+
+msgid "No matching active connections."
+msgstr "暂无匹配的活跃连接。"
+
+msgid "Outbound"
+msgstr "出口"
+
+msgid "Outbound Chain"
+msgstr "出口链路"
+
+msgid "Proto"
+msgstr "协议"
+
+msgid "Proxy / Kernel Bypass"
+msgstr "代理 / 内核旁路"
+
+msgid "Proxy Tunnel"
+msgstr "代理隧道"
+
+msgid "Select a connection to inspect details"
+msgstr "选择一条连接查看详情"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Source IP"
+msgstr "来源 IP"
+
+msgid "Target"
+msgstr "目标"
+
+msgid "Traffic"
+msgstr "流量"
+
+msgid "Traffic & Connections"
+msgstr "流量与连接"
+
+msgid "Traffic & Live Connections"
+msgstr "实时流量与连接"
+
+msgid "Waiting for sing-box Clash API (127.0.0.1:9099)..."
+msgstr "等待 sing-box Clash API (127.0.0.1:9099)..."

@@ -1476,6 +1476,10 @@ return baseclass.extend({
         {
           "key": "overview",
           "label": "Overview"
+        },
+        {
+          "key": "connections",
+          "label": "Traffic \u0026 Connections"
         }
       ]
     },
