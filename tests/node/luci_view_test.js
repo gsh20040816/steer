@@ -339,6 +339,10 @@ async function runTests() {
 	assert.ok(!css.includes('divide-y'), 'steer.css must not contain invalid divide-y property');
 	assert.ok(!/\.steer-inspector__dl\s+dd\s*\{[^}]*white-space\s*:\s*nowrap/.test(css),
 		'steer.css .steer-inspector__dl dd must not force white-space: nowrap');
+	assert.ok(!/\.steer-page\s*\{[^}]*max-width\s*:\s*1200px/.test(css),
+		'steer.css .steer-page must expand to full screen width instead of capping at 1200px');
+	assert.ok(/\.steer-conn-table\s*\{[^}]*table-layout\s*:\s*fixed/.test(css),
+		'steer.css .steer-conn-table must use fixed layout to avoid left-side clipping');
 
 	// 2. nodes.js checks
 	{
@@ -698,7 +702,10 @@ async function runTests() {
 		});
 		const view = h.loadView('settings.js');
 		await view.load();
-		await view.render();
+		const settingsRoot = await view.render();
+		assert.ok(String(settingsRoot.attributes?.class || '').includes('steer-page'), 'settings.js must wrap in .steer-page');
+		assert.ok(findElements(settingsRoot, (c) => String(c.attributes?.class || '').includes('steer-header')).length > 0,
+			'settings.js must render unified .steer-header');
 		const map = h.maps[0];
 
 		const mainSec = map.sections.find((s) => s.sectiontype == 'steer');
@@ -832,7 +839,10 @@ async function runTests() {
 
 		const rulesView = h.loadView('rules.js');
 		const rulesData = await rulesView.load();
-		await rulesView.render(rulesData);
+		const rulesRoot = await rulesView.render(rulesData);
+		assert.ok(String(rulesRoot.attributes?.class || '').includes('steer-page'), 'rules.js must wrap in .steer-page');
+		assert.ok(findElements(rulesRoot, (c) => String(c.attributes?.class || '').includes('steer-header')).length > 0,
+			'rules.js must render unified .steer-header');
 		const rulesMap = h.maps[0];
 		const bypassSec = rulesMap.sections.find((s) => s.sectiontype == 'steer');
 		assert.ok(bypassSec.options.find((o) => o.option == 'bypass_source_cidr'));

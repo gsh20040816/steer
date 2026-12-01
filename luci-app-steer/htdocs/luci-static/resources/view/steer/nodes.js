@@ -1614,19 +1614,19 @@ const nodesView = view.extend({
 					routeProbeGate.bindForm(formNode?.querySelector?.('#cbi-steer-route') || formNode);
 
 					const manualBatch = renderBatchSpeedtests(enabledManualIds, nodeProbeGate, () => nodeSectionEl);
-					const toolbar = E('section', { 'class': 'steer-node-toolbar' }, [
-						E('div', { 'class': 'steer-node-toolbar__info' }, [
-							E('h3', {}, _('Import & Speedtest'))
+					const header = E('div', { 'class': 'steer-header' }, [
+						E('div', { 'class': 'steer-header__title' }, [
+							E('span', { 'class': 'steer-header__name' }, _('Nodes & Routes'))
 						]),
-						E('div', { 'class': 'steer-btn-group' }, [
+						E('div', { 'class': 'steer-header__actions steer-btn-group' }, [
 							importBtn,
 							manualBatch || ''
 						].filter(Boolean))
 					]);
 
 					renderSubNodesPanel();
-					return E('div', { 'class': 'steer-page' }, [
-						toolbar,
+					return E('div', { 'class': 'steer-page steer-form-page' }, [
+						header,
 						formNode,
 						subPanelHost
 					]);

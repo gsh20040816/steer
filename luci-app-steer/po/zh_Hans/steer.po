@@ -1392,8 +1392,6 @@ msgstr "导出链接"
 msgid "Generating the Node share link…"
 msgstr "正在生成节点分享链接…"
 
-msgid "Import & Speedtest"
-msgstr "导入与测速"
 
 msgid "Import into pending configuration"
 msgstr "导入到待保存配置"

@@ -248,7 +248,26 @@ return view.extend({
 		return m.render().then((formNode) =>
 			steer.focusSection(dns, 'dns_profile')
 				.then((focused) => focused || steer.focusSection(lp, 'local_proxy'))
-				.then(() => formNode)
+				.then(() => {
+					const mainSection = formNode?.querySelector?.('#cbi-steer-main');
+					const bootSection = formNode?.querySelector?.('#cbi-steer-bootstrap');
+					mainSection?.classList?.add('steer-named-grid');
+					bootSection?.classList?.add('steer-named-grid', 'steer-named-grid--compact');
+					if (mainSection && bootSection && mainSection.parentNode) {
+						const topGrid = E('div', { 'class': 'steer-grid-2 steer-settings-top' });
+						mainSection.parentNode.insertBefore(topGrid, mainSection);
+						topGrid.appendChild(mainSection);
+						topGrid.appendChild(bootSection);
+					}
+					return E('div', { 'class': 'steer-page steer-form-page' }, [
+						E('div', { 'class': 'steer-header' }, [
+							E('div', { 'class': 'steer-header__title' }, [
+								E('span', { 'class': 'steer-header__name' }, _('Network & Settings'))
+							])
+						]),
+						formNode
+					]);
+				})
 		);
 	},
 

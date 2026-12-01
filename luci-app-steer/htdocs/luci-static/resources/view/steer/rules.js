@@ -419,7 +419,17 @@ return view.extend({
 		o.rmempty = false;
 		addReferences(o, routeReferences);
 
-		return m.render().then((formNode) => steer.focusSection(orderedSection, 'rule').then(() => formNode));
+		return m.render().then((formNode) => steer.focusSection(orderedSection, 'rule').then(() => {
+			formNode?.querySelector?.('#cbi-steer-main')?.classList?.add('steer-named-grid');
+			return E('div', { 'class': 'steer-page steer-form-page' }, [
+				E('div', { 'class': 'steer-header' }, [
+					E('div', { 'class': 'steer-header__title' }, [
+						E('span', { 'class': 'steer-header__name' }, _('Rules & Bypass'))
+					])
+				]),
+				formNode
+			]);
+		}));
 	},
 
 	handleSaveApply: function(ev, mode) {

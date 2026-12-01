@@ -307,7 +307,12 @@ return view.extend({
 		}, 2);
 
 		return E('div', { 'class': 'steer-page' }, [
-			E('div', { 'class': 'steer-subtabs' }, [ btnConn, btnLogs ]),
+			E('div', { 'class': 'steer-header' }, [
+				E('div', { 'class': 'steer-header__title' }, [
+					E('span', { 'class': 'steer-header__name' }, _('Connections & Logs'))
+				]),
+				E('div', { 'class': 'steer-subtabs' }, [ btnConn, btnLogs ])
+			]),
 			connPane,
 			logPane
 		]);
