@@ -101,6 +101,8 @@ struct ConfigurationFormView: View {
                 model.draftValue(in: section, key: key)?.stringValue ?? ""
             },
             set: { value in
+                let current = model.draftValue(in: section, key: key)?.stringValue ?? ""
+                guard value != current else { return }
                 model.setDraftValue(
                     in: section,
                     key: key,
@@ -113,7 +115,11 @@ struct ConfigurationFormView: View {
     private func boolBinding(_ section: String, _ key: String) -> Binding<Bool> {
         Binding(
             get: { model.draftValue(in: section, key: key)?.boolValue ?? false },
-            set: { model.setDraftValue(in: section, key: key, value: .bool($0)) }
+            set: { value in
+                let current = model.draftValue(in: section, key: key)?.boolValue ?? false
+                guard value != current else { return }
+                model.setDraftValue(in: section, key: key, value: .bool(value))
+            }
         )
     }
 
@@ -121,6 +127,8 @@ struct ConfigurationFormView: View {
         Binding(
             get: { Int(model.draftValue(in: section, key: key)?.numberValue ?? 0) },
             set: { value in
+                let current = Int(model.draftValue(in: section, key: key)?.numberValue ?? 0)
+                guard value != current else { return }
                 model.setDraftValue(
                     in: section,
                     key: key,
@@ -138,8 +146,12 @@ struct ConfigurationFormView: View {
                 return Int(value)
             },
             set: { value in
-                if let value, value != 0 {
-                    model.setDraftValue(in: section, key: key, value: .number(Double(value)))
+                let rawCurrent = model.draftValue(in: section, key: key)?.numberValue
+                let current: Int? = (rawCurrent != nil && rawCurrent != 0) ? Int(rawCurrent!) : nil
+                let normalized = (value == 0) ? nil : value
+                guard normalized != current else { return }
+                if let normalized {
+                    model.setDraftValue(in: section, key: key, value: .number(Double(normalized)))
                 } else {
                     model.setDraftValue(in: section, key: key, value: nil)
                 }
@@ -154,11 +166,13 @@ struct ConfigurationFormView: View {
                 return DraftStringListCodec.text(from: values)
             },
             set: { raw in
-                let values = DraftStringListCodec.values(from: raw).map(JSONValue.string)
+                let currentValues = model.draftValue(in: section, key: key)?.arrayValue?.compactMap(\.stringValue) ?? []
+                let values = DraftStringListCodec.values(from: raw)
+                guard values != currentValues else { return }
                 model.setDraftValue(
                     in: section,
                     key: key,
-                    value: values.isEmpty ? nil : .array(values)
+                    value: values.isEmpty ? nil : .array(values.map(JSONValue.string))
                 )
             }
         )

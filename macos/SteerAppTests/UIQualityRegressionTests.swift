@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Combine
 import XCTest
 @testable import SteerApp
 
@@ -294,5 +295,61 @@ final class UIQualityRegressionTests: XCTestCase {
         }
         let reason = localizedSourceMACReason(SteerUISpec.contract.platformCapabilities["macos"]?.sourceMACReason)
         XCTAssertFalse(reason.contains("does not expose"))
+    }
+
+    func testNavigationStateChangesDoNotTriggerAppModelObjectWillChange() {
+        let model = AppModel()
+        var modelChanges = 0
+        var navigationChanges = 0
+        let cancellables = [
+            model.objectWillChange.sink { modelChanges += 1 },
+            model.navigation.objectWillChange.sink { navigationChanges += 1 },
+        ]
+        defer { _ = cancellables }
+
+        model.navigation.selectedPage = .nodes
+        model.navigation.nodesSubTab = .nodes
+        model.navigation.connectionsSubTab = .diagnostics
+        model.navigation.settingsSubTab = .system
+        model.navigateToDestination("routes")
+
+        XCTAssertEqual(modelChanges, 0)
+        XCTAssertEqual(navigationChanges, 6)
+        XCTAssertEqual(model.selectedPage, .nodes)
+        XCTAssertEqual(model.nodesSubTab, .routes)
+    }
+
+    func testUnchangedSubscriptionNodesRefreshSkipsAppModelNotification() async throws {
+        let backend = RegressionValidationBackend()
+        let model = AppModel(backend: backend)
+        model.loadInitialState()
+        while !model.hasInitializedDraft || model.isBusy {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        _ = model.nodeItems
+        _ = model.draftItems(for: "routes")
+        let decodeCountBefore = model.draftDecodeCount
+
+        var modelChanges = 0
+        let cancellable = model.objectWillChange.sink { modelChanges += 1 }
+        defer { _ = cancellable }
+
+        model.refreshSubscriptionNodes()
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        XCTAssertEqual(modelChanges, 0)
+        XCTAssertEqual(model.draftDecodeCount, decodeCountBefore)
+        XCTAssertEqual(model.subscriptionNodeInventory, .empty)
+    }
+
+    func testNoOpRawDraftUpdateDoesNotMarkDraftDirty() {
+        let model = AppModel()
+        model.rawJSON = #"{"main":{"schema_version":10,"log_level":"warn"}}"#
+        model.isDirty = false
+
+        model.updateRawDraft(model.rawJSON)
+
+        XCTAssertFalse(model.isDirty)
     }
 }

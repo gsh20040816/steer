@@ -534,7 +534,7 @@ struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
 /// interface. Subscription nodes are not part of the configuration document:
 /// they are shown read-only and never written into a draft. `manualCopy` is
 /// the shared "Copy to my nodes" result without an ID.
-struct SubscriptionNode: Decodable, Identifiable, Sendable {
+struct SubscriptionNode: Decodable, Identifiable, Sendable, Equatable {
     let id: String
     let object: [String: JSONValue]
     let manualCopy: [String: JSONValue]?
@@ -556,12 +556,12 @@ struct SubscriptionNode: Decodable, Identifiable, Sendable {
     }
 }
 
-struct SubscriptionNodeGroup: Decodable, Identifiable, Sendable {
+struct SubscriptionNodeGroup: Decodable, Identifiable, Sendable, Equatable {
     let id: String
     let nodes: [SubscriptionNode]
 }
 
-struct SubscriptionNodeInventory: Decodable, Sendable {
+struct SubscriptionNodeInventory: Decodable, Sendable, Equatable {
     let subscriptions: [SubscriptionNodeGroup]
 
     static let empty = SubscriptionNodeInventory(subscriptions: [])
@@ -684,7 +684,7 @@ private struct ControlResponse: Decodable {
     }
 }
 
-indirect enum JSONValue: Codable, Sendable {
+indirect enum JSONValue: Codable, Sendable, Equatable {
     case object([String: JSONValue])
     case array([JSONValue])
     case string(String)
@@ -1277,23 +1277,31 @@ struct HelperBackendClient: BackendClient {
             ("subscription.error.log", "/Library/Logs/Steer/subscription.error.log"),
             ("subscription.log", "/Library/Logs/Steer/subscription.log"),
         ]
-        var sections: [String] = []
-        for (name, path) in sources {
-            let result = try await Self.execute(
-                URL(fileURLWithPath: "/usr/bin/tail"),
-                ["-n", "120", path]
-            )
-            guard result.status == 0 else { continue }
-            let body = String(decoding: result.stdout, as: UTF8.self)
-                .replacingOccurrences(
-                    of: "\u{001B}\\[[0-9;]*m",
-                    with: "",
-                    options: .regularExpression
-                )
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !body.isEmpty { sections.append("== \(name) ==\n\(body)") }
+        let tailURL = URL(fileURLWithPath: "/usr/bin/tail")
+        let collected = await withTaskGroup(of: (Int, String?).self) { group in
+            for (index, (name, path)) in sources.enumerated() {
+                group.addTask {
+                    guard let result = try? await Self.execute(tailURL, ["-n", "120", path]),
+                          result.status == 0 else {
+                        return (index, nil)
+                    }
+                    let body = String(decoding: result.stdout, as: UTF8.self)
+                        .replacingOccurrences(
+                            of: "\u{001B}\\[[0-9;]*m",
+                            with: "",
+                            options: .regularExpression
+                        )
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    return (index, body.isEmpty ? nil : "== \(name) ==\n\(body)")
+                }
+            }
+            var sections = Array<String?>(repeating: nil, count: sources.count)
+            for await (index, section) in group {
+                sections[index] = section
+            }
+            return sections.compactMap { $0 }
         }
-        return sections.joined(separator: "\n\n")
+        return collected.joined(separator: "\n\n")
     }
 
     func versions() async throws -> RuntimeVersions {
@@ -1679,12 +1687,39 @@ struct HelperBackendClient: BackendClient {
     }
 }
 
+/// Navigation state kept separate from AppModel so switching tabs or sub-tabs
+/// only invalidates navigation-aware views without re-evaluating the entire app state.
 @MainActor
-final class AppModel: ObservableObject {
+final class AppNavigationState: ObservableObject {
     @Published var selectedPage: AppPage = .overview
     @Published var nodesSubTab: NodesSubTab = .routes
     @Published var connectionsSubTab: ConnectionsSubTab = .live
     @Published var settingsSubTab: SettingsSubTab = .general
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    let navigation = AppNavigationState()
+
+    var selectedPage: AppPage {
+        get { navigation.selectedPage }
+        set { navigation.selectedPage = newValue }
+    }
+
+    var nodesSubTab: NodesSubTab {
+        get { navigation.nodesSubTab }
+        set { navigation.nodesSubTab = newValue }
+    }
+
+    var connectionsSubTab: ConnectionsSubTab {
+        get { navigation.connectionsSubTab }
+        set { navigation.connectionsSubTab = newValue }
+    }
+
+    var settingsSubTab: SettingsSubTab {
+        get { navigation.settingsSubTab }
+        set { navigation.settingsSubTab = newValue }
+    }
     @Published var rawJSON = "{\n  \"main\": {}\n}"
     @Published var runtime = RuntimeStatus()
     @Published private(set) var overviewLifecycle = OverviewLifecycleState()
@@ -1706,8 +1741,9 @@ final class AppModel: ObservableObject {
     /// next to the draft's manual nodes but never written into the draft.
     @Published private(set) var subscriptionNodeInventory = SubscriptionNodeInventory.empty {
         didSet {
+            guard oldValue != subscriptionNodeInventory else { return }
             // Route details name their subscription nodes, so every derived
-            // item list is rebuilt.
+            // item list is rebuilt when the inventory actually changes.
             cachedSubscriptionNodeItems = nil
             cachedNodeItems = nil
             cachedDraftItems.removeAll(keepingCapacity: true)
@@ -1855,7 +1891,7 @@ final class AppModel: ObservableObject {
     }
 
     func updateRawDraft(_ document: String) {
-        guard canEditDraft else { return }
+        guard canEditDraft, document != rawJSON else { return }
         rawJSON = document
         markDirty()
     }
@@ -1917,10 +1953,14 @@ final class AppModel: ObservableObject {
                 if let probeResults = try? await self.backend.probeResults() {
                     self.installProbeResults(probeResults)
                 }
-                self.versions = try await self.backend.versions()
-                self.subscriptionRuntime = try await self.backend.subscriptionStatuses()
-                self.geositeNames = try await self.backend.geoCatalog(kind: "geosite")
-                self.geoipNames = try await self.backend.geoCatalog(kind: "geoip")
+                async let versionsTask = self.backend.versions()
+                async let subscriptionRuntimeTask = self.backend.subscriptionStatuses()
+                async let geositeTask = self.backend.geoCatalog(kind: "geosite")
+                async let geoipTask = self.backend.geoCatalog(kind: "geoip")
+                self.versions = try await versionsTask
+                self.subscriptionRuntime = try await subscriptionRuntimeTask
+                self.geositeNames = try await geositeTask
+                self.geoipNames = try await geoipTask
                 if preservedConcurrentDraft {
                     self.message = "已连接服务；载入期间产生的本地修改已保留，尚未保存"
                 } else {
@@ -3162,8 +3202,12 @@ final class AppModel: ObservableObject {
             let inventory = try await backend.subscriptionNodes()
             // A newer read or a node operation result already replaced it.
             guard sequence == subscriptionNodeInventorySequence else { return }
-            subscriptionNodeInventory = inventory
-            subscriptionNodeError = ""
+            if subscriptionNodeInventory != inventory {
+                subscriptionNodeInventory = inventory
+            }
+            if !subscriptionNodeError.isEmpty {
+                subscriptionNodeError = ""
+            }
         } catch {
             guard sequence == subscriptionNodeInventorySequence else { return }
             subscriptionNodeError = "\(SteerUISpec.subscriptionNodeMessage("load_failed"))：\(subscriptionNodeFailureText(error))"
@@ -3172,7 +3216,9 @@ final class AppModel: ObservableObject {
 
     private func installSubscriptionNodeInventory(_ inventory: SubscriptionNodeInventory) {
         subscriptionNodeInventorySequence &+= 1
-        subscriptionNodeInventory = inventory
+        if subscriptionNodeInventory != inventory {
+            subscriptionNodeInventory = inventory
+        }
     }
 
     func subscriptionStatus(_ id: String) -> SubscriptionRuntimeStatus? {
@@ -4080,7 +4126,7 @@ final class AppModel: ObservableObject {
     }
 }
 
-struct DraftItem: Identifiable {
+struct DraftItem: Identifiable, Equatable {
     let id: String
     let index: Int
     let identifier: String

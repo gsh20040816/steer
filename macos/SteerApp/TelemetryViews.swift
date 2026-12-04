@@ -286,7 +286,7 @@ final class TelemetryMonitor: ObservableObject {
     }
 
     private func apply(_ payload: TelemetrySnapshot) {
-        available = true
+        if !available { available = true }
         let now = Date()
         let interval = prevPollTime.map { max(0.5, now.timeIntervalSince($0)) } ?? 2.0
         if let pd = prevDown, let pu = prevUp,
@@ -300,16 +300,16 @@ final class TelemetryMonitor: ObservableObject {
         prevDown = payload.downloadTotal
         prevUp = payload.uploadTotal
         prevPollTime = now
-        downloadTotal = payload.downloadTotal
-        uploadTotal = payload.uploadTotal
-        proxies = payload.proxies
+        if downloadTotal != payload.downloadTotal { downloadTotal = payload.downloadTotal }
+        if uploadTotal != payload.uploadTotal { uploadTotal = payload.uploadTotal }
+        if proxies != payload.proxies { proxies = payload.proxies }
 
         downHistoryKBps.removeFirst()
         downHistoryKBps.append(downRateBps / 1024.0)
         upHistoryKBps.removeFirst()
         upHistoryKBps.append(upRateBps / 1024.0)
 
-        connections = payload.connections.map { raw in
+        let nextConnections = payload.connections.map { raw in
             LiveConnectionItem(
                 id: raw.id,
                 host: raw.host,
@@ -324,6 +324,9 @@ final class TelemetryMonitor: ObservableObject {
                 upload: raw.upload,
                 start: raw.start
             )
+        }
+        if connections != nextConnections {
+            connections = nextConnections
         }
     }
 }

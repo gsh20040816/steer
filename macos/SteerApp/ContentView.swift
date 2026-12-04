@@ -30,7 +30,61 @@ struct DraftActionButtons: View {
     }
 }
 
-struct ContentView: View {
+struct ContentView: View, Equatable {
+    let model: AppModel
+
+    static func == (lhs: ContentView, rhs: ContentView) -> Bool {
+        lhs.model === rhs.model
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            SidebarView(model: model, navigation: model.navigation)
+        } detail: {
+            PageView(model: model, navigation: model.navigation)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    PendingChangesInset(model: model)
+                }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                SubTabToolbarPicker(navigation: model.navigation)
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                PrimaryToolbarActions(model: model)
+            }
+        }
+        .modifier(DraftDialogModifier(model: model))
+    }
+}
+
+private struct PrimaryToolbarActions: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.small)
+            .frame(width: 16, height: 16)
+            .opacity(model.isBusy ? 1 : 0)
+            .accessibilityHidden(!model.isBusy)
+
+        Toggle("Steer", isOn: Binding(
+            get: { model.savedEnabled },
+            set: { model.setEnabledAndApply($0) }
+        ))
+        .toggleStyle(.switch)
+        .disabled(!model.canToggleEnabled)
+        .help(model.enableToggleHelp)
+
+        Button { model.refreshStatus() } label: {
+            Label("刷新", systemImage: "arrow.clockwise")
+        }
+        .help("刷新服务运行状态")
+        .disabled(model.isBusy || model.pendingDraftAction != nil)
+    }
+}
+
+private struct PendingChangesInset: View {
     @ObservedObject var model: AppModel
 
     private var showPendingBar: Bool {
@@ -40,83 +94,60 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            SidebarView(model: model)
-        } detail: {
-            PageView(model: model)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if showPendingBar {
-                        PendingChangesBar(model: model)
-                    }
-                }
+        if showPendingBar {
+            PendingChangesBar(model: model)
         }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                SubTabToolbarPicker(model: model)
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                if model.isBusy {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Toggle("Steer", isOn: Binding(
-                    get: { model.savedEnabled },
-                    set: { model.setEnabledAndApply($0) }
-                ))
-                .toggleStyle(.switch)
-                .disabled(!model.canToggleEnabled)
-                .help(model.enableToggleHelp)
+    }
+}
 
-                Button { model.refreshStatus() } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                }
-                .help("刷新服务运行状态")
-                .disabled(model.isBusy || model.pendingDraftAction != nil)
-            }
-        }
-        .confirmationDialog(
-            model.draftGuardTitle,
-            isPresented: Binding(
-                get: {
-                    model.pendingDraftAction != nil && model.pendingDraftAction != .terminate
-                },
-                set: { isPresented in
-                    guard !isPresented else { return }
-                    DispatchQueue.main.async {
-                        if model.pendingDraftAction != nil {
-                            model.resolveDraftGuard(.cancel)
+private struct DraftDialogModifier: ViewModifier {
+    @ObservedObject var model: AppModel
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                model.draftGuardTitle,
+                isPresented: Binding(
+                    get: {
+                        model.pendingDraftAction != nil && model.pendingDraftAction != .terminate
+                    },
+                    set: { isPresented in
+                        guard !isPresented else { return }
+                        DispatchQueue.main.async {
+                            if model.pendingDraftAction != nil {
+                                model.resolveDraftGuard(.cancel)
+                            }
                         }
                     }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("保存") { model.resolveDraftGuard(.save) }
+                    .disabled(!model.canSaveForPendingDraftAction)
+                Button("丢弃", role: .destructive) { model.resolveDraftGuard(.discard) }
+                Button("取消", role: .cancel) { model.resolveDraftGuard(.cancel) }
+            } message: {
+                Text(model.draftGuardExplanation)
+            }
+            .alert(
+                "配置冲突",
+                isPresented: Binding(
+                    get: { model.revisionConflict != nil },
+                    set: { _ in }
+                )
+            ) {
+                Button("重新载入服务器配置", role: .destructive) {
+                    model.reloadSavedAfterRevisionConflict()
                 }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("保存") { model.resolveDraftGuard(.save) }
-                .disabled(!model.canSaveForPendingDraftAction)
-            Button("丢弃", role: .destructive) { model.resolveDraftGuard(.discard) }
-            Button("取消", role: .cancel) { model.resolveDraftGuard(.cancel) }
-        } message: {
-            Text(model.draftGuardExplanation)
-        }
-        .alert(
-            "配置冲突",
-            isPresented: Binding(
-                get: { model.revisionConflict != nil },
-                set: { _ in }
-            )
-        ) {
-            Button("重新载入服务器配置", role: .destructive) {
-                model.reloadSavedAfterRevisionConflict()
+                Button("保留本地工作副本", role: .cancel) {
+                    model.keepLocalDraftAfterRevisionConflict()
+                }
+                Button("覆盖服务器配置", role: .destructive) {
+                    model.overwriteAfterRevisionConflict()
+                }
+            } message: {
+                Text(model.revisionConflictExplanation)
             }
-            Button("保留本地工作副本", role: .cancel) {
-                model.keepLocalDraftAfterRevisionConflict()
-            }
-            Button("覆盖服务器配置", role: .destructive) {
-                model.overwriteAfterRevisionConflict()
-            }
-        } message: {
-            Text(model.revisionConflictExplanation)
-        }
     }
 }
 
@@ -179,12 +210,12 @@ private struct PendingChangesBar: View {
 }
 
 private struct SubTabToolbarPicker: View {
-    @ObservedObject var model: AppModel
+    @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
-        switch model.selectedPage {
+        switch navigation.selectedPage {
         case .nodes:
-            Picker("节点与路由", selection: $model.nodesSubTab) {
+            Picker("节点与路由", selection: $navigation.nodesSubTab) {
                 ForEach(NodesSubTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
@@ -192,7 +223,7 @@ private struct SubTabToolbarPicker: View {
             .pickerStyle(.segmented)
             .labelsHidden()
         case .connections:
-            Picker("连接与日志", selection: $model.connectionsSubTab) {
+            Picker("连接与日志", selection: $navigation.connectionsSubTab) {
                 ForEach(ConnectionsSubTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
@@ -200,7 +231,7 @@ private struct SubTabToolbarPicker: View {
             .pickerStyle(.segmented)
             .labelsHidden()
         case .settings:
-            Picker("网络与设置", selection: $model.settingsSubTab) {
+            Picker("网络与设置", selection: $navigation.settingsSubTab) {
                 ForEach(SettingsSubTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
@@ -214,23 +245,19 @@ private struct SubTabToolbarPicker: View {
 }
 
 private struct SidebarView: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject private var monitor = TelemetryMonitor.shared
+    let model: AppModel
+    @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
         List(selection: Binding<AppPage?>(
-            get: { model.selectedPage },
-            set: { if let page = $0 { model.selectedPage = page } }
+            get: { navigation.selectedPage },
+            set: { if let page = $0 { navigation.selectedPage = page } }
         )) {
             ForEach(AppPage.allCases) { page in
                 HStack {
                     Label(page.navigationLabel, systemImage: page.systemImage)
                     Spacer()
-                    if let badge = count(for: page), badge > 0 {
-                        Text(badge, format: .number)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                    SidebarPageBadge(model: model, page: page)
                 }
                 .tag(page)
             }
@@ -239,25 +266,58 @@ private struct SidebarView: View {
         .navigationTitle("Steer")
         .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 250)
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 8, height: 8)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.runtimeStatusText)
-                        .font(.caption.weight(.medium))
-                    if model.isDirty {
-                        Text("有未保存修改")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            SidebarStatusFooter(model: model)
         }
     }
+}
+
+@ViewBuilder
+private func SidebarPageBadge(model: AppModel, page: AppPage) -> some View {
+    switch page {
+    case .nodes, .rules:
+        SidebarDraftCountBadge(model: model, page: page)
+    case .connections:
+        SidebarConnectionsBadge()
+    case .overview, .settings:
+        EmptyView()
+    }
+}
+
+private struct SidebarDraftCountBadge: View {
+    @ObservedObject var model: AppModel
+    let page: AppPage
+
+    private var badge: Int {
+        switch page {
+        case .nodes: return model.nodeCount
+        case .rules: return model.itemCount(for: "rules")
+        default: return 0
+        }
+    }
+
+    var body: some View {
+        if badge > 0 {
+            Text(badge, format: .number)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct SidebarConnectionsBadge: View {
+    @ObservedObject private var monitor = TelemetryMonitor.shared
+
+    var body: some View {
+        if monitor.available, !monitor.connections.isEmpty {
+            Text(monitor.connections.count, format: .number)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct SidebarStatusFooter: View {
+    @ObservedObject var model: AppModel
 
     private var statusColor: Color {
         if model.runtime.healthy && model.runtime.error.isEmpty { return .green }
@@ -265,83 +325,143 @@ private struct SidebarView: View {
         return .orange
     }
 
-    private func count(for page: AppPage) -> Int? {
-        switch page {
-        case .nodes: return model.nodeCount
-        case .rules: return model.itemCount(for: "rules")
-        case .connections: return monitor.available ? monitor.connections.count : nil
-        default: return nil
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.runtimeStatusText)
+                    .font(.caption.weight(.medium))
+                if model.isDirty {
+                    Text("有未保存修改")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
+            Spacer()
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 }
 
 struct PageView: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
+    @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
         Group {
-            switch model.selectedPage {
+            switch navigation.selectedPage {
             case .overview:
                 OverviewView(model: model)
             case .nodes:
-                NodesAndRoutesPage(model: model)
+                NodesAndRoutesPage(model: model, navigation: navigation)
             case .rules:
                 DraftCollectionView(model: model, descriptor: .rules)
             case .connections:
-                ConnectionsAndLogsPage(model: model)
+                ConnectionsAndLogsPage(model: model, navigation: navigation)
             case .settings:
-                SettingsAndNetworkPage(model: model)
+                SettingsAndNetworkPage(model: model, navigation: navigation)
             }
         }
-        .navigationTitle(model.selectedPage.navigationLabel)
+        .navigationTitle(navigation.selectedPage.navigationLabel)
+    }
+}
+
+private struct LazyTabHost<Tab: Hashable, Content: View>: View {
+    let activeTab: Tab
+    let allTabs: [Tab]
+    @ViewBuilder let content: (Tab) -> Content
+    @State private var mountedTabs: Set<Tab> = []
+
+    var body: some View {
+        ZStack {
+            ForEach(allTabs, id: \.self) { tab in
+                if tab == activeTab || mountedTabs.contains(tab) {
+                    let isActive = tab == activeTab
+                    content(tab)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .disabled(!isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
+                }
+            }
+        }
+        .onAppear {
+            mountedTabs.insert(activeTab)
+        }
+        .onChange(of: activeTab) { newTab in
+            mountedTabs.insert(newTab)
+        }
     }
 }
 
 private struct NodesAndRoutesPage: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
+    @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
-        switch model.nodesSubTab {
-        case .routes:
-            DraftCollectionView(model: model, descriptor: .routes)
-        case .nodes:
-            DraftCollectionView(model: model, descriptor: .nodes)
-        case .subscriptions:
-            DraftCollectionView(model: model, descriptor: .subscriptions)
-        case .wireguard:
-            WireGuardPage(model: model)
+        LazyTabHost(activeTab: navigation.nodesSubTab, allTabs: NodesSubTab.allCases) { tab in
+            switch tab {
+            case .routes:
+                DraftCollectionView(model: model, descriptor: .routes)
+            case .nodes:
+                DraftCollectionView(model: model, descriptor: .nodes)
+            case .subscriptions:
+                DraftCollectionView(model: model, descriptor: .subscriptions)
+            case .wireguard:
+                WireGuardPage(model: model)
+            }
+        }
+        .onAppear {
+            if navigation.nodesSubTab == .nodes {
+                model.refreshSubscriptionNodes()
+            }
+        }
+        .onChange(of: navigation.nodesSubTab) { newTab in
+            if newTab == .nodes {
+                model.refreshSubscriptionNodes()
+            }
         }
     }
 }
 
 private struct ConnectionsAndLogsPage: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
+    @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
-        switch model.connectionsSubTab {
-        case .live:
-            LiveConnectionsView(monitor: TelemetryMonitor.shared, model: model)
-        case .diagnostics:
-            DiagnosticsView(model: model)
+        LazyTabHost(activeTab: navigation.connectionsSubTab, allTabs: ConnectionsSubTab.allCases) { tab in
+            switch tab {
+            case .live:
+                LiveConnectionsView(monitor: TelemetryMonitor.shared, model: model)
+            case .diagnostics:
+                DiagnosticsView(model: model)
+            }
         }
     }
 }
 
 private struct SettingsAndNetworkPage: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
+    @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
-        switch model.settingsSubTab {
-        case .general:
-            ConfigurationFormView(model: model)
-        case .dns:
-            DraftCollectionView(model: model, descriptor: .dns)
-        case .proxies:
-            DraftCollectionView(model: model, descriptor: .proxies)
-        case .system:
-            SystemView(model: model)
-        case .raw:
-            ConfigurationView(model: model)
+        LazyTabHost(activeTab: navigation.settingsSubTab, allTabs: SettingsSubTab.allCases) { tab in
+            switch tab {
+            case .general:
+                ConfigurationFormView(model: model)
+            case .dns:
+                DraftCollectionView(model: model, descriptor: .dns)
+            case .proxies:
+                DraftCollectionView(model: model, descriptor: .proxies)
+            case .system:
+                SystemView(model: model)
+            case .raw:
+                ConfigurationView(model: model)
+            }
         }
     }
 }
@@ -807,13 +927,33 @@ struct DraftCollectionView: View {
     private var allItems: [DraftItem] {
         descriptor.key == "nodes" ? model.nodeItems : model.draftItems(for: descriptor.key)
     }
-    private var isSubscriptionNodeGroup: Bool { descriptor.key == "nodes" && activeNodeGroup != "_manual" }
-    private var activeNodeGroup: String {
-        nodeGroups.contains(where: { $0.id == selectedNodeGroup }) ? selectedNodeGroup : "_manual"
+    private func nodeGroups(from allItems: [DraftItem]) -> [NodeCollectionGroup] {
+        guard descriptor.key == "nodes" else { return [] }
+        var manualCount = 0
+        var subscriptionCounts: [String: Int] = [:]
+        for item in allItems {
+            if let source = item.sourceSubscription {
+                subscriptionCounts[source, default: 0] += 1
+            } else {
+                manualCount += 1
+            }
+        }
+        var groups = [NodeCollectionGroup(id: "_manual", label: "手动节点", count: manualCount)]
+        for subscription in model.draftItems(for: "subscriptions") {
+            groups.append(NodeCollectionGroup(
+                id: subscription.identifier,
+                label: subscription.title,
+                count: subscriptionCounts[subscription.identifier, default: 0]
+            ))
+        }
+        return groups
     }
-    private var configuredItems: [DraftItem] {
+    private func activeNodeGroup(in groups: [NodeCollectionGroup]) -> String {
+        groups.contains(where: { $0.id == selectedNodeGroup }) ? selectedNodeGroup : "_manual"
+    }
+    private func configuredItems(from allItems: [DraftItem], activeGroup: String) -> [DraftItem] {
         if descriptor.key == "nodes" {
-            let visible = allItems.filter { ($0.sourceSubscription ?? "_manual") == activeNodeGroup }
+            let visible = allItems.filter { ($0.sourceSubscription ?? "_manual") == activeGroup }
             return model.nodeItemsSortedForDisplay(visible, mode: nodeSortMode, direction: nodeSortDirection)
         }
         if descriptor.key == "rules" {
@@ -821,44 +961,43 @@ struct DraftCollectionView: View {
         }
         return allItems
     }
-    private var items: [DraftItem] {
-        guard !dragPreviewIDs.isEmpty else { return configuredItems }
-        let byID = Dictionary(uniqueKeysWithValues: configuredItems.map { ($0.id, $0) })
+    private func resolvedItems(from configured: [DraftItem]) -> [DraftItem] {
+        guard !dragPreviewIDs.isEmpty else { return configured }
+        let byID = Dictionary(uniqueKeysWithValues: configured.map { ($0.id, $0) })
         return dragPreviewIDs.compactMap { byID[$0] }
     }
-    private var defaultRule: DraftItem? { allItems.first(where: isDefaultRule) }
+    private var configuredItems: [DraftItem] {
+        let currentAll = allItems
+        let groups = nodeGroups(from: currentAll)
+        return configuredItems(from: currentAll, activeGroup: activeNodeGroup(in: groups))
+    }
+    private var items: [DraftItem] { resolvedItems(from: configuredItems) }
     private var nodeSortDirection: String { nodeSortWorstFirst ? "worst_first" : "best_first" }
     private var orderingEnabled: Bool { descriptor.key != "nodes" || nodeSortMode == "default" }
-    private var enabledVisibleNodeIDs: [String] { items.filter(\.enabled).map(\.identifier) }
-
-    private var nodeGroups: [NodeCollectionGroup] {
-        guard descriptor.key == "nodes" else { return [] }
-        var groups = [NodeCollectionGroup(
-            id: "_manual", label: "手动节点",
-            count: allItems.filter { !$0.subscriptionOwned }.count
-        )]
-        for subscription in model.draftItems(for: "subscriptions") {
-            groups.append(NodeCollectionGroup(
-                id: subscription.identifier, label: subscription.title,
-                count: allItems.filter { $0.sourceSubscription == subscription.identifier }.count
-            ))
-        }
-        return groups
-    }
 
     var body: some View {
+        let currentAllItems = allItems
+        let currentGroups = nodeGroups(from: currentAllItems)
+        let currentActiveGroup = activeNodeGroup(in: currentGroups)
+        let isSubNodeGroup = descriptor.key == "nodes" && currentActiveGroup != "_manual"
+        let currentConfigured = configuredItems(from: currentAllItems, activeGroup: currentActiveGroup)
+        let currentItems = resolvedItems(from: currentConfigured)
+        let defaultRule = descriptor.key == "rules" ? currentAllItems.first(where: isDefaultRule) : nil
+        let selectedItem = selection.flatMap { id in currentItems.first(where: { $0.id == id }) }
+        let enabledVisibleIDs = descriptor.key == "nodes" ? currentItems.filter(\.enabled).map(\.identifier) : []
+
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(descriptor.title, systemImage: descriptor.symbol)
                     .font(.headline)
-                Text(descriptor.key == "nodes" ? "\(items.count) / \(allItems.count) 项" : "\(allItems.count) 项")
+                Text(descriptor.key == "nodes" ? "\(currentItems.count) / \(currentAllItems.count) 项" : "\(currentAllItems.count) 项")
                     .foregroundStyle(.secondary)
                 if descriptor.key == "nodes" {
                     Picker("节点分组", selection: Binding(
-                        get: { activeNodeGroup },
+                        get: { currentActiveGroup },
                         set: { selectedNodeGroup = $0 }
                     )) {
-                        ForEach(nodeGroups) { group in
+                        ForEach(currentGroups) { group in
                             Text("\(group.label) · \(group.count)").tag(group.id)
                         }
                     }
@@ -867,8 +1006,8 @@ struct DraftCollectionView: View {
                     .onChange(of: selectedNodeGroup) { _ in selection = nil }
                 }
                 Spacer()
-                if isSubscriptionNodeGroup {
-                    subscriptionNodeHeaderActions
+                if isSubNodeGroup {
+                    subscriptionNodeHeaderActions(selectedItem: selectedItem)
                 }
                 if descriptor.key == "wireguard_tunnels" {
                     Button {
@@ -888,13 +1027,13 @@ struct DraftCollectionView: View {
                     .disabled(model.isBusy || model.draftSyntaxError != nil)
                     Menu("批量测速") {
                         Button("批量连接测试") {
-                            model.runAllNodeProbes(download: false, nodeIDs: enabledVisibleNodeIDs)
+                            model.runAllNodeProbes(download: false, nodeIDs: enabledVisibleIDs)
                         }
                         Button("批量下载测试") {
-                            model.runAllNodeProbes(download: true, nodeIDs: enabledVisibleNodeIDs)
+                            model.runAllNodeProbes(download: true, nodeIDs: enabledVisibleIDs)
                         }
                     }
-                    .disabled(model.isBusy || model.isDirty || model.isBatchNodeProbeRunning || enabledVisibleNodeIDs.isEmpty)
+                    .disabled(model.isBusy || model.isDirty || model.isBatchNodeProbeRunning || enabledVisibleIDs.isEmpty)
                 }
                 if descriptor.key == "subscriptions", let selectedItem {
                     Button("立即更新") { model.updateSubscription(selectedItem.identifier) }
@@ -914,13 +1053,12 @@ struct DraftCollectionView: View {
 
             Group {
                 if descriptor.key == "nodes" {
-                    nodeTable
+                    nodeTable(items: currentItems, isSubscriptionNodeGroup: isSubNodeGroup)
                 } else {
-                    standardTable
+                    standardTable(items: currentItems)
                 }
             }
             .disabled(!model.canEditDraft || model.draftSyntaxError != nil)
-            .animation(.snappy(duration: 0.16), value: items.map(\.id))
             .overlay {
                 if let syntaxError = model.draftSyntaxError {
                     VStack(spacing: 9) {
@@ -939,12 +1077,12 @@ struct DraftCollectionView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(24)
-                } else if items.isEmpty {
+                } else if currentItems.isEmpty {
                     VStack(spacing: 9) {
                         Image(systemName: descriptor.symbol)
                             .font(.largeTitle)
                             .foregroundStyle(.tertiary)
-                        if isSubscriptionNodeGroup {
+                        if isSubNodeGroup {
                             Text(SteerUISpec.subscriptionNodeMessage("empty_group"))
                                 .font(.headline)
                                 .multilineTextAlignment(.center)
@@ -959,7 +1097,7 @@ struct DraftCollectionView: View {
                 }
             }
             .contextMenu(forSelectionType: DraftItem.ID.self) { selected in
-                if let id = selected.first, let item = items.first(where: { $0.id == id }) {
+                if let id = selected.first, let item = currentItems.first(where: { $0.id == id }) {
                     if descriptor.ordered {
                         Button("上移") { move(item, offset: -1) }
                             .disabled(!canMove(item, offset: -1))
@@ -984,7 +1122,7 @@ struct DraftCollectionView: View {
                     }
                 }
             } primaryAction: { selected in
-                if let id = selected.first, let item = items.first(where: { $0.id == id }) {
+                if let id = selected.first, let item = currentItems.first(where: { $0.id == id }) {
                     edit(item)
                 }
             }
@@ -1008,7 +1146,7 @@ struct DraftCollectionView: View {
                 }
             }
 
-            if hasFooterMessage {
+            if hasFooterMessage(isSubscriptionNodeGroup: isSubNodeGroup) {
                 HStack {
                     if !actionError.isEmpty {
                         Label(actionError, systemImage: "exclamationmark.triangle.fill")
@@ -1019,7 +1157,7 @@ struct DraftCollectionView: View {
                     } else if descriptor.key == "rules" {
                         Label("从上到下严格匹配；Default 必须位于最后。", systemImage: "info.circle")
                             .foregroundStyle(.secondary)
-                    } else if isSubscriptionNodeGroup {
+                    } else if isSubNodeGroup {
                         Label(SteerUISpec.subscriptionNodeMessage("read_only_note"), systemImage: "info.circle")
                             .foregroundStyle(.secondary)
                     }
@@ -1062,7 +1200,6 @@ struct DraftCollectionView: View {
         }
         .onAppear {
             openValidationFocus()
-            if descriptor.key == "nodes" { model.refreshSubscriptionNodes() }
         }
         .onChange(of: model.validationFocus?.id) { _ in openValidationFocus() }
         .alert(
@@ -1087,27 +1224,30 @@ struct DraftCollectionView: View {
         }
     }
 
-    private var nodeTable: some View {
+    private func nodeTable(items: [DraftItem], isSubscriptionNodeGroup: Bool) -> some View {
         VStack(spacing: 0) {
-            nodeListHeader
+            nodeListHeader(isSubscriptionNodeGroup: isSubscriptionNodeGroup)
             Divider()
-            collectionList { item in nodeListRow(item) }
+            collectionList(items: items) { item in
+                nodeListRow(item, isSubscriptionNodeGroup: isSubscriptionNodeGroup)
+            }
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    private var standardTable: some View {
+    private func standardTable(items: [DraftItem]) -> some View {
         VStack(spacing: 0) {
             standardListHeader
             Divider()
-            collectionList { item in standardListRow(item) }
+            collectionList(items: items) { item in standardListRow(item) }
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func collectionList<Row: View>(
+        items: [DraftItem],
         @ViewBuilder row: @escaping (DraftItem) -> Row
     ) -> some View {
         List(selection: $selection) {
@@ -1120,7 +1260,7 @@ struct DraftCollectionView: View {
         .listStyle(.inset(alternatesRowBackgrounds: true))
     }
 
-    private var hasFooterMessage: Bool {
+    private func hasFooterMessage(isSubscriptionNodeGroup: Bool) -> Bool {
         !actionError.isEmpty
             || (descriptor.key == "nodes" && !model.subscriptionNodeError.isEmpty)
             || descriptor.key == "rules"
@@ -1146,7 +1286,7 @@ struct DraftCollectionView: View {
         }
     }
 
-    private var nodeListHeader: some View {
+    private func nodeListHeader(isSubscriptionNodeGroup: Bool) -> some View {
         HStack(spacing: 8) {
             headerLabel("状态", width: nodeStatusWidth)
             headerLabel("名称", width: nodeNameWidth, alignment: .leading)
@@ -1227,7 +1367,7 @@ struct DraftCollectionView: View {
         .help(nodeSortMode != "default" ? "点击恢复工作副本默认顺序" : "工作副本顺序")
     }
 
-    private func nodeListRow(_ item: DraftItem) -> some View {
+    private func nodeListRow(_ item: DraftItem, isSubscriptionNodeGroup: Bool) -> some View {
         HStack(spacing: 8) {
             statusCell(item).frame(width: nodeStatusWidth)
             nameCell(item).frame(width: nodeNameWidth, alignment: .leading)
@@ -1255,11 +1395,6 @@ struct DraftCollectionView: View {
             }
         }
         .padding(.vertical, 3)
-    }
-
-    private var selectedItem: DraftItem? {
-        guard let selection else { return nil }
-        return items.first { $0.id == selection }
     }
 
     private var movableItems: [DraftItem] { items.filter(isMovable) }
@@ -1313,14 +1448,13 @@ struct DraftCollectionView: View {
         }
     }
 
+    @ViewBuilder
     private func reorderableListRow<Content: View>(
         _ item: DraftItem,
         @ViewBuilder content: () -> Content
-    ) -> AnyView {
-        let row = content()
-        guard rowDragEnabled(item) else { return AnyView(row) }
-        return AnyView(
-            row
+    ) -> some View {
+        if rowDragEnabled(item) {
+            content()
                 .opacity(draggedItemID == item.id ? 0.25 : 1)
                 .onDrop(
                     of: [UTType.utf8PlainText],
@@ -1330,7 +1464,9 @@ struct DraftCollectionView: View {
                         dropped: commitListDrag
                     )
                 )
-        )
+        } else {
+            content()
+        }
     }
 
     private func beginListDrag(_ item: DraftItem) -> NSItemProvider {
@@ -1428,7 +1564,7 @@ struct DraftCollectionView: View {
     }
 
     @ViewBuilder
-    private var subscriptionNodeHeaderActions: some View {
+    private func subscriptionNodeHeaderActions(selectedItem: DraftItem?) -> some View {
         let item = selectedItem?.subscriptionOwned == true ? selectedItem : nil
         Button {
             if let item { model.setSubscriptionNodeEnabled(item, enabled: !item.enabled) }
@@ -1559,52 +1695,50 @@ struct DraftCollectionView: View {
         descriptor.key == "rules" && item.kind.caseInsensitiveCompare("default") == .orderedSame
     }
 
-    private func statusCell(_ item: DraftItem) -> AnyView {
+    @ViewBuilder
+    private func statusCell(_ item: DraftItem) -> some View {
         if item.subscriptionOwned || isRequiredDirect(item) {
-            return AnyView(
-                Label(item.enabled ? "启用" : "停用", systemImage: "lock.fill")
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(item.enabled ? Color.green : Color.secondary)
-                    .help(item.subscriptionOwned
-                          ? SteerUISpec.subscriptionNodeMessage("read_only_note")
-                          : "系统直连路由始终启用")
+            Label(item.enabled ? "启用" : "停用", systemImage: "lock.fill")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(item.enabled ? Color.green : Color.secondary)
+                .help(item.subscriptionOwned
+                      ? SteerUISpec.subscriptionNodeMessage("read_only_note")
+                      : "系统直连路由始终启用")
+        } else {
+            let enabled = Binding(
+                get: {
+                    model.draftItemEnabled(in: descriptor.key, identifiedBy: item.identifier) ?? item.enabled
+                },
+                set: { newValue in
+                    let current = model.draftItemEnabled(in: descriptor.key, identifiedBy: item.identifier) ?? item.enabled
+                    guard newValue != current else { return }
+                    model.setDraftItemEnabled(in: descriptor.key, identifiedBy: item.identifier, enabled: newValue)
+                }
             )
-        }
-        let enabled = Binding(
-            get: {
-                model.draftItemEnabled(in: descriptor.key, identifiedBy: item.identifier) ?? item.enabled
-            },
-            set: {
-                model.setDraftItemEnabled(in: descriptor.key, identifiedBy: item.identifier, enabled: $0)
-            }
-        )
-        return AnyView(
             Toggle("", isOn: enabled)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .id("\(item.id):enabled")
-        )
+        }
     }
 
-    private func nameCell(_ item: DraftItem) -> AnyView {
-        AnyView(
-            HStack(spacing: 6) {
-                Text(item.title)
-                    .fontWeight(.medium)
+    private func nameCell(_ item: DraftItem) -> some View {
+        HStack(spacing: 6) {
+            Text(item.title)
+                .fontWeight(.medium)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if descriptor.key == "nodes", item.pinnedStale {
+                Label(SteerUISpec.subscriptionNodeMessage("stale_marker"), systemImage: "pin.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                if descriptor.key == "nodes", item.pinnedStale {
-                    Label(SteerUISpec.subscriptionNodeMessage("stale_marker"), systemImage: "pin.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .help("原订阅中已不再包含此节点；因仍在使用而暂时保留")
-                }
-                Spacer(minLength: 0)
+                    .fixedSize()
+                    .help("原订阅中已不再包含此节点；因仍在使用而暂时保留")
             }
-        )
+            Spacer(minLength: 0)
+        }
     }
 
     private func kindCell(_ item: DraftItem) -> some View {
@@ -1614,64 +1748,66 @@ struct DraftCollectionView: View {
             .truncationMode(.tail)
     }
 
-    private func detailCell(_ item: DraftItem) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 2) {
-                Text(runtimeDetail(item))
-                    .font(.callout.monospaced())
-                    .lineLimit(descriptor.key == "rules" ? 3 : 1)
-                    .foregroundStyle(.secondary)
-                    .help(runtimeDetail(item))
-                if descriptor.key != "nodes" {
-                    let probes = probePresentations(item)
-                    if !probes.isEmpty {
-                        HStack(spacing: 10) {
-                            ForEach(probes) { result in
-                                Text("\(result.id == "download" ? "下载" : "连接") \(result.compact)")
-                                    .font(.caption.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(result.stale ? Color.orange : (result.ok ? Color.green : Color.red))
-                                    .help(result.text)
-                            }
+    private func detailCell(_ item: DraftItem) -> some View {
+        let detail = runtimeDetail(item)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(detail)
+                .font(.callout.monospaced())
+                .lineLimit(descriptor.key == "rules" ? 3 : 1)
+                .foregroundStyle(.secondary)
+                .help(detail)
+            if descriptor.key != "nodes" {
+                let probes = probePresentations(item)
+                if !probes.isEmpty {
+                    HStack(spacing: 10) {
+                        ForEach(probes) { result in
+                            Text("\(result.id == "download" ? "下载" : "连接") \(result.compact)")
+                                .font(.caption.weight(.medium).monospacedDigit())
+                                .foregroundStyle(result.stale ? Color.orange : (result.ok ? Color.green : Color.red))
+                                .help(result.text)
                         }
                     }
                 }
             }
-        )
-    }
-
-    private func orderingCell(_ item: DraftItem) -> AnyView {
-        guard descriptor.ordered else { return AnyView(EmptyView()) }
-        let movable = orderingEnabled && isMovable(item)
-        let help = movable ? "拖动或使用上移/下移调整工作副本顺序" : orderingRestriction(item)
-        let handle = HStack(spacing: 7) {
-            if orderingEnabled {
-                Text(item.index + 1, format: .number)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("—")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            Image(systemName: movable ? "line.3.horizontal" : "pin.fill")
-                .foregroundStyle(orderingEnabled ? .secondary : .tertiary)
         }
-            .frame(maxWidth: .infinity, minHeight: 32)
-            .contentShape(Rectangle())
-            .background(
-                Color.secondary.opacity(movable ? 0.08 : 0),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .help(help)
-            .accessibilityLabel(movable ? "拖动 \(item.title) 调整顺序" : "\(item.title) \(help)")
-        guard rowDragEnabled(item) else { return AnyView(handle) }
-        return AnyView(
-            handle.onDrag { beginListDrag(item) } preview: { listDragPreview(item) }
-        )
     }
 
-    private func collectionActions(_ item: DraftItem) -> AnyView {
-        AnyView(HStack(spacing: 8) {
+    @ViewBuilder
+    private func orderingCell(_ item: DraftItem) -> some View {
+        if descriptor.ordered {
+            let movable = orderingEnabled && isMovable(item)
+            let help = movable ? "拖动或使用上移/下移调整工作副本顺序" : orderingRestriction(item)
+            let handle = HStack(spacing: 7) {
+                if orderingEnabled {
+                    Text(item.index + 1, format: .number)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("—")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                Image(systemName: movable ? "line.3.horizontal" : "pin.fill")
+                    .foregroundStyle(orderingEnabled ? .secondary : .tertiary)
+            }
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .contentShape(Rectangle())
+                .background(
+                    Color.secondary.opacity(movable ? 0.08 : 0),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .help(help)
+                .accessibilityLabel(movable ? "拖动 \(item.title) 调整顺序" : "\(item.title) \(help)")
+            if rowDragEnabled(item) {
+                handle.onDrag { beginListDrag(item) } preview: { listDragPreview(item) }
+            } else {
+                handle
+            }
+        }
+    }
+
+    private func collectionActions(_ item: DraftItem) -> some View {
+        HStack(spacing: 8) {
             if descriptor.key == "nodes" {
                 Button { nodeExportTarget = item } label: {
                     Image(systemName: "square.and.arrow.up")
@@ -1726,28 +1862,26 @@ struct DraftCollectionView: View {
                     .buttonStyle(.borderless)
                 }
             }
-        })
+        }
     }
 
-    private func nodeProbeCell(_ item: DraftItem, download: Bool) -> AnyView {
+    private func nodeProbeCell(_ item: DraftItem, download: Bool) -> some View {
         let presentation = model.latestProbePresentation(
             scope: "nodes", objectID: item.identifier, download: download
         )
-        return AnyView(
-            HStack(spacing: 6) {
-                probeButton(item: item, scope: "nodes", download: download)
-                if let presentation {
-                    Text(presentation.compact)
-                        .font(.caption.weight(.medium).monospacedDigit())
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .foregroundStyle(
-                            presentation.stale ? Color.orange : (presentation.ok ? Color.green : Color.red)
-                        )
-                        .help(presentation.text)
-                }
+        return HStack(spacing: 6) {
+            probeButton(item: item, scope: "nodes", download: download)
+            if let presentation {
+                Text(presentation.compact)
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(
+                        presentation.stale ? Color.orange : (presentation.ok ? Color.green : Color.red)
+                    )
+                    .help(presentation.text)
             }
-        )
+        }
     }
 
     private func probePresentations(_ item: DraftItem) -> [ProbeLatestPresentation] {
