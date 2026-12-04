@@ -262,6 +262,57 @@ final class NodePoolAndTelemetryTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testIntentDiffSummaryAndTelemetryRouteDelayTesting() async throws {
+        let diff = IntentDiffPayload(
+            hasActive: true,
+            hasChanges: true,
+            willRestart: true,
+            hotSwitchOnly: false,
+            changes: [
+                IntentDiffChange(section: "routes", action: "modified", idValue: "proxy", name: "Proxy", fields: ["nodes"]),
+                IntentDiffChange(section: "rules", action: "reordered"),
+            ]
+        )
+        XCTAssertEqual(diff.conciseSummary, "将重启核心：路由 1 项、分流规则 1 项")
+        XCTAssertEqual(diff.changes[0].fieldsSummary, "候选节点")
+        XCTAssertEqual(diff.changes[1].actionLabel, "重排顺序")
+
+        final class DelayCallRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var groups: [String] = []
+            var targets: [String] = []
+            func record(group: String?, target: String?) {
+                lock.lock()
+                defer { lock.unlock() }
+                if let group { groups.append(group) }
+                if let target { targets.append(target) }
+            }
+        }
+        let recorder = DelayCallRecorder()
+        let monitor = TelemetryMonitor(client: TelemetryBackendClient(
+            fetchTelemetry: {
+                TelemetrySnapshot(available: true, proxies: [
+                    "steer-route-pool": TelemetryProxyInfo(name: "steer-route-pool", type: "Selector", now: "steer-route-pool-node-1", all: ["steer-route-pool-node-1", "steer-route-pool-auto"]),
+                ])
+            },
+            closeConnection: { _ in },
+            selectProxy: { _, _ in },
+            testDelay: { group, target in
+                recorder.record(group: group, target: target)
+                if group != nil { return ["steer-route-pool-node-1": 44] }
+                if let target { return [target: 19] }
+                return [:]
+            }
+        ))
+
+        monitor.testRouteDelays(groups: ["steer-route-pool"], targets: ["steer-route-direct"])
+        try await waitUntil { !monitor.isTestingDelay && monitor.delayMS(for: "steer-route-pool-node-1") == 44 }
+        XCTAssertEqual(recorder.groups, ["steer-route-pool"])
+        XCTAssertEqual(recorder.targets, ["steer-route-direct"])
+        XCTAssertEqual(monitor.delayMS(for: "steer-route-direct"), 19)
+    }
+
     private func waitUntil(
         timeoutNanoseconds: UInt64 = 2_000_000_000,
         condition: @escaping @MainActor () async -> Bool

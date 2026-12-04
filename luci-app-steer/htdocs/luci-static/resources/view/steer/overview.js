@@ -15,6 +15,7 @@ const callApplySaved = rpc.declare({ object: 'luci.steer', method: 'apply_saved'
 const callProbe = rpc.declare({ object: 'luci.steer', method: 'overview_probe', params: [ 'kind' ], expect: { '': {} } });
 const callSubNodes = rpc.declare({ object: 'luci.steer', method: 'subscription_nodes', params: [ 'id' ], expect: { '': {} } });
 const callSelectProxy = rpc.declare({ object: 'luci.steer', method: 'select_proxy', params: [ 'group', 'target' ], expect: { '': {} } });
+const callDelayTest = rpc.declare({ object: 'luci.steer', method: 'delay_test', params: [ 'group', 'target' ], expect: { '': {} } });
 
 function asList(value) {
 	if (value == null) return [];
@@ -89,7 +90,9 @@ return view.extend({
 			downHist: new Array(30).fill(0),
 			upHist: new Array(30).fill(0),
 			prevDown: null,
-			prevUp: null
+			prevUp: null,
+			memberDelays: {},
+			lastProxies: null
 		};
 
 		// Map raw UCI + subscription node/tunnel IDs to human-readable display names
@@ -106,14 +109,29 @@ return view.extend({
 			nameById[w['.name']] = w.name || w.interface || _('Unnamed');
 		});
 		const labelFor = (id) => nameById[id] || _('Missing node');
-		const prettyMemberTag = (tag) => {
-			if (/^steer-route-.+-udp-auto$/.test(tag)) return _('Auto (UDP)');
-			if (/^steer-route-.+-auto$/.test(tag)) return _('Auto (Best)');
-			const udpMember = /^steer-route-(.+)-udp-node-(.+)$/.exec(tag);
-			if (udpMember) return labelFor(udpMember[2]);
-			const member = /^steer-route-(.+)-node-(.+)$/.exec(tag);
-			if (member) return labelFor(member[2]);
-			return nameById[tag] || tag;
+		const delayForTag = (tag, proxiesMap) => {
+			const live = Number(state.memberDelays[tag]) || 0;
+			if (live > 0) return live;
+			const hist = Number(proxiesMap?.[tag]?.delay_ms) || 0;
+			return hist > 0 ? hist : 0;
+		};
+		const prettyMemberTag = (tag, proxiesMap, includeDelay) => {
+			let base = nameById[tag] || tag;
+			if (/^steer-route-.+-udp-auto$/.test(tag)) base = _('Auto (UDP)');
+			else if (/^steer-route-.+-auto$/.test(tag)) base = _('Auto (Best)');
+			else {
+				const udpMember = /^steer-route-(.+)-udp-node-(.+)$/.exec(tag);
+				if (udpMember) base = labelFor(udpMember[2]);
+				else {
+					const member = /^steer-route-(.+)-node-(.+)$/.exec(tag);
+					if (member) base = labelFor(member[2]);
+				}
+			}
+			if (includeDelay) {
+				const ms = delayForTag(tag, proxiesMap);
+				if (ms > 0) return `${base} · ${ms} ms`;
+			}
+			return base;
 		};
 		const routeKindLabel = (kind) => {
 			switch (kind) {
@@ -151,6 +169,19 @@ return view.extend({
 				});
 			}
 		}, _('Apply Now'));
+		const diffBtn = E('button', {
+			'class': 'cbi-button cbi-button-action',
+			'click': () => {
+				if (typeof(steer.showDiffModal) == 'function') {
+					steer.showDiffModal(() => applyBtn.click(), true);
+				}
+			}
+		}, _('View Changes'));
+		if (typeof(steer.diffSummaryText) == 'function') {
+			L.resolveDefault(rpc.declare({ object: 'luci.steer', method: 'diff', expect: { '': {} } })(), null).then((diff) => {
+				if (diff?.ok === true) applyBtn.title = steer.diffSummaryText(diff);
+			});
+		}
 
 		const metricRate = E('div', { 'class': 'steer-metric__value' }, '↓ 0 B/s  ↑ 0 B/s');
 		const metricTraffic = E('div', { 'class': 'steer-metric__value' }, '0 B / 0 B');
@@ -224,14 +255,14 @@ return view.extend({
 					const now = proxy?.now || '';
 					const autoProxy = proxiesMap?.[groupTag + '-auto'];
 					const autoHint = (now === groupTag + '-auto' && autoProxy?.now)
-						? prettyMemberTag(autoProxy.now)
+						? prettyMemberTag(autoProxy.now, proxiesMap, true)
 						: '';
 
 					if (!selectEl || allKey !== prevAllKey) {
 						const optionEls = all.map((memberTag) => E('option', {
 							'value': memberTag,
 							'selected': memberTag === now ? '' : null
-						}, prettyMemberTag(memberTag)));
+						}, prettyMemberTag(memberTag, proxiesMap, true)));
 						selectEl = E('select', {
 							'class': 'cbi-input-select steer-route-select',
 							'aria-label': ariaLabel,
@@ -266,6 +297,14 @@ return view.extend({
 					}
 					else {
 						selectEl.title = autoHint;
+						if (Array.isArray(selectEl.children)) {
+							all.forEach((memberTag, idx) => {
+								const opt = selectEl.children[idx];
+								const nextLabel = prettyMemberTag(memberTag, proxiesMap, true);
+								if (opt && opt.textContent !== nextLabel)
+									opt.textContent = nextLabel;
+							});
+						}
 						if (!switching && document.activeElement !== selectEl && now && selectEl.value !== now) {
 							selectEl.value = now;
 							currentNow = now;
@@ -314,6 +353,7 @@ return view.extend({
 
 		const applyTelemetry = (snap) => {
 			if (!snap || typeof(snap) !== 'object') return;
+			state.lastProxies = snap.proxies || null;
 			routeControllers.forEach((update) => update(snap.proxies));
 			const down = Number(snap.download_total) || 0;
 			const up = Number(snap.upload_total) || 0;
@@ -347,10 +387,46 @@ return view.extend({
 		applyTelemetry(initialTelemetry);
 		poll.add(() => L.resolveDefault(callTelemetry(), {}).then(applyTelemetry), 2);
 
+		const delayBtn = E('button', {
+			'class': 'cbi-button cbi-button-action',
+			'click': () => {
+				const proxiesMap = state.lastProxies || {};
+				const requests = [];
+				routes.forEach((r) => {
+					if (r.enabled === '0' || (r.kind && r.kind !== 'single')) return;
+					const baseTag = 'steer-route-' + r['.name'];
+					[ baseTag, baseTag + '-udp' ].forEach((tag) => {
+						const info = proxiesMap[tag];
+						if (!info) return;
+						if (Array.isArray(info.all) && info.all.length > 1) {
+							requests.push(L.resolveDefault(callDelayTest(tag, ''), {}));
+						} else {
+							requests.push(L.resolveDefault(callDelayTest('', tag), {}));
+						}
+					});
+				});
+				if (!requests.length) return;
+				delayBtn.disabled = true;
+				delayBtn.textContent = _('Testing…');
+				return Promise.all(requests).then((results) => {
+					results.forEach((res) => {
+						if (res?.ok === true && res.delays && typeof(res.delays) == 'object') {
+							Object.entries(res.delays).forEach(([ k, v ]) => {
+								if (Number(v) > 0) state.memberDelays[k] = Number(v);
+							});
+						}
+					});
+					delayBtn.disabled = false;
+					delayBtn.textContent = _('Test Delays');
+					return L.resolveDefault(callTelemetry(), {}).then(applyTelemetry);
+				});
+			}
+		}, _('Test Delays'));
+
 		return E('div', { 'class': 'steer-page' }, [
 			E('div', { 'class': 'steer-header' }, [
 				E('div', { 'class': 'steer-header__title' }, [ statusDot, statusTitle ]),
-				E('div', { 'class': 'steer-header__actions steer-btn-group' }, [ toggleBtn, applyBtn ])
+				E('div', { 'class': 'steer-header__actions steer-btn-group' }, [ toggleBtn, diffBtn, applyBtn ])
 			]),
 
 			E('div', { 'class': 'steer-metrics' }, [
@@ -373,8 +449,11 @@ return view.extend({
 				E('div', { 'class': 'steer-panel' }, [
 					E('div', { 'class': 'steer-panel__head' }, [
 						E('span', { 'class': 'steer-panel__title' }, _('Active Routes')),
-						E('span', { 'class': 'steer-pill ' + (bypassGeo ? 'is-ok' : '') },
-							bypassGeo ? _('GeoIP CN Bypass On') : _('GeoIP CN Bypass Off'))
+						E('div', { 'class': 'steer-btn-group' }, [
+							delayBtn,
+							E('span', { 'class': 'steer-pill ' + (bypassGeo ? 'is-ok' : '') },
+								bypassGeo ? _('GeoIP CN Bypass On') : _('GeoIP CN Bypass Off'))
+						])
 					]),
 					E('div', { 'class': 'steer-route-list' }, routeRows.length ? routeRows : [ E('div', { 'class': 'steer-muted' }, _('No routes configured.')) ]),
 					(ifaceList.length || suffixList.length)

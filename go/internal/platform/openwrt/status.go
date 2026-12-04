@@ -11,6 +11,7 @@ import (
 	coreapply "github.com/gsh20040816/steer/go/internal/apply"
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	"github.com/gsh20040816/steer/go/internal/generation"
+	model "github.com/gsh20040816/steer/go/internal/intent"
 )
 
 // Status exposes only Active runtime identity/health and the independent last
@@ -51,4 +52,17 @@ func ReadStatus(ctx context.Context, runner Runner, runDirectory, nftBinary stri
 		status.Healthy = true
 	}
 	return status
+}
+
+// ReadActiveIntent loads the currently active generation's Intent, or nil if stopped.
+func ReadActiveIntent(runDirectory string) *model.Intent {
+	currentPath := filepath.Join(runDirectory, "current")
+	if currentGenerationID(currentPath) == "" {
+		return nil
+	}
+	value, err := generation.ReadIntent(currentPath)
+	if err != nil || !value.Main.Enabled {
+		return nil
+	}
+	return &value
 }

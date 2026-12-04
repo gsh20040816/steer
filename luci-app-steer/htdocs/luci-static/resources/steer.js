@@ -33,6 +33,7 @@ const callNodeExport = rpc.declare({ object: 'luci.steer', method: 'node_export'
 const callTelemetry = rpc.declare({ object: 'luci.steer', method: 'telemetry', expect: { '': {} } });
 const callCloseConnection = rpc.declare({ object: 'luci.steer', method: 'close_connection', params: [ 'id' ], expect: { '': {} } });
 const callSelectProxy = rpc.declare({ object: 'luci.steer', method: 'select_proxy', params: [ 'group', 'target' ], expect: { '': {} } });
+const callDiff = rpc.declare({ object: 'luci.steer', method: 'diff', expect: { '': {} } });
 const callSessionAccess = rpc.declare({
 	object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }
 });
@@ -510,22 +511,36 @@ return baseclass.extend({
 					return this.mountLifecycleBar(this._lifecycleView).then(() => ({ ok: false, error }));
 				});
 			};
+			let primaryApplyButton = null;
 			if (state.pending) {
+				const diffBtn = E('button', { 'class': 'btn', 'disabled': operationBusy ? true : null }, _('View Changes'));
 				const apply = E('button', { 'class': 'btn cbi-button-positive', 'disabled': canApplyPending && !operationBusy ? null : true }, _('Save & Apply pending changes'));
 				const discard = E('button', { 'class': 'btn cbi-button-negative', 'disabled': permissions.discard_candidate === true && permissions.uci_write === true && !operationBusy ? null : true }, _('Discard pending changes'));
+				diffBtn.addEventListener('click', () => this.showDiffModal(() => run(apply, () => this.applyPending()), canApplyPending && !operationBusy));
 				apply.addEventListener('click', () => run(apply, () => this.applyPending()));
 				discard.addEventListener('click', () => run(discard, () => this.discardPending()));
-				actions.push(apply, discard);
-				controls.push(apply, discard);
+				actions.push(diffBtn, apply, discard);
+				controls.push(diffBtn, apply, discard);
+				primaryApplyButton = apply;
 			}
 			else if (state.pending_apply) {
+				const diffBtn = E('button', { 'class': 'btn', 'disabled': operationBusy ? true : null }, _('View Changes'));
 				const applySaved = E('button', { 'class': 'btn cbi-button-positive', 'disabled': canApplySaved && !operationBusy ? null : true }, _('Apply Saved configuration'));
-				applySaved.addEventListener('click', () => run(applySaved, () => this.applySaved().then((result) => {
+				const applyOp = () => run(applySaved, () => this.applySaved().then((result) => {
 					if (result?.ok === false) throw result;
 					return result;
-				})));
-				actions.push(applySaved);
-				controls.push(applySaved);
+				}));
+				diffBtn.addEventListener('click', () => this.showDiffModal(applyOp, canApplySaved && !operationBusy));
+				applySaved.addEventListener('click', applyOp);
+				actions.push(diffBtn, applySaved);
+				controls.push(diffBtn, applySaved);
+				primaryApplyButton = applySaved;
+			}
+			if (primaryApplyButton && typeof(callDiff) == 'function') {
+				L.resolveDefault(callDiff(), null).then((diff) => {
+					if (mountSequence != this._lifecycleMountSequence || !diff || diff.ok !== true) return;
+					primaryApplyButton.title = this.diffSummaryText(diff);
+				});
 			}
 			const toggle = E('button', {
 				'class': 'btn steer-global-status__toggle',
@@ -571,6 +586,64 @@ return baseclass.extend({
             }
             return notifyApplyUnchanged(result);
         }).finally(() => { this._globalEnableBusy = false; });
+	},
+
+	diffSummaryText: function(diff) {
+		if (!diff || diff.ok !== true) return '';
+		if (!diff.has_changes) return _('No differences from running configuration.');
+		const mode = diff.will_restart ? _('Core restart required') : _('Hot switch (no restart)');
+		const count = Array.isArray(diff.changes) ? diff.changes.length : 0;
+		return `${mode} · ${count} ${_('changes')}`;
+	},
+
+	showDiffModal: function(onApply, canApply) {
+		const sectionLabel = (section) => ({
+			main: _('General'),
+			bootstrap: _('Bootstrap DNS'),
+			nodes: _('Nodes'),
+			subscriptions: _('Subscriptions'),
+			routes: _('Routes'),
+			dns_profiles: _('DNS Profiles'),
+			local_proxies: _('Local Proxies'),
+			wireguard_tunnels: _('WireGuard'),
+			rules: _('Rules')
+		}[section] || section);
+		const actionLabel = (action) => ({
+			added: _('Added'),
+			removed: _('Removed'),
+			reordered: _('Reordered'),
+			modified: _('Modified')
+		}[action] || action);
+
+		return L.resolveDefault(callDiff(), { ok: false }).then((diff) => {
+			if (!diff || diff.ok !== true) {
+				ui.addNotification(null, E('p', {}, diff?.error || _('Unable to inspect pending configuration changes.')), 'danger');
+				return;
+			}
+			const changes = Array.isArray(diff.changes) ? diff.changes : [];
+			const listEl = changes.length
+				? E('ul', { 'style': 'max-height:280px;overflow:auto;padding-left:1.25rem;margin:.75rem 0;' }, changes.map((item) => {
+					const title = [ `[${actionLabel(item.action)}]`, sectionLabel(item.section), item.name || item.id ].filter(Boolean).join(' · ');
+					const fields = Array.isArray(item.fields) && item.fields.length ? ` (${item.fields.join(', ')})` : '';
+					return E('li', { 'style': 'margin:.25rem 0;' }, `${title}${fields}`);
+				}))
+				: E('p', { 'class': 'steer-muted' }, _('No differences from running configuration.'));
+			const footer = [ E('button', { 'class': 'btn', 'click': () => ui.hideModal() }, _('Close')) ];
+			if (canApply && typeof(onApply) == 'function') {
+				footer.push(E('button', {
+					'class': 'btn cbi-button-positive',
+					'click': () => {
+						ui.hideModal();
+						onApply();
+					}
+				}, _('Apply Now')));
+			}
+			ui.showModal(_('Pending Configuration Changes'), [
+				E('p', { 'style': 'font-weight:600;' }, this.diffSummaryText(diff)),
+				listEl,
+				E('div', { 'class': 'right steer-btn-group' }, footer)
+			]);
+		});
 	},
 
 	status: function() { return L.resolveDefault(callStatus(), {}); },

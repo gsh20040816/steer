@@ -393,19 +393,23 @@ void MainWindow::buildUI() {
     auto* pendingLayout = new QHBoxLayout(m_pendingBar);
     pendingLayout->setContentsMargins(12, 6, 12, 6);
     m_pendingLabel = new QLabel(QStringLiteral("有未应用的配置更改"), m_pendingBar);
+    auto* diffBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-preview")), QStringLiteral("变更详情"), m_pendingBar);
     auto* discardBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-undo")), QStringLiteral("放弃更改"), m_pendingBar);
-    auto* applyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")), QStringLiteral("校验并应用"), m_pendingBar);
+    m_applyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")), QStringLiteral("校验并应用"), m_pendingBar);
+    m_applyBtn->setToolTip(QStringLiteral("悬停或点击「变更详情」可查看与当前运行配置的差异"));
     pendingLayout->addWidget(m_pendingLabel, 1);
+    pendingLayout->addWidget(diffBtn);
     pendingLayout->addWidget(discardBtn);
-    pendingLayout->addWidget(applyBtn);
+    pendingLayout->addWidget(m_applyBtn);
     rootLayout->addWidget(m_pendingBar);
 
     setCentralWidget(root);
     statusBar()->showMessage(QStringLiteral("steerd · 原生 Qt6"));
 
     connect(m_toggleBtn, &QPushButton::clicked, this, &MainWindow::toggleEnabled);
+    connect(diffBtn, &QPushButton::clicked, this, &MainWindow::openDiffDialog);
     connect(discardBtn, &QPushButton::clicked, this, &MainWindow::discardDraft);
-    connect(applyBtn, &QPushButton::clicked, this, &MainWindow::applyDraft);
+    connect(m_applyBtn, &QPushButton::clicked, this, &MainWindow::applyDraft);
 
     m_navList->setCurrentRow(0);
 }
@@ -471,6 +475,15 @@ QWidget* MainWindow::buildOverviewPage() {
 
     auto* routesBox = new QGroupBox(QStringLiteral("活跃路由组"), page);
     auto* rbl = new QVBoxLayout(routesBox);
+    auto* routesHdr = new QHBoxLayout();
+    auto* routesHint = new QLabel(QStringLiteral("多节点路由可直接切换出口或自动选优"), routesBox);
+    setMuted(routesHint);
+    m_delayTestBtn = new QPushButton(QStringLiteral("实时测速"), routesBox);
+    m_delayTestBtn->setToolTip(QStringLiteral("通过运行中的 Clash API 实时测试活跃路由及候选节点延迟"));
+    connect(m_delayTestBtn, &QPushButton::clicked, this, &MainWindow::testActiveRouteDelays);
+    routesHdr->addWidget(routesHint, 1);
+    routesHdr->addWidget(m_delayTestBtn);
+    rbl->addLayout(routesHdr);
     m_overviewRoutesTable = makeTable(
         {QStringLiteral("路由"), QStringLiteral("模式"), QStringLiteral("主出口 / 序列"), QStringLiteral("UDP 出口"), QStringLiteral("状态")},
         routesBox, 2);
@@ -1168,6 +1181,7 @@ void MainWindow::markDirty() {
         const int warns = val.value("warnings").toArray().size();
         if (resp.value("ok").toBool()) {
             self->m_pendingLabel->setText(QStringLiteral("校验通过（%1 条告警）— 点击「校验并应用」生效").arg(warns));
+            self->refreshPendingDiff();
         } else if (!val.isEmpty()) {
             self->m_pendingLabel->setText(QStringLiteral("校验未通过（%1 个错误，%2 条告警）").arg(errs).arg(warns));
         } else {
@@ -1853,11 +1867,19 @@ bool MainWindow::applyOverviewSelectorCell(
     const QString udpMemberPrefix = QStringLiteral("steer-route-%1-udp-node-").arg(routeId);
     const QString primaryMemberPrefix = QStringLiteral("steer-route-%1-node-").arg(routeId);
 
+    auto delayForTag = [&](const QString& tag) -> int {
+        const int live = m_memberDelays.value(tag, 0);
+        if (live > 0) return live;
+        return m_proxies.value(tag).toObject().value("delay_ms").toInt();
+    };
     auto memberLabel = [&](const QString& memberTag) -> QString {
-        if (memberTag == autoTag) return QStringLiteral("自动选优");
-        if (memberTag.startsWith(udpMemberPrefix)) return resolveNode(memberTag.mid(udpMemberPrefix.size()));
-        if (memberTag.startsWith(primaryMemberPrefix)) return resolveNode(memberTag.mid(primaryMemberPrefix.size()));
-        return memberTag;
+        QString base;
+        if (memberTag == autoTag) base = QStringLiteral("自动选优");
+        else if (memberTag.startsWith(udpMemberPrefix)) base = resolveNode(memberTag.mid(udpMemberPrefix.size()));
+        else if (memberTag.startsWith(primaryMemberPrefix)) base = resolveNode(memberTag.mid(primaryMemberPrefix.size()));
+        else base = memberTag;
+        const int ms = delayForTag(memberTag);
+        return ms > 0 ? QStringLiteral("%1 · %2 ms").arg(base).arg(ms) : base;
     };
 
     QVector<QPair<QString, QString>> options;
@@ -3359,4 +3381,163 @@ QString MainWindow::formatBytes(quint64 b) {
 
 QString MainWindow::formatRate(double bps) {
     return formatBytes(static_cast<quint64>(bps)) + QStringLiteral("/s");
+}
+
+namespace {
+QString diffSectionLabel(const QString& section) {
+    if (section == QLatin1String("main")) return QStringLiteral("基础设置");
+    if (section == QLatin1String("bootstrap")) return QStringLiteral("引导 DNS");
+    if (section == QLatin1String("nodes")) return QStringLiteral("节点");
+    if (section == QLatin1String("subscriptions")) return QStringLiteral("订阅");
+    if (section == QLatin1String("routes")) return QStringLiteral("路由");
+    if (section == QLatin1String("dns_profiles")) return QStringLiteral("DNS 配置");
+    if (section == QLatin1String("local_proxies")) return QStringLiteral("本地入口");
+    if (section == QLatin1String("wireguard_tunnels")) return QStringLiteral("WireGuard");
+    if (section == QLatin1String("rules")) return QStringLiteral("分流规则");
+    return section;
+}
+
+QString diffActionLabel(const QString& action) {
+    if (action == QLatin1String("added")) return QStringLiteral("新增");
+    if (action == QLatin1String("removed")) return QStringLiteral("删除");
+    if (action == QLatin1String("reordered")) return QStringLiteral("重排");
+    return QStringLiteral("修改");
+}
+
+QString formatDiffSummary(const QJsonObject& diff) {
+    if (!diff.value("has_changes").toBool()) {
+        return QStringLiteral("当前草稿与运行中配置一致");
+    }
+    const QString mode = diff.value("will_restart").toBool()
+        ? QStringLiteral("将重启 sing-box 核心")
+        : QStringLiteral("热切换（无需重启）");
+    const auto arr = diff.value("changes").toArray();
+    return QStringLiteral("%1 · 共 %2 处变更（点击「变更详情」查看）").arg(mode).arg(arr.size());
+}
+} // namespace
+
+void MainWindow::refreshPendingDiff() {
+    if (!m_client) return;
+    const QString doc = m_rawJsonDirty
+        ? m_rawJsonEditor->toPlainText()
+        : QString::fromUtf8(QJsonDocument(m_draftIntent).toJson(QJsonDocument::Indented));
+    QPointer<MainWindow> self(this);
+    m_client->fetchDiff(doc, [self](const QJsonObject& resp, const QString& err) {
+        if (!self || !err.isEmpty() || !resp.value("ok").toBool()) return;
+        self->m_pendingDiff = resp.value("payload").toObject();
+        if (self->m_applyBtn) {
+            self->m_applyBtn->setToolTip(formatDiffSummary(self->m_pendingDiff));
+        }
+    });
+}
+
+void MainWindow::openDiffDialog() {
+    if (!m_client) return;
+    const QString doc = m_rawJsonDirty
+        ? m_rawJsonEditor->toPlainText()
+        : QString::fromUtf8(QJsonDocument(m_draftIntent).toJson(QJsonDocument::Indented));
+    QPointer<MainWindow> self(this);
+    m_client->fetchDiff(doc, [self](const QJsonObject& resp, const QString& err) {
+        if (!self) return;
+        if (!err.isEmpty() || !resp.value("ok").toBool()) {
+            const QString msg = err.isEmpty() ? resp.value("error").toString() : err;
+            QMessageBox::warning(self, QStringLiteral("获取变更详情失败"), msg);
+            return;
+        }
+        const QJsonObject diff = resp.value("payload").toObject();
+        self->m_pendingDiff = diff;
+        if (self->m_applyBtn) {
+            self->m_applyBtn->setToolTip(formatDiffSummary(diff));
+        }
+
+        QDialog dlg(self);
+        dlg.setWindowTitle(QStringLiteral("配置变更预览"));
+        dlg.resize(520, 380);
+        auto* layout = new QVBoxLayout(&dlg);
+        auto* summaryLbl = new QLabel(formatDiffSummary(diff), &dlg);
+        QFont sf = summaryLbl->font();
+        sf.setBold(true);
+        summaryLbl->setFont(sf);
+        layout->addWidget(summaryLbl);
+
+        auto* list = new QListWidget(&dlg);
+        const auto changes = diff.value("changes").toArray();
+        if (changes.isEmpty()) {
+            list->addItem(QStringLiteral("没有检测到配置差异。"));
+        } else {
+            for (const auto& cv : changes) {
+                const auto c = cv.toObject();
+                const QString sec = diffSectionLabel(c.value("section").toString());
+                const QString act = diffActionLabel(c.value("action").toString());
+                const QString name = c.value("name").toString();
+                QStringList fields;
+                for (const auto& fv : c.value("fields").toArray()) {
+                    fields.append(fv.toString());
+                }
+                QString line = QStringLiteral("[%1] %2").arg(act, sec);
+                if (!name.isEmpty()) line += QStringLiteral(" · ") + name;
+                if (!fields.isEmpty()) line += QStringLiteral(" (%1)").arg(fields.join(QStringLiteral(", ")));
+                list->addItem(line);
+            }
+        }
+        layout->addWidget(list, 1);
+
+        auto* buttons = new QDialogButtonBox(&dlg);
+        auto* closeBtn = buttons->addButton(QStringLiteral("关闭"), QDialogButtonBox::RejectRole);
+        auto* applyNowBtn = buttons->addButton(QStringLiteral("立即应用"), QDialogButtonBox::AcceptRole);
+        connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+        connect(applyNowBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+        layout->addWidget(buttons);
+
+        if (dlg.exec() == QDialog::Accepted) {
+            self->applyDraft();
+        }
+    });
+}
+
+void MainWindow::testActiveRouteDelays() {
+    if (!m_client || m_proxies.isEmpty()) return;
+    QStringList groups;
+    QStringList targets;
+    for (const auto& rv : m_draftIntent.value("routes").toArray()) {
+        const auto r = rv.toObject();
+        if (!r.value("enabled").toBool(true) || r.value("kind").toString() != QLatin1String("single")) continue;
+        const QString id = r.value("id").toString();
+        const QString primaryTag = QStringLiteral("steer-route-") + id;
+        const QString udpTag = primaryTag + QStringLiteral("-udp");
+        auto classify = [&](const QString& tag) {
+            if (!m_proxies.contains(tag)) return;
+            const auto all = m_proxies.value(tag).toObject().value("all").toArray();
+            if (all.size() > 1) groups.append(tag);
+            else targets.append(tag);
+        };
+        classify(primaryTag);
+        classify(udpTag);
+    }
+    const int total = groups.size() + targets.size();
+    if (total == 0) {
+        statusBar()->showMessage(QStringLiteral("当前没有可测速的活跃路由"), 3000);
+        return;
+    }
+    if (m_delayTestBtn) m_delayTestBtn->setEnabled(false);
+    auto remaining = std::make_shared<int>(total);
+    QPointer<MainWindow> self(this);
+    auto handleResult = [self, remaining](const QJsonObject& resp, const QString& err) {
+        if (!self) return;
+        if (err.isEmpty() && resp.value("ok").toBool()) {
+            const auto delays = resp.value("payload").toObject().value("delays").toObject();
+            for (auto it = delays.begin(); it != delays.end(); ++it) {
+                const int ms = it.value().toInt();
+                if (ms > 0) self->m_memberDelays.insert(it.key(), ms);
+            }
+        }
+        (*remaining)--;
+        if (*remaining <= 0) {
+            if (self->m_delayTestBtn) self->m_delayTestBtn->setEnabled(true);
+            self->statusBar()->showMessage(QStringLiteral("实时延迟测试完成"), 3000);
+            self->pollTelemetry();
+        }
+    };
+    for (const QString& g : groups) m_client->testGroupDelay(g, handleResult);
+    for (const QString& t : targets) m_client->testProxyDelay(t, handleResult);
 }

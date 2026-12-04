@@ -170,6 +170,7 @@ private struct GlassSurfaceModifier: ViewModifier {
 
 private struct PendingChangesBar: View {
     @ObservedObject var model: AppModel
+    @State private var showDiffSheet = false
 
     private var summary: String {
         if model.draftSyntaxError != nil { return "配置存在格式错误，请修正后保存" }
@@ -185,6 +186,11 @@ private struct PendingChangesBar: View {
             Text(summary)
                 .font(.callout)
             Spacer()
+            Button("变更详情") {
+                model.refreshPendingDiffNow()
+                showDiffSheet = true
+            }
+            .disabled(model.isBusy || model.draftSyntaxError != nil)
             Button("校验") { model.validate() }
                 .disabled(model.isBusy || model.draftSyntaxError != nil)
             if model.canSaveDraft {
@@ -195,10 +201,12 @@ private struct PendingChangesBar: View {
                 Button("保存并应用") { model.saveAndApplyDraft() }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isBusy)
+                    .help(model.pendingDiffTooltip)
             } else if model.canApplySaved {
                 Button("立即应用") { model.applySaved() }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isBusy)
+                    .help(model.pendingDiffTooltip)
             }
         }
         .padding(.horizontal, 16)
@@ -206,6 +214,123 @@ private struct PendingChangesBar: View {
         .modifier(GlassSurfaceModifier(cornerRadius: 14))
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+        .onAppear { model.schedulePendingDiffRefresh() }
+        .onChange(of: model.rawJSON) { _ in model.schedulePendingDiffRefresh() }
+        .onChange(of: model.overviewLifecycle.pendingApply) { _ in model.schedulePendingDiffRefresh() }
+        .sheet(isPresented: $showDiffSheet) {
+            PendingDiffSheet(model: model)
+        }
+    }
+}
+
+private struct PendingDiffSheet: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("配置变更预览", systemImage: "doc.text.magnifyingglass")
+                    .font(.headline)
+                Spacer()
+                if model.isLoadingDiff {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+
+            if !model.pendingDiffError.isEmpty {
+                Label(model.pendingDiffError, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.callout)
+            } else if let diff = model.pendingDiff {
+                HStack(spacing: 8) {
+                    if !diff.hasChanges {
+                        Label("当前配置与运行状态一致", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else if diff.willRestart {
+                        Label("应用将重启或重载 sing-box 核心", systemImage: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Label("仅元数据变化，将无重启热切换", systemImage: "bolt.fill")
+                            .foregroundStyle(.green)
+                    }
+                    Spacer()
+                    if diff.hasChanges {
+                        Text("共 \(diff.changes.count) 处变更")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.callout.weight(.medium))
+
+                if diff.changes.isEmpty {
+                    Text("没有检测到配置差异。")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                } else {
+                    List(diff.changes) { item in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text(item.actionLabel)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(diffBadgeColor(item.action).opacity(0.15))
+                                .foregroundStyle(diffBadgeColor(item.action))
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(item.sectionLabel)\(item.name.map { " · \($0)" } ?? "")")
+                                    .font(.callout.weight(.medium))
+                                if !item.fields.isEmpty {
+                                    Text("变更字段：\(item.fieldsSummary)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listStyle(.inset)
+                }
+            } else {
+                Text("正在对比配置差异…")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+
+            HStack {
+                Button("刷新差异") { model.refreshPendingDiffNow() }
+                    .disabled(model.isLoadingDiff)
+                Spacer()
+                Button("关闭") { dismiss() }
+                if model.canSaveAndApplyDraft {
+                    Button("保存并应用") {
+                        dismiss()
+                        model.saveAndApplyDraft()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isBusy)
+                } else if model.canApplySaved {
+                    Button("立即应用") {
+                        dismiss()
+                        model.applySaved()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isBusy)
+                }
+            }
+        }
+        .padding(18)
+        .frame(minWidth: 500, minHeight: 340)
+    }
+
+    private func diffBadgeColor(_ action: String) -> Color {
+        switch action {
+        case "added": return .green
+        case "removed": return .red
+        case "reordered": return .purple
+        default: return .blue
+        }
     }
 }
 
@@ -493,8 +618,28 @@ struct OverviewView: View {
                         }
                         .padding(4)
                     } label: {
-                        Label("活跃路由与节点切换", systemImage: "arrow.left.arrow.right")
-                            .font(.headline)
+                        HStack(spacing: 8) {
+                            Label("活跃路由与节点切换", systemImage: "arrow.left.arrow.right")
+                                .font(.headline)
+                            Spacer()
+                            if monitor.available {
+                                Button {
+                                    testActiveRouteDelays()
+                                } label: {
+                                    if monitor.isTestingDelay {
+                                        HStack(spacing: 4) {
+                                            ProgressView().controlSize(.small)
+                                            Text("测速中…")
+                                        }
+                                    } else {
+                                        Label("实时测速", systemImage: "speedometer")
+                                    }
+                                }
+                                .controlSize(.small)
+                                .disabled(monitor.isTestingDelay)
+                                .help("通过运行中的 Clash API 实时测试活跃路由及候选节点延迟")
+                            }
+                        }
                     }
                 }
 
@@ -629,43 +774,83 @@ struct OverviewView: View {
             if let primaryProxy, primaryProxy.all.count > 1 {
                 Picker(route.title, selection: proxySelectionBinding(group: primaryGroup, proxy: primaryProxy)) {
                     if !primaryProxy.now.isEmpty, !primaryProxy.all.contains(primaryProxy.now) {
-                        Text(model.displayMemberName(forSelectorMemberTag: primaryProxy.now)).tag(primaryProxy.now)
+                        Text(memberOptionLabel(tag: primaryProxy.now)).tag(primaryProxy.now)
                     }
                     ForEach(primaryProxy.all, id: \.self) { tag in
-                        Text(model.displayMemberName(forSelectorMemberTag: tag)).tag(tag)
+                        Text(memberOptionLabel(tag: tag)).tag(tag)
                     }
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .frame(maxWidth: 260)
             } else {
-                Text(singleRouteNodeSummary(route))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(singleRouteNodeSummary(route))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let ms = monitor.delayMS(for: primaryGroup) {
+                        Text("\(ms) ms")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(delayColor(ms))
+                    }
+                }
             }
 
             if let udpProxy, udpProxy.all.count > 1 {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Text("UDP")
-                        .font(.caption.weight(.medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
                     Picker("UDP", selection: proxySelectionBinding(group: udpGroup, proxy: udpProxy)) {
                         if !udpProxy.now.isEmpty, !udpProxy.all.contains(udpProxy.now) {
-                            Text(model.displayMemberName(forSelectorMemberTag: udpProxy.now)).tag(udpProxy.now)
+                            Text(memberOptionLabel(tag: udpProxy.now)).tag(udpProxy.now)
                         }
                         ForEach(udpProxy.all, id: \.self) { tag in
-                            Text(model.displayMemberName(forSelectorMemberTag: tag)).tag(tag)
+                            Text(memberOptionLabel(tag: tag)).tag(tag)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(maxWidth: 210)
+                    .frame(maxWidth: 240)
                 }
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func memberOptionLabel(tag: String) -> String {
+        let base = model.displayMemberName(forSelectorMemberTag: tag)
+        if let ms = monitor.delayMS(for: tag) {
+            return "\(base) · \(ms) ms"
+        }
+        return base
+    }
+
+    private func delayColor(_ ms: Int) -> Color {
+        if ms <= 150 { return .green }
+        if ms <= 350 { return .orange }
+        return .red
+    }
+
+    private func testActiveRouteDelays() {
+        var groups: [String] = []
+        var targets: [String] = []
+        for route in enabledSingleRoutes {
+            let primaryGroup = "steer-route-\(route.identifier)"
+            let udpGroup = "\(primaryGroup)-udp"
+            if let p = monitor.proxies[primaryGroup], p.all.count > 1 {
+                groups.append(primaryGroup)
+            } else if monitor.proxies[primaryGroup] != nil {
+                targets.append(primaryGroup)
+            }
+            if let u = monitor.proxies[udpGroup], u.all.count > 1 {
+                groups.append(udpGroup)
+            } else if monitor.proxies[udpGroup] != nil {
+                targets.append(udpGroup)
+            }
+        }
+        monitor.testRouteDelays(groups: groups, targets: targets)
     }
 
     private func proxySelectionBinding(group: String, proxy: TelemetryProxyInfo) -> Binding<String> {

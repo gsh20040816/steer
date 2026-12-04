@@ -907,7 +907,22 @@ async function runTests() {
 					return { ok: true };
 				}
 				return { ok: false, error: 'switch rejected' };
-			}
+			},
+			delay_test: (group, target) => ({
+				ok: true,
+				group,
+				target,
+				delays: group == 'steer-route-pool'
+					? { 'steer-route-pool-node-n1': 42, 'steer-route-pool-node-n2': 89 }
+					: { 'steer-route-pool-udp-node-u1': 31 }
+			}),
+			diff: () => ({
+				ok: true,
+				has_active: true,
+				has_changes: true,
+				will_restart: true,
+				changes: [ { section: 'routes', action: 'modified', name: 'Pool', fields: [ 'nodes' ] } ]
+			})
 		});
 
 		const overviewView = h.loadView('overview.js');
@@ -950,6 +965,16 @@ async function runTests() {
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(udpSelect.value, 'steer-route-pool-udp-node-u1', 'failed select_proxy must revert to previous selection');
 		assert.equal(h.notifications.at(-1).level, 'danger');
+
+		// Test Delays button runs delay_test and updates option labels with ms
+		const delayBtn = findElements(ovRoot, (c) => c.tag == 'button' && c.textContent == 'Test Delays')[0];
+		assert.ok(delayBtn, 'Test Delays button should exist in Active Routes header');
+		await delayBtn.attributes.click();
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.ok(
+			primarySelect.children.some((o) => o.textContent == 'lax-01 Reality · 42 ms'),
+			'delay_test results must render inline on route selector options'
+		);
 	}
 
 	console.log('LuCI 5-tab view syntax and contract checks passed');

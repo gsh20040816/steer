@@ -265,6 +265,155 @@ struct SaveOutcome: Sendable {
     let validation: ValidationResult
 }
 
+struct IntentDiffChange: Codable, Sendable, Equatable, Identifiable {
+    let section: String
+    let action: String
+    let idValue: String?
+    let name: String?
+    let fields: [String]
+
+    var id: String { "\(section)-\(action)-\(idValue ?? "")-\(fields.joined(separator: ","))" }
+
+    enum CodingKeys: String, CodingKey {
+        case section, action, name, fields
+        case idValue = "id"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        section = try container.decodeIfPresent(String.self, forKey: .section) ?? ""
+        action = try container.decodeIfPresent(String.self, forKey: .action) ?? ""
+        idValue = try container.decodeIfPresent(String.self, forKey: .idValue)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        fields = try container.decodeIfPresent([String].self, forKey: .fields) ?? []
+    }
+
+    init(section: String, action: String, idValue: String? = nil, name: String? = nil, fields: [String] = []) {
+        self.section = section
+        self.action = action
+        self.idValue = idValue
+        self.name = name
+        self.fields = fields
+    }
+
+    var sectionLabel: String {
+        switch section {
+        case "main": return "基础设置"
+        case "bootstrap": return "引导 DNS"
+        case "nodes": return "节点"
+        case "subscriptions": return "订阅"
+        case "routes": return "路由"
+        case "dns_profiles": return "DNS 配置"
+        case "local_proxies": return "本地入口"
+        case "wireguard_tunnels": return "WireGuard"
+        case "rules": return "分流规则"
+        default: return section
+        }
+    }
+
+    var actionLabel: String {
+        switch action {
+        case "added": return "新增"
+        case "removed": return "删除"
+        case "modified": return "修改"
+        case "reordered": return "重排顺序"
+        default: return action
+        }
+    }
+
+    var fieldsSummary: String {
+        fields.map { field in
+            switch field {
+            case "enabled": return "启用状态"
+            case "log_level": return "日志级别"
+            case "probe_urls": return "测试网址"
+            case "dns_cache": return "DNS 缓存"
+            case "default_interface": return "默认出口网卡"
+            case "infra_domains": return "基础设施域名"
+            case "bypass": return "内核旁路"
+            case "protocol": return "协议"
+            case "server": return "服务器"
+            case "strategy": return "解析策略"
+            case "name": return "名称"
+            case "type": return "类型"
+            case "domain_strategy": return "域名解析策略"
+            case "credentials": return "凭据"
+            case "transport": return "传输层"
+            case "tls": return "TLS"
+            case "url": return "订阅地址"
+            case "update_interval": return "更新周期"
+            case "kind": return "路由类型"
+            case "tunnel": return "隧道"
+            case "nodes": return "候选节点"
+            case "udp_nodes": return "UDP 节点"
+            case "detour": return "前置代理"
+            case "listen": return "监听地址"
+            case "interface": return "接口参数"
+            case "endpoint_strategy": return "Endpoint 解析"
+            case "peers": return "Peer 列表"
+            case "remote_access": return "远端访问"
+            case "dns_profile": return "DNS 配置"
+            case "route": return "目标路由"
+            case "match": return "匹配条件"
+            default: return field
+            }
+        }.joined(separator: "、")
+    }
+}
+
+struct IntentDiffPayload: Codable, Sendable, Equatable {
+    let hasActive: Bool
+    let hasChanges: Bool
+    let willRestart: Bool
+    let hotSwitchOnly: Bool
+    let changes: [IntentDiffChange]
+
+    static let empty = IntentDiffPayload(hasActive: false, hasChanges: false, willRestart: false, hotSwitchOnly: false, changes: [])
+
+    enum CodingKeys: String, CodingKey {
+        case changes
+        case hasActive = "has_active"
+        case hasChanges = "has_changes"
+        case willRestart = "will_restart"
+        case hotSwitchOnly = "hot_switch_only"
+    }
+
+    init(hasActive: Bool, hasChanges: Bool, willRestart: Bool, hotSwitchOnly: Bool, changes: [IntentDiffChange]) {
+        self.hasActive = hasActive
+        self.hasChanges = hasChanges
+        self.willRestart = willRestart
+        self.hotSwitchOnly = hotSwitchOnly
+        self.changes = changes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hasActive = try container.decodeIfPresent(Bool.self, forKey: .hasActive) ?? false
+        hasChanges = try container.decodeIfPresent(Bool.self, forKey: .hasChanges) ?? false
+        willRestart = try container.decodeIfPresent(Bool.self, forKey: .willRestart) ?? false
+        hotSwitchOnly = try container.decodeIfPresent(Bool.self, forKey: .hotSwitchOnly) ?? false
+        changes = try container.decodeIfPresent([IntentDiffChange].self, forKey: .changes) ?? []
+    }
+
+    var conciseSummary: String {
+        if !hasChanges {
+            return "当前草稿与运行中配置一致"
+        }
+        let mode = willRestart ? "将重启核心" : (hotSwitchOnly ? "热切换（无需重启）" : "将应用变更")
+        let grouped = Dictionary(grouping: changes, by: \.sectionLabel)
+        let orderedLabels = ["基础设置", "引导 DNS", "路由", "分流规则", "节点", "DNS 配置", "订阅", "本地入口", "WireGuard"]
+        var parts: [String] = []
+        for label in orderedLabels {
+            guard let items = grouped[label], !items.isEmpty else { continue }
+            parts.append("\(label) \(items.count) 项")
+        }
+        if parts.isEmpty {
+            return mode
+        }
+        return "\(mode)：" + parts.joined(separator: "、")
+    }
+}
+
 struct ConfigurationSnapshot: Sendable {
     let document: String
     let revision: String
@@ -977,6 +1126,7 @@ protocol BackendClient: Sendable {
     func setEnabled(_ enabled: Bool) async throws -> (ApplyOutcome, ConfigurationSnapshot)
     func status() async throws -> RuntimeStatus
     func overviewState() async throws -> OverviewLifecycleState
+    func diff(document: String?) async throws -> IntentDiffPayload
     func logs() async throws -> String
     func versions() async throws -> RuntimeVersions
     func parseWireGuard(document: String) async throws -> WireGuardImportResult
@@ -1226,6 +1376,24 @@ struct HelperBackendClient: BackendClient {
         return try JSONDecoder().decode(OverviewLifecycleState.self, from: JSONEncoder().encode(payload))
     }
 
+    func diff(document: String?) async throws -> IntentDiffPayload {
+        let helper = URL(fileURLWithPath: Self.installedHelperPath)
+        try requireExecutable(helper)
+        let response: ControlResponse
+        if let document, !document.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            response = try await withTemporaryDocument(document) { url in
+                let result = try await Self.execute(helper, ["control", "--operation", "diff", "--input", url.path])
+                return try Self.decodeControlResponse(result)
+            }
+        } else {
+            response = try await controlOperation(["diff"])
+        }
+        guard response.ok, let payload = response.payload else {
+            throw BackendClientError.processFailed(response.error ?? "变更对比失败")
+        }
+        return try JSONDecoder().decode(IntentDiffPayload.self, from: JSONEncoder().encode(payload))
+    }
+
     static func fetchTelemetry() async throws -> TelemetrySnapshot {
         let response = try await runTelemetryControl(["telemetry"])
         guard response.ok, let telemetry = response.telemetry else {
@@ -1257,6 +1425,26 @@ struct HelperBackendClient: BackendClient {
         guard response.ok else {
             throw BackendClientError.processFailed(response.error ?? "切换出口节点失败")
         }
+    }
+
+    static func testTelemetryDelay(group: String?, target: String?) async throws -> [String: Int] {
+        var arguments = ["delay-test"]
+        if let group = group?.trimmingCharacters(in: .whitespacesAndNewlines), !group.isEmpty {
+            arguments += ["--group", group]
+        } else if let target = target?.trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty {
+            arguments += ["--target", target]
+        } else {
+            throw BackendClientError.processFailed("测速目标不能为空")
+        }
+        let response = try await runTelemetryControl(arguments)
+        guard response.ok, let payload = response.payload else {
+            throw BackendClientError.processFailed(response.error ?? "实时延迟测试失败")
+        }
+        struct DelayPayload: Decodable {
+            let delays: [String: Int]?
+        }
+        let decoded = try JSONDecoder().decode(DelayPayload.self, from: JSONEncoder().encode(payload))
+        return decoded.delays ?? [:]
     }
 
     private static func runTelemetryControl(_ arguments: [String]) async throws -> ControlResponse {
@@ -1762,6 +1950,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var activeProbeKeys: Set<String> = []
     @Published private(set) var isBatchNodeProbeRunning = false
     @Published private(set) var activeSubscriptionOperationIDs: Set<String> = []
+    @Published private(set) var pendingDiff: IntentDiffPayload?
+    @Published private(set) var isLoadingDiff = false
+    @Published private(set) var pendingDiffError = ""
+    private var diffRefreshTask: Task<Void, Never>?
 
     private let backend: BackendClient
     private var draftMutationSequence: UInt64 = 0
@@ -3831,6 +4023,60 @@ final class AppModel: ObservableObject {
             installOverviewLifecycle(try await backend.overviewState())
         } catch {
             runtime.error = "状态刷新失败：\(error.localizedDescription)"
+        }
+    }
+
+    var pendingDiffTooltip: String {
+        if draftSyntaxError != nil {
+            return "当前 JSON 存在语法错误，请修正后再应用"
+        }
+        if let pendingDiff {
+            return pendingDiff.conciseSummary
+        }
+        return "点击「变更详情」可查看与当前运行配置的差异"
+    }
+
+    func schedulePendingDiffRefresh() {
+        diffRefreshTask?.cancel()
+        guard hasInitializedDraft else { return }
+        guard isDirty || overviewLifecycle.pendingApply else {
+            pendingDiff = nil
+            pendingDiffError = ""
+            return
+        }
+        guard draftSyntaxError == nil else {
+            pendingDiff = nil
+            return
+        }
+        let document = isDirty ? rawJSON : nil
+        diffRefreshTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.performDiffRefresh(document: document)
+        }
+    }
+
+    func refreshPendingDiffNow() {
+        diffRefreshTask?.cancel()
+        guard draftSyntaxError == nil else {
+            pendingDiff = nil
+            pendingDiffError = "配置存在语法错误，无法生成差异"
+            return
+        }
+        let document = isDirty ? rawJSON : nil
+        Task { [weak self] in
+            await self?.performDiffRefresh(document: document)
+        }
+    }
+
+    private func performDiffRefresh(document: String?) async {
+        isLoadingDiff = true
+        pendingDiffError = ""
+        defer { isLoadingDiff = false }
+        do {
+            pendingDiff = try await backend.diff(document: document)
+        } catch {
+            pendingDiffError = error.localizedDescription
         }
     }
 

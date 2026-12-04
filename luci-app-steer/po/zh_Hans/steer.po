@@ -1520,3 +1520,39 @@ msgstr "当前会话没有执行此操作的权限。"
 
 msgid "Your session does not have permission to test committed Nodes or Routes."
 msgstr "当前会话没有测试已提交 Node 或 Route 的权限。"
+
+msgid "Added"
+msgstr "新增"
+
+msgid "Core restart required"
+msgstr "将重启核心"
+
+msgid "Hot switch (no restart)"
+msgstr "热切换（无需重启）"
+
+msgid "Modified"
+msgstr "修改"
+
+msgid "No differences from running configuration."
+msgstr "与当前运行配置无差异。"
+
+msgid "Pending Configuration Changes"
+msgstr "待应用配置变更"
+
+msgid "Removed"
+msgstr "删除"
+
+msgid "Reordered"
+msgstr "重排"
+
+msgid "Test Delays"
+msgstr "实时测速"
+
+msgid "Unable to inspect pending configuration changes."
+msgstr "无法获取待应用配置变更。"
+
+msgid "View Changes"
+msgstr "变更详情"
+
+msgid "changes"
+msgstr "处变更"

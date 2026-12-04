@@ -63,6 +63,9 @@ func TestCompilePathIsolationAndProjection(t *testing.T) {
 	if cache["path"] != "/var/lib/steer/cache.db" || cache["store_dns"] != true {
 		t.Fatalf("unexpected persistent cache: %#v", cache)
 	}
+	if _, hasStoreSelected := cache["store_selected"]; hasStoreSelected {
+		t.Fatalf("sing-box 1.14 rejects unsupported store_selected field: %#v", cache)
+	}
 	dnsRules := dns["rules"].([]any)
 	routeRules := route["rules"].([]any)
 	encodedDNS, _ := json.Marshal(dnsRules)
@@ -919,6 +922,35 @@ func TestCompileDefaultVLESSTransportsAreEquivalent(t *testing.T) {
 		} else if !reflect.DeepEqual(outbound, expected) {
 			t.Fatalf("%q transport changed outbound semantics: got %#v, want %#v", transport, outbound, expected)
 		}
+	}
+}
+
+func TestCompileEnablesCacheFileForSelectorWithoutGeoOrDNSPersist(t *testing.T) {
+	intent := representativeIntent()
+	intent.Main.DNSCachePersist = false
+	intent.Nodes = append(intent.Nodes, model.Node{
+		ID: "node2", Enabled: true, Type: "socks", Server: "192.0.2.20", ServerPort: 1080,
+	})
+	intent.Routes[1] = model.Route{ID: "proxy", Enabled: true, Kind: "single", Nodes: []string{"node", "node2"}}
+	intent.Rules = []model.Rule{
+		{ID: "service", Enabled: true, DNSProfile: "public", Route: "proxy", DomainMatch: []string{"domain:example.com"}},
+		{ID: "default", Enabled: true, Default: true, DNSProfile: "public", Route: "direct"},
+	}
+
+	bundle := Compile(intent, testOptions())
+	experimental, ok := bundle.SingBox["experimental"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected experimental block, got %#v", bundle.SingBox)
+	}
+	cache, ok := experimental["cache_file"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected cache_file to persist selector choice even without geo/dns persist: %#v", experimental)
+	}
+	if cache["enabled"] != true || cache["path"] != "/var/lib/steer/cache.db" || cache["cache_id"] != "steer" {
+		t.Fatalf("unexpected cache_file: %#v", cache)
+	}
+	if _, hasDNS := cache["store_dns"]; hasDNS {
+		t.Fatalf("store_dns should remain omitted when DNSCachePersist is false: %#v", cache)
 	}
 }
 

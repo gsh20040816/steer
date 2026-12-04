@@ -14,6 +14,7 @@ extension BackendClient {
         let active = try await status()
         return OverviewLifecycleState(active: active)
     }
+    func diff(document: String?) async throws -> IntentDiffPayload { .empty }
     func exportNode(node: JSONValue) async throws -> String {
         throw BackendClientError.helperUnavailable
     }

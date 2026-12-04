@@ -23,11 +23,13 @@ import (
 	"time"
 
 	coreapply "github.com/gsh20040816/steer/go/internal/apply"
+	"github.com/gsh20040816/steer/go/internal/compiler"
 	model "github.com/gsh20040816/steer/go/internal/intent"
 	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
 	"github.com/gsh20040816/steer/go/internal/probe"
 	"github.com/gsh20040816/steer/go/internal/subscription"
 	"github.com/gsh20040816/steer/go/internal/telemetry"
+	"github.com/gsh20040816/steer/go/internal/uistate"
 )
 
 const (
@@ -54,6 +56,7 @@ type controlRequest struct {
 	ConnectionID     string `json:"connection_id,omitempty"`
 	Group            string `json:"group,omitempty"`
 	Target           string `json:"target,omitempty"`
+	TimeoutMS        int    `json:"timeout_ms,omitempty"`
 	Download         bool   `json:"download,omitempty"`
 	Enabled          *bool  `json:"enabled,omitempty"`
 }
@@ -86,6 +89,8 @@ type controlService struct {
 	collectTelemetry func(context.Context, string) telemetry.Snapshot
 	closeConnection  func(context.Context, string, string) error
 	selectProxy      func(context.Context, string, string, string) error
+	testProxyDelay   func(context.Context, string, string, string, time.Duration) (int, error)
+	testGroupDelay   func(context.Context, string, string, string, time.Duration) (map[string]int, error)
 }
 
 func runControlClient(args []string, stdout io.Writer) error {
@@ -99,13 +104,14 @@ func runControlClient(args []string, stdout io.Writer) error {
 	enabledText := flags.String("enabled", "", "desired enabled state: true or false")
 	nodeID := flags.String("node", "", "stale node ID for a restricted subscription operation")
 	connectionID := flags.String("connection-id", "", "connection ID to close (empty closes all)")
-	group := flags.String("group", "", "selector group tag for select-proxy")
-	target := flags.String("target", "", "target proxy tag for select-proxy")
+	group := flags.String("group", "", "selector group tag for select-proxy or delay-test")
+	target := flags.String("target", "", "target proxy tag for select-proxy or delay-test")
+	timeoutMS := flags.Int("timeout-ms", 0, "timeout in milliseconds for delay-test")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	allowed := *operation == "status" || *operation == "state" || *operation == "set-enabled" || *operation == "save" || *operation == "apply" ||
-		*operation == "telemetry" || *operation == "close-connection" || *operation == "select-proxy" ||
+	allowed := *operation == "status" || *operation == "state" || *operation == "diff" || *operation == "set-enabled" || *operation == "save" || *operation == "apply" ||
+		*operation == "telemetry" || *operation == "close-connection" || *operation == "select-proxy" || *operation == "delay-test" ||
 		*operation == "subscription-update" || *operation == "subscription-clean" || *operation == "subscription-nodes" || *operation == "subscription-node-set"
 	if flags.NArg() != 0 || !allowed {
 		return errors.New("control requires a supported restricted operation")
@@ -120,8 +126,15 @@ func runControlClient(args []string, stdout io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("read control input: %w", err)
 		}
+	} else if *operation == "diff" && *inputPath != "" {
+		document, err = readLimitedFile(*inputPath, maxControlDocument)
+		if err != nil {
+			return fmt.Errorf("read control input: %w", err)
+		}
 	} else if *operation == "select-proxy" && (strings.TrimSpace(*group) == "" || strings.TrimSpace(*target) == "") {
 		return errors.New("control select-proxy requires --group and --target")
+	} else if *operation == "delay-test" && strings.TrimSpace(*group) == "" && strings.TrimSpace(*target) == "" {
+		return errors.New("control delay-test requires --group or --target")
 	} else if (*operation == "subscription-update" || *operation == "subscription-clean" || *operation == "subscription-node-set") &&
 		(*id == "" || (*operation != "subscription-update" && *nodeID == "")) {
 		return errors.New("control subscription operation requires --id; clean and node-set also require --node")
@@ -130,6 +143,7 @@ func runControlClient(args []string, stdout io.Writer) error {
 		SchemaVersion: controlSchemaVersion, Operation: *operation, Document: string(document),
 		ExpectedRevision: *expectedRevision, ID: *id, NodeID: *nodeID,
 		ConnectionID: *connectionID, Group: *group, Target: *target,
+		TimeoutMS: *timeoutMS,
 	}
 	if *operation == "set-enabled" || *operation == "subscription-node-set" {
 		if *enabledText != "true" && *enabledText != "false" {
@@ -282,9 +296,9 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		return response
 	}
 	switch request.Operation {
-	case "telemetry", "close-connection", "select-proxy":
+	case "telemetry", "close-connection", "select-proxy", "delay-test":
 		return service.handleTelemetryOperation(request)
-	case "status", "state", "set-enabled", "save", "apply", "probe", "diagnostics", "probe-results",
+	case "status", "state", "diff", "set-enabled", "save", "apply", "probe", "diagnostics", "probe-results",
 		"subscription-update", "subscription-clean", "subscription-nodes", "subscription-node-set":
 	default:
 		response.Error = "unsupported control operation"
@@ -341,6 +355,41 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		response.Payload = json.RawMessage(encoded.Bytes())
 		return service.saveConfiguration(response, value, encoded.Bytes(), true)
 	}
+	if request.Operation == "diff" {
+		if request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.TimeoutMS != 0 || request.Download {
+			response.Error = "diff accepts only document"
+			return response
+		}
+		var cand model.Intent
+		var err error
+		if strings.TrimSpace(request.Document) != "" {
+			cand, err = model.DecodeJSON(strings.NewReader(request.Document))
+		} else {
+			cand, err = loadConfig(service.configPath)
+		}
+		if err != nil {
+			response.Error = err.Error()
+			return response
+		}
+		if completed, compErr := macosplatform.SavedStore(service.configPath, service.options.StateDirectory).Complete(cand); compErr == nil {
+			cand = completed
+		}
+		active := macosplatform.ReadActiveIntent(service.options)
+		opts := compiler.Options{
+			StateDirectory:   service.options.StateDirectory,
+			GeoDataDirectory: service.options.GeoDataDirectory,
+			Target:           macosplatform.NewPlan(cand).CompilerTarget(),
+		}
+		diff := uistate.BuildDiff(active, cand, opts)
+		payload, err := json.Marshal(diff)
+		if err != nil {
+			response.Error = err.Error()
+			return response
+		}
+		response.Payload = payload
+		response.OK = true
+		return response
+	}
 	if request.Operation == "diagnostics" {
 		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.Kind != "" || request.NodeID != "" || request.RouteID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.Download {
 			response.Error = "diagnostics accepts no operation arguments"
@@ -372,7 +421,7 @@ func (service *controlService) handle(request controlRequest) controlResponse {
 		return response
 	}
 	if request.Operation == "probe" {
-		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" {
+		if request.Document != "" || request.ExpectedRevision != "" || request.ID != "" || request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.TimeoutMS != 0 {
 			response.Error = "probe accepts only kind, node_id, route_id and download"
 			return response
 		}
@@ -623,6 +672,12 @@ func (service *controlService) setDefaults() {
 	if service.selectProxy == nil {
 		service.selectProxy = telemetry.SelectProxy
 	}
+	if service.testProxyDelay == nil {
+		service.testProxyDelay = telemetry.TestProxyDelay
+	}
+	if service.testGroupDelay == nil {
+		service.testGroupDelay = telemetry.TestGroupDelay
+	}
 }
 
 func (service *controlService) handleTelemetryOperation(request controlRequest) controlResponse {
@@ -637,14 +692,24 @@ func (service *controlService) handleTelemetryOperation(request controlRequest) 
 	collectFn := service.collectTelemetry
 	closeFn := service.closeConnection
 	selectFn := service.selectProxy
+	proxyDelayFn := service.testProxyDelay
+	groupDelayFn := service.testGroupDelay
 	service.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), telemetryTimeout)
+	ctxTimeout := telemetryTimeout
+	if request.Operation == "delay-test" {
+		wait := telemetry.DefaultDelayTimeout
+		if request.TimeoutMS > 0 {
+			wait = time.Duration(request.TimeoutMS) * time.Millisecond
+		}
+		ctxTimeout = wait + 3*time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ctxTimeout)
 	defer cancel()
 
 	switch request.Operation {
 	case "telemetry":
-		if request.ConnectionID != "" || request.Group != "" || request.Target != "" {
+		if request.ConnectionID != "" || request.Group != "" || request.Target != "" || request.TimeoutMS != 0 {
 			response.Error = "telemetry accepts no operation arguments"
 			return response
 		}
@@ -653,7 +718,7 @@ func (service *controlService) handleTelemetryOperation(request controlRequest) 
 		response.Telemetry = &snap
 		return response
 	case "close-connection":
-		if request.Group != "" || request.Target != "" {
+		if request.Group != "" || request.Target != "" || request.TimeoutMS != 0 {
 			response.Error = "close-connection accepts only connection_id"
 			return response
 		}
@@ -664,7 +729,7 @@ func (service *controlService) handleTelemetryOperation(request controlRequest) 
 		response.OK = true
 		return response
 	case "select-proxy":
-		if request.ConnectionID != "" {
+		if request.ConnectionID != "" || request.TimeoutMS != 0 {
 			response.Error = "select-proxy accepts only group and target"
 			return response
 		}
@@ -673,6 +738,49 @@ func (service *controlService) handleTelemetryOperation(request controlRequest) 
 			return response
 		}
 		response.OK = true
+		return response
+	case "delay-test":
+		if request.ConnectionID != "" {
+			response.Error = "delay-test accepts only group, target, and timeout_ms"
+			return response
+		}
+		probeURL := ""
+		if active := macosplatform.ReadActiveIntent(service.options); active != nil && strings.TrimSpace(active.Main.ProbeProxyURL) != "" {
+			probeURL = active.Main.ProbeProxyURL
+		} else if saved, err := loadConfig(service.configPath); err == nil && strings.TrimSpace(saved.Main.ProbeProxyURL) != "" {
+			probeURL = saved.Main.ProbeProxyURL
+		}
+		timeout := time.Duration(request.TimeoutMS) * time.Millisecond
+		var payload any
+		if strings.TrimSpace(request.Group) != "" {
+			delays, err := groupDelayFn(ctx, telemetry.DefaultClashAddr, request.Group, probeURL, timeout)
+			if err != nil {
+				response.Error = err.Error()
+				return response
+			}
+			payload = map[string]any{"group": strings.TrimSpace(request.Group), "delays": delays}
+		} else if strings.TrimSpace(request.Target) != "" {
+			delayMS, err := proxyDelayFn(ctx, telemetry.DefaultClashAddr, request.Target, probeURL, timeout)
+			if err != nil {
+				response.Error = err.Error()
+				return response
+			}
+			payload = map[string]any{
+				"target":   strings.TrimSpace(request.Target),
+				"delay_ms": delayMS,
+				"delays":   map[string]int{strings.TrimSpace(request.Target): delayMS},
+			}
+		} else {
+			response.Error = "delay-test requires group or target"
+			return response
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			response.Error = err.Error()
+			return response
+		}
+		response.OK = true
+		response.Payload = raw
 		return response
 	default:
 		response.Error = "unsupported control operation"

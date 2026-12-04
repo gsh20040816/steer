@@ -140,6 +140,21 @@ func (backend *Backend) Rollback(ctx context.Context) error {
 	return backend.startLaunchDaemon(ctx)
 }
 
+// ReadActiveIntent loads the currently active generation's Intent, or nil if stopped.
+func ReadActiveIntent(options BackendOptions) *model.Intent {
+	options = normalizeBackendOptions(options)
+	paths := runtimePaths(options.RunDirectory, options.StateDirectory)
+	current, err := paths.LoadCurrent()
+	if err != nil {
+		return nil
+	}
+	value, err := generation.ReadIntent(filepath.Join(paths.GenerationsDirectory, current.Directory))
+	if err != nil || !value.Main.Enabled {
+		return nil
+	}
+	return &value
+}
+
 // ActivateForServiceStart publishes a cold-start candidate without asking
 // launchd to start itself recursively. The LaunchDaemon then supervises sing-box and system DNS.
 func (backend *Backend) ActivateForServiceStart(_ context.Context, candidate generation.Candidate) error {

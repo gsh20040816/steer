@@ -897,6 +897,66 @@ func TestControlServiceTelemetryOperations(t *testing.T) {
 			t.Fatalf("empty select-proxy should fail validation: %+v", emptyResp)
 		}
 	})
+
+	t.Run("delay-test", func(t *testing.T) {
+		var gotGroup, gotTarget string
+		svc := &controlService{
+			configPath: filepath.Join(t.TempDir(), "missing.json"),
+			testGroupDelay: func(_ context.Context, _, group, _ string, _ time.Duration) (map[string]int, error) {
+				gotGroup = group
+				return map[string]int{"steer-route-proxy-node-a": 48}, nil
+			},
+			testProxyDelay: func(_ context.Context, _, target, _ string, _ time.Duration) (int, error) {
+				gotTarget = target
+				return 33, nil
+			},
+		}
+		resp := svc.handle(controlRequest{
+			SchemaVersion: controlSchemaVersion,
+			Operation:     "delay-test",
+			Group:         "steer-route-proxy",
+		})
+		if !resp.OK || gotGroup != "steer-route-proxy" {
+			t.Fatalf("group delay-test failed: resp=%+v group=%q", resp, gotGroup)
+		}
+		tResp := svc.handle(controlRequest{
+			SchemaVersion: controlSchemaVersion,
+			Operation:     "delay-test",
+			Target:        "steer-route-direct",
+		})
+		if !tResp.OK || gotTarget != "steer-route-direct" || !strings.Contains(string(tResp.Payload), `"delay_ms":33`) {
+			t.Fatalf("target delay-test failed: resp=%+v target=%q", tResp, gotTarget)
+		}
+	})
+
+	t.Run("diff", func(t *testing.T) {
+		tmp := t.TempDir()
+		cfgPath := filepath.Join(tmp, "config.json")
+		doc, err := os.ReadFile(filepath.Join("..", "..", "..", "linux", "config.example.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		val, err := model.DecodeJSON(bytes.NewReader(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		val.Main.Enabled = true
+		var buf bytes.Buffer
+		if err := model.EncodeJSON(&buf, val); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfgPath, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		svc := &controlService{
+			configPath: cfgPath,
+			options:    macosplatform.BackendOptions{RunDirectory: filepath.Join(tmp, "run"), StateDirectory: filepath.Join(tmp, "state")},
+		}
+		resp := svc.handle(controlRequest{SchemaVersion: controlSchemaVersion, Operation: "diff"})
+		if !resp.OK || !strings.Contains(string(resp.Payload), `"will_restart":true`) {
+			t.Fatalf("diff failed: resp=%+v payload=%s", resp, resp.Payload)
+		}
+	})
 }
 
 func TestControlClientTelemetryAndSelectProxyFlags(t *testing.T) {

@@ -406,3 +406,42 @@ func TestSelectProxyCommand(t *testing.T) {
 		t.Fatalf("unexpected usage error JSON: err=%v resp=%#v raw=%s", err, errResp, output)
 	}
 }
+
+func TestDelayTestAndDiffCommands(t *testing.T) {
+	clash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/group/steer-route-pool/delay":
+			_, _ = w.Write([]byte(`{"steer-route-pool-node-1":64}`))
+		case "/proxies/steer-route-proxy/delay":
+			_, _ = w.Write([]byte(`{"delay":41}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer clash.Close()
+	addr := strings.TrimPrefix(clash.URL, "http://")
+
+	out := captureStdout(t, func() error {
+		return runDelayTestWithAddr([]string{"--group", "steer-route-pool", "--config", filepath.Join(t.TempDir(), "missing"), "--run-dir", t.TempDir()}, addr)
+	})
+	var groupResp struct {
+		OK     bool           `json:"ok"`
+		Group  string         `json:"group"`
+		Delays map[string]int `json:"delays"`
+	}
+	if err := json.Unmarshal(out, &groupResp); err != nil || !groupResp.OK || groupResp.Delays["steer-route-pool-node-1"] != 64 {
+		t.Fatalf("unexpected group delay output: err=%v resp=%#v raw=%s", err, groupResp, out)
+	}
+
+	out2 := captureStdout(t, func() error {
+		return runDelayTestWithAddr([]string{"--target", "steer-route-proxy", "--config", filepath.Join(t.TempDir(), "missing"), "--run-dir", t.TempDir()}, addr)
+	})
+	var targetResp struct {
+		OK      bool   `json:"ok"`
+		Target  string `json:"target"`
+		DelayMS int    `json:"delay_ms"`
+	}
+	if err := json.Unmarshal(out2, &targetResp); err != nil || !targetResp.OK || targetResp.DelayMS != 41 {
+		t.Fatalf("unexpected target delay output: err=%v resp=%#v raw=%s", err, targetResp, out2)
+	}
+}

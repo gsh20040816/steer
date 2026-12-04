@@ -166,11 +166,25 @@ struct TelemetryBackendClient: Sendable {
     let fetchTelemetry: @Sendable () async throws -> TelemetrySnapshot
     let closeConnection: @Sendable (String?) async throws -> Void
     let selectProxy: @Sendable (String, String) async throws -> Void
+    let testDelay: @Sendable (String?, String?) async throws -> [String: Int]
+
+    init(
+        fetchTelemetry: @escaping @Sendable () async throws -> TelemetrySnapshot,
+        closeConnection: @escaping @Sendable (String?) async throws -> Void,
+        selectProxy: @escaping @Sendable (String, String) async throws -> Void,
+        testDelay: @escaping @Sendable (String?, String?) async throws -> [String: Int] = { _, _ in [:] }
+    ) {
+        self.fetchTelemetry = fetchTelemetry
+        self.closeConnection = closeConnection
+        self.selectProxy = selectProxy
+        self.testDelay = testDelay
+    }
 
     static let live = TelemetryBackendClient(
         fetchTelemetry: { try await HelperBackendClient.fetchTelemetry() },
         closeConnection: { try await HelperBackendClient.closeTelemetryConnection(id: $0) },
-        selectProxy: { try await HelperBackendClient.selectTelemetryProxy(group: $0, target: $1) }
+        selectProxy: { try await HelperBackendClient.selectTelemetryProxy(group: $0, target: $1) },
+        testDelay: { try await HelperBackendClient.testTelemetryDelay(group: $0, target: $1) }
     )
 }
 
@@ -187,6 +201,8 @@ final class TelemetryMonitor: ObservableObject {
     @Published var upHistoryKBps: [Double] = Array(repeating: 0, count: 30)
     @Published var connections: [LiveConnectionItem] = []
     @Published var proxies: [String: TelemetryProxyInfo] = [:]
+    @Published var isTestingDelay = false
+    @Published var memberDelays: [String: Int] = [:]
 
     private var timer: Timer?
     private var prevDown: UInt64?
@@ -246,9 +262,47 @@ final class TelemetryMonitor: ObservableObject {
         upRateBps = 0
         connections = []
         proxies = [:]
+        memberDelays = [:]
         prevDown = nil
         prevUp = nil
         prevPollTime = nil
+    }
+
+    func delayMS(for tag: String) -> Int? {
+        if let live = memberDelays[tag], live > 0 { return live }
+        if let hist = proxies[tag]?.delayMS, hist > 0 { return hist }
+        return nil
+    }
+
+    func testRouteDelays(groups: [String], targets: [String]) {
+        let uniqueGroups = Array(Set(groups.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
+        let uniqueTargets = Array(Set(targets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
+        guard !isTestingDelay, !uniqueGroups.isEmpty || !uniqueTargets.isEmpty else { return }
+        isTestingDelay = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.isTestingDelay = false
+                self.poll()
+            }
+            await withTaskGroup(of: [String: Int].self) { group in
+                for g in uniqueGroups {
+                    group.addTask {
+                        (try? await self.client.testDelay(g, nil)) ?? [:]
+                    }
+                }
+                for t in uniqueTargets {
+                    group.addTask {
+                        (try? await self.client.testDelay(nil, t)) ?? [:]
+                    }
+                }
+                for await batch in group {
+                    for (tag, ms) in batch where ms > 0 {
+                        self.memberDelays[tag] = ms
+                    }
+                }
+            }
+        }
     }
 
     func closeConnection(id: String?) {
@@ -303,6 +357,11 @@ final class TelemetryMonitor: ObservableObject {
         if downloadTotal != payload.downloadTotal { downloadTotal = payload.downloadTotal }
         if uploadTotal != payload.uploadTotal { uploadTotal = payload.uploadTotal }
         if proxies != payload.proxies { proxies = payload.proxies }
+        for (tag, info) in payload.proxies where info.delayMS > 0 {
+            if memberDelays[tag] == nil {
+                memberDelays[tag] = info.delayMS
+            }
+        }
 
         downHistoryKBps.removeFirst()
         downHistoryKBps.append(downRateBps / 1024.0)

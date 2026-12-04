@@ -23,8 +23,12 @@ import (
 	"github.com/gsh20040816/steer/go/internal/compiler"
 )
 
-// DefaultClashAddr is the default local Clash API controller address used by sing-box.
-const DefaultClashAddr = compiler.DefaultClashAPIListen
+const (
+	// DefaultClashAddr is the default local Clash API controller address used by sing-box.
+	DefaultClashAddr    = compiler.DefaultClashAPIListen
+	DefaultDelayTimeout = 5 * time.Second
+	DefaultDelayURL     = "https://www.gstatic.com/generate_204"
+)
 
 type Connection struct {
 	ID              string   `json:"id"`
@@ -261,6 +265,77 @@ func SelectProxy(ctx context.Context, clashAddr, groupTag, targetTag string) err
 		return fmt.Errorf("select proxy HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func normalizeDelayParams(probeURL string, timeout time.Duration) (string, time.Duration) {
+	u := strings.TrimSpace(probeURL)
+	if u == "" {
+		u = DefaultDelayURL
+	}
+	if timeout <= 0 {
+		timeout = DefaultDelayTimeout
+	}
+	return u, timeout
+}
+
+func fetchClashDelay(ctx context.Context, clashAddr, pathPrefix, tag, probeURL string, timeout time.Duration, out any) error {
+	cleanTag := strings.TrimSpace(tag)
+	if cleanTag == "" {
+		return errors.New("proxy or group tag is required")
+	}
+	targetURL, wait := normalizeDelayParams(probeURL, timeout)
+	addr := defaultAddr(clashAddr)
+	query := url.Values{}
+	query.Set("timeout", strconv.FormatInt(wait.Milliseconds(), 10))
+	query.Set("url", targetURL)
+	endpoint := "http://" + addr + pathPrefix + url.PathEscape(cleanTag) + "/delay?" + query.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: wait + 2*time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var errBody struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(body, &errBody) == nil && strings.TrimSpace(errBody.Message) != "" {
+			return fmt.Errorf("delay test HTTP %d: %s", resp.StatusCode, strings.TrimSpace(errBody.Message))
+		}
+		return fmt.Errorf("delay test HTTP %d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("decode delay test response: %w", err)
+	}
+	return nil
+}
+
+// TestProxyDelay measures HTTP latency in milliseconds for one Clash API proxy/outbound tag.
+func TestProxyDelay(ctx context.Context, clashAddr, targetTag, probeURL string, timeout time.Duration) (int, error) {
+	var parsed struct {
+		Delay int `json:"delay"`
+	}
+	if err := fetchClashDelay(ctx, clashAddr, "/proxies/", targetTag, probeURL, timeout, &parsed); err != nil {
+		return 0, err
+	}
+	return parsed.Delay, nil
+}
+
+// TestGroupDelay measures HTTP latencies in milliseconds for every member in a Clash API selector/urltest group.
+func TestGroupDelay(ctx context.Context, clashAddr, groupTag, probeURL string, timeout time.Duration) (map[string]int, error) {
+	parsed := map[string]int{}
+	if err := fetchClashDelay(ctx, clashAddr, "/group/", groupTag, probeURL, timeout, &parsed); err != nil {
+		return nil, err
+	}
+	return parsed, nil
 }
 
 func collectNFTBypass(ctx context.Context) KernelBypassStat {

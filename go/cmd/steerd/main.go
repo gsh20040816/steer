@@ -17,11 +17,14 @@ import (
 	"syscall"
 
 	coreapply "github.com/gsh20040816/steer/go/internal/apply"
+	"github.com/gsh20040816/steer/go/internal/compiler"
 	"github.com/gsh20040816/steer/go/internal/daemon"
 	model "github.com/gsh20040816/steer/go/internal/intent"
 	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
 	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
 	openwrtplatform "github.com/gsh20040816/steer/go/internal/platform/openwrt"
+	"github.com/gsh20040816/steer/go/internal/subscription"
+	"github.com/gsh20040816/steer/go/internal/uistate"
 )
 
 func main() {
@@ -163,6 +166,35 @@ func writeFileAtomic(path string, data []byte) (string, error) {
 	return daemon.DigestBytes(data), nil
 }
 
+func driverDiff(
+	readConfig func() ([]byte, string, error),
+	candidate *model.Intent,
+	active *model.Intent,
+	nodeDir string,
+	compilerOpts func(model.Intent) compiler.Options,
+) (uistate.IntentDiff, error) {
+	var cand model.Intent
+	if candidate != nil {
+		cand = *candidate
+	} else {
+		doc, _, err := readConfig()
+		if err != nil {
+			return uistate.IntentDiff{}, err
+		}
+		decoded, err := model.DecodeJSON(bytes.NewReader(doc))
+		if err != nil {
+			return uistate.IntentDiff{}, fmt.Errorf("decode saved intent: %w", err)
+		}
+		cand = decoded
+	}
+	if nodeDir != "" {
+		if attached, err := subscription.Attach(cand, subscription.NodeStore{Directory: nodeDir}); err == nil {
+			cand = attached
+		}
+	}
+	return uistate.BuildDiff(active, cand, compilerOpts(cand)), nil
+}
+
 // --- Linux Driver ---
 
 type linuxDriver struct {
@@ -170,8 +202,10 @@ type linuxDriver struct {
 	opts       linuxplatform.BackendOptions
 }
 
-func (d *linuxDriver) ReadConfig() ([]byte, string, error)    { return readFileWithDigest(d.configPath) }
-func (d *linuxDriver) WriteConfig(doc []byte) (string, error) { return writeFileAtomic(d.configPath, doc) }
+func (d *linuxDriver) ReadConfig() ([]byte, string, error) { return readFileWithDigest(d.configPath) }
+func (d *linuxDriver) WriteConfig(doc []byte) (string, error) {
+	return writeFileAtomic(d.configPath, doc)
+}
 func (d *linuxDriver) Validate(v model.Intent) model.Validation {
 	return linuxplatform.ValidateWithGeoDataDirectory(v, d.opts.GeoDataDirectory)
 }
@@ -184,6 +218,12 @@ func (d *linuxDriver) Status(ctx context.Context) (any, error) {
 }
 func (d *linuxDriver) Probe(_ context.Context, _ daemon.Request) (any, error) {
 	return nil, errors.New("probe via steerd is not yet wired for linux")
+}
+func (d *linuxDriver) Diff(_ context.Context, candidate *model.Intent) (uistate.IntentDiff, error) {
+	stateDir := linuxplatform.NewBackend(nil, model.Intent{}, d.opts).CompilerOptions().StateDirectory
+	return driverDiff(d.ReadConfig, candidate, linuxplatform.ReadActiveIntent(d.opts), subscription.NodeDirectory(stateDir), func(v model.Intent) compiler.Options {
+		return linuxplatform.NewBackend(nil, v, d.opts).CompilerOptions()
+	})
 }
 
 // --- OpenWrt Driver ---
@@ -231,6 +271,15 @@ func (d *openwrtDriver) Status(ctx context.Context) (any, error) {
 func (d *openwrtDriver) Probe(_ context.Context, _ daemon.Request) (any, error) {
 	return nil, errors.New("probe via steerd is not yet wired for openwrt")
 }
+func (d *openwrtDriver) Diff(_ context.Context, candidate *model.Intent) (uistate.IntentDiff, error) {
+	runDir := d.opts.RunDirectory
+	if runDir == "" {
+		runDir = "/run/steer"
+	}
+	return driverDiff(d.ReadConfig, candidate, openwrtplatform.ReadActiveIntent(runDir), openwrtplatform.DefaultNodeDirectory, func(v model.Intent) compiler.Options {
+		return openwrtplatform.NewBackend(nil, v, d.opts).CompilerOptions()
+	})
+}
 
 // --- macOS Driver ---
 
@@ -239,8 +288,10 @@ type macosDriver struct {
 	opts       macosplatform.BackendOptions
 }
 
-func (d *macosDriver) ReadConfig() ([]byte, string, error)    { return readFileWithDigest(d.configPath) }
-func (d *macosDriver) WriteConfig(doc []byte) (string, error) { return writeFileAtomic(d.configPath, doc) }
+func (d *macosDriver) ReadConfig() ([]byte, string, error) { return readFileWithDigest(d.configPath) }
+func (d *macosDriver) WriteConfig(doc []byte) (string, error) {
+	return writeFileAtomic(d.configPath, doc)
+}
 func (d *macosDriver) Validate(v model.Intent) model.Validation {
 	return macosplatform.ValidateWithGeoDataDirectory(v, d.opts.GeoDataDirectory)
 }
@@ -253,4 +304,10 @@ func (d *macosDriver) Status(ctx context.Context) (any, error) {
 }
 func (d *macosDriver) Probe(_ context.Context, _ daemon.Request) (any, error) {
 	return nil, errors.New("probe via steerd is not yet wired for macos")
+}
+func (d *macosDriver) Diff(_ context.Context, candidate *model.Intent) (uistate.IntentDiff, error) {
+	stateDir := macosplatform.NewBackend(nil, model.Intent{}, d.opts).CompilerOptions().StateDirectory
+	return driverDiff(d.ReadConfig, candidate, macosplatform.ReadActiveIntent(d.opts), subscription.NodeDirectory(stateDir), func(v model.Intent) compiler.Options {
+		return macosplatform.NewBackend(nil, v, d.opts).CompilerOptions()
+	})
 }

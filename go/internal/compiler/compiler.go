@@ -490,7 +490,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		routeOptions["default_http_client"] = "steer-geodata"
 	}
 	experimental := map[string]any{}
-	if len(geoRuleSets) > 0 || intent.Main.DNSCachePersist {
+	if len(geoRuleSets) > 0 || intent.Main.DNSCachePersist || (stateDirectory != "" && hasSelectorOutbound(outbounds)) {
 		cacheFile := map[string]any{
 			"enabled": true, "path": strings.TrimRight(stateDirectory, "/") + "/cache.db", "cache_id": "steer",
 		}
@@ -508,6 +508,15 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		result["experimental"] = experimental
 	}
 	return result
+}
+
+func hasSelectorOutbound(outbounds []any) bool {
+	for _, raw := range outbounds {
+		if m, ok := raw.(map[string]any); ok && m["type"] == "selector" {
+			return true
+		}
+	}
+	return false
 }
 
 func geoTemplate(value, tag string) string {

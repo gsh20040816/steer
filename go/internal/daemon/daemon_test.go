@@ -183,3 +183,64 @@ func TestDaemonSelectProxy(t *testing.T) {
 		t.Fatalf("expected error on empty group/target, got %+v", missing)
 	}
 }
+
+func TestDaemonDelayTestAndDiff(t *testing.T) {
+	var gotPath, gotURL string
+	clash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		gotURL = r.URL.Query().Get("url")
+		switch gotPath {
+		case "/group/steer-route-proxy/delay":
+			_, _ = w.Write([]byte(`{"steer-route-proxy-node-a":55,"steer-route-proxy-node-b":120}`))
+		case "/proxies/steer-route-direct/delay":
+			_, _ = w.Write([]byte(`{"delay":18}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer clash.Close()
+
+	srv, err := NewServer(ServerConfig{
+		SocketPath: filepath.Join(t.TempDir(), "steer.sock"),
+		ClashAddr:  strings.TrimPrefix(clash.URL, "http://"),
+		Driver:     &fakeDriver{doc: validDoc(t, true)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	groupResp := srv.Handle(context.Background(), Request{
+		SchemaVersion: SchemaVersion,
+		Operation:     "delay-test",
+		Group:         "steer-route-proxy",
+	})
+	if !groupResp.OK || gotPath != "/group/steer-route-proxy/delay" || gotURL != "https://proxy.example/" {
+		t.Fatalf("group delay-test failed: resp=%+v path=%q url=%q", groupResp, gotPath, gotURL)
+	}
+	var groupPayload struct {
+		Delays map[string]int `json:"delays"`
+	}
+	if err := json.Unmarshal(groupResp.Payload, &groupPayload); err != nil || groupPayload.Delays["steer-route-proxy-node-a"] != 55 {
+		t.Fatalf("unexpected group delay payload: %s err=%v", groupResp.Payload, err)
+	}
+
+	targetResp := srv.Handle(context.Background(), Request{
+		SchemaVersion: SchemaVersion,
+		Operation:     "delay-test",
+		Target:        "steer-route-direct",
+		URL:           "https://custom.example/204",
+		TimeoutMS:     3000,
+	})
+	if !targetResp.OK || gotPath != "/proxies/steer-route-direct/delay" || gotURL != "https://custom.example/204" {
+		t.Fatalf("target delay-test failed: resp=%+v path=%q url=%q", targetResp, gotPath, gotURL)
+	}
+
+	diffResp := srv.Handle(context.Background(), Request{
+		SchemaVersion: SchemaVersion,
+		Operation:     "diff",
+		Document:      string(validDoc(t, true)),
+	})
+	if !diffResp.OK || !strings.Contains(string(diffResp.Payload), `"will_restart":true`) {
+		t.Fatalf("diff failed: resp=%+v payload=%s", diffResp, diffResp.Payload)
+	}
+}

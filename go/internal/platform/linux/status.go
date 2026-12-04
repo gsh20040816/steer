@@ -179,6 +179,16 @@ func readCurrentIdentity(options BackendOptions) (string, string, model.Intent, 
 	return filepath.Base(resolved), resolved, current, identity, nil
 }
 
+// ReadActiveIntent loads the currently active generation's Intent, or nil if stopped.
+func ReadActiveIntent(options BackendOptions) *model.Intent {
+	options = normalizeBackendOptions(options)
+	_, _, current, _, err := readCurrentIdentity(options)
+	if err != nil || !current.Main.Enabled {
+		return nil
+	}
+	return &current
+}
+
 // HasPendingApply compares the saved runtime projection with the actual
 // current generation. Canonical inventory that is not referenced by the
 // compiled runtime therefore does not manufacture a pending Apply.

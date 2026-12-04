@@ -22,8 +22,10 @@ import (
 	"time"
 
 	coreapply "github.com/gsh20040816/steer/go/internal/apply"
+	"github.com/gsh20040816/steer/go/internal/compiler"
 	model "github.com/gsh20040816/steer/go/internal/intent"
 	"github.com/gsh20040816/steer/go/internal/telemetry"
+	"github.com/gsh20040816/steer/go/internal/uistate"
 )
 
 const (
@@ -47,6 +49,8 @@ type Request struct {
 	ConnectionID     string `json:"connection_id,omitempty"`
 	Group            string `json:"group,omitempty"`
 	Target           string `json:"target,omitempty"`
+	URL              string `json:"url,omitempty"`
+	TimeoutMS        int    `json:"timeout_ms,omitempty"`
 	Lines            int    `json:"lines,omitempty"`
 }
 
@@ -73,6 +77,12 @@ type Driver interface {
 	Apply(context.Context, model.Intent) (coreapply.Result, error)
 	Status(context.Context) (any, error)
 	Probe(context.Context, Request) (any, error)
+}
+
+// DiffDriver is optionally implemented by Drivers that can read the active
+// runtime generation and attach subscription nodes for semantic Apply diffs.
+type DiffDriver interface {
+	Diff(ctx context.Context, candidate *model.Intent) (uistate.IntentDiff, error)
 }
 
 type ServerConfig struct {
@@ -304,6 +314,91 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return resp
 		}
 		resp.OK = true
+		return resp
+
+	case "delay-test":
+		probeURL := strings.TrimSpace(req.URL)
+		if probeURL == "" {
+			if doc, _, err := s.cfg.Driver.ReadConfig(); err == nil {
+				if cfg, decErr := model.DecodeJSON(strings.NewReader(string(doc))); decErr == nil && strings.TrimSpace(cfg.Main.ProbeProxyURL) != "" {
+					probeURL = cfg.Main.ProbeProxyURL
+				}
+			}
+		}
+		timeout := time.Duration(req.TimeoutMS) * time.Millisecond
+		var payload any
+		if strings.TrimSpace(req.Group) != "" {
+			delays, err := telemetry.TestGroupDelay(ctx, s.clashAddr(), req.Group, probeURL, timeout)
+			if err != nil {
+				resp.Error = err.Error()
+				return resp
+			}
+			payload = map[string]any{"group": strings.TrimSpace(req.Group), "delays": delays}
+		} else if strings.TrimSpace(req.Target) != "" {
+			delayMS, err := telemetry.TestProxyDelay(ctx, s.clashAddr(), req.Target, probeURL, timeout)
+			if err != nil {
+				resp.Error = err.Error()
+				return resp
+			}
+			payload = map[string]any{
+				"target":   strings.TrimSpace(req.Target),
+				"delay_ms": delayMS,
+				"delays":   map[string]int{strings.TrimSpace(req.Target): delayMS},
+			}
+		} else {
+			resp.Error = "delay-test requires group or target"
+			return resp
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Payload = raw
+		return resp
+
+	case "diff":
+		var candidate *model.Intent
+		if strings.TrimSpace(req.Document) != "" {
+			value, err := model.DecodeJSON(strings.NewReader(req.Document))
+			if err != nil {
+				resp.Error = fmt.Sprintf("decode intent: %v", err)
+				return resp
+			}
+			candidate = &value
+		}
+		var diff uistate.IntentDiff
+		if dd, ok := s.cfg.Driver.(DiffDriver); ok {
+			var err error
+			diff, err = dd.Diff(ctx, candidate)
+			if err != nil {
+				resp.Error = err.Error()
+				return resp
+			}
+		} else {
+			if candidate == nil {
+				doc, _, err := s.cfg.Driver.ReadConfig()
+				if err != nil {
+					resp.Error = err.Error()
+					return resp
+				}
+				value, err := model.DecodeJSON(strings.NewReader(string(doc)))
+				if err != nil {
+					resp.Error = fmt.Sprintf("decode saved intent: %v", err)
+					return resp
+				}
+				candidate = &value
+			}
+			diff = uistate.BuildDiff(nil, *candidate, compiler.Options{})
+		}
+		raw, err := json.Marshal(diff)
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Payload = raw
 		return resp
 
 	case "logs":

@@ -596,6 +596,30 @@ const methods = {
 				return failure('MISSING_PROXY_ARGS', 'Group and target are required.');
 			return command_json('/usr/sbin/steer select-proxy ' + shellquote(group) + ' ' + shellquote(target));
 		}
+	},
+	delay_test: {
+		args: { group: '', target: '' },
+		call: function(request) {
+			const group = request?.args?.group || '';
+			const target = request?.args?.target || '';
+			if (group != '')
+				return command_json('/usr/sbin/steer delay-test --group ' + shellquote(group));
+			if (target != '')
+				return command_json('/usr/sbin/steer delay-test --target ' + shellquote(target));
+			return failure('MISSING_PROXY_ARGS', 'Group or target is required.');
+		}
+	},
+	diff: {
+		call: function(request) {
+			return with_candidate(request, function(error, candidate) {
+				if (error) {
+					request.reply(failure('DIFF_FAILED', error));
+					return;
+				}
+				const result = run_candidate(candidate.document, '_diff');
+				request.reply(result || failure('DIFF_FAILED', 'Unable to inspect pending configuration changes.'));
+			});
+		}
 	}
 };
 

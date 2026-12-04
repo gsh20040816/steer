@@ -88,6 +88,22 @@ void SteerClient::selectProxy(const QString& group, const QString& target, Callb
     request({{"operation", "select-proxy"}, {"group", group}, {"target", target}}, std::move(cb));
 }
 
+void SteerClient::testGroupDelay(const QString& group, Callback cb) {
+    request({{"operation", "delay-test"}, {"group", group}}, std::move(cb));
+}
+
+void SteerClient::testProxyDelay(const QString& target, Callback cb) {
+    request({{"operation", "delay-test"}, {"target", target}}, std::move(cb));
+}
+
+void SteerClient::fetchDiff(const QString& document, Callback cb) {
+    QJsonObject payload{{"operation", "diff"}};
+    if (!document.trimmed().isEmpty()) {
+        payload.insert("document", document);
+    }
+    request(payload, std::move(cb));
+}
+
 void SteerClient::validateDocument(const QString& document, Callback cb) {
     request({{"operation", "validate"}, {"document", document}}, std::move(cb));
 }

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCollectAndCloseConnection(t *testing.T) {
@@ -106,5 +107,50 @@ func TestSelectProxy(t *testing.T) {
 	statusToReturn = http.StatusBadRequest
 	if err := SelectProxy(context.Background(), addr, "steer-route-proxy", "missing"); err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("expected HTTP 400 error, got %v", err)
+	}
+}
+
+func TestDelayTests(t *testing.T) {
+	var (
+		gotPath    string
+		gotTimeout string
+		gotURL     string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		gotTimeout = r.URL.Query().Get("timeout")
+		gotURL = r.URL.Query().Get("url")
+		switch gotPath {
+		case "/proxies/steer-route-proxy/delay":
+			_, _ = w.Write([]byte(`{"delay":88}`))
+		case "/group/steer-route-pool/delay":
+			_, _ = w.Write([]byte(`{"steer-route-pool-node-hk":42,"steer-route-pool-node-jp":95}`))
+		default:
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte(`{"message":"An error occurred in the delay test: timeout"}`))
+		}
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	delay, err := TestProxyDelay(context.Background(), addr, "steer-route-proxy", "https://www.google.com/generate_204", 4*time.Second)
+	if err != nil || delay != 88 {
+		t.Fatalf("TestProxyDelay failed: delay=%d err=%v", delay, err)
+	}
+	if gotPath != "/proxies/steer-route-proxy/delay" || gotTimeout != "4000" || gotURL != "https://www.google.com/generate_204" {
+		t.Fatalf("unexpected proxy delay query: path=%q timeout=%q url=%q", gotPath, gotTimeout, gotURL)
+	}
+
+	delays, err := TestGroupDelay(context.Background(), addr, "steer-route-pool", "", 0)
+	if err != nil || delays["steer-route-pool-node-hk"] != 42 || delays["steer-route-pool-node-jp"] != 95 {
+		t.Fatalf("TestGroupDelay failed: delays=%#v err=%v", delays, err)
+	}
+	if gotPath != "/group/steer-route-pool/delay" || gotTimeout != "5000" || gotURL != DefaultDelayURL {
+		t.Fatalf("unexpected group delay defaults: path=%q timeout=%q url=%q", gotPath, gotTimeout, gotURL)
+	}
+
+	if _, err := TestProxyDelay(context.Background(), addr, "dead-node", "", 0); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("expected structured error message from Clash API, got %v", err)
 	}
 }

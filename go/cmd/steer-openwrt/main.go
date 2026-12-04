@@ -66,6 +66,8 @@ func run(args []string) error {
 		return runCloseConnection(args[1:])
 	case "select-proxy":
 		return runSelectProxy(args[1:])
+	case "delay-test":
+		return runDelayTest(args[1:])
 	case "logs":
 		return runLogs(args[1:])
 	case "probe":
@@ -90,6 +92,8 @@ func run(args []string) error {
 		return runProbeResults(args[1:])
 	case "_state":
 		return runUIState(args[1:])
+	case "_diff":
+		return runDiff(args[1:])
 	case "_start":
 		return runServiceStart(args[1:])
 	case "_migrate":
@@ -137,6 +141,95 @@ func runSelectProxyWithAddr(args []string, clashAddr string) error {
 		return err
 	}
 	writeJSON(map[string]any{"ok": true})
+	return nil
+}
+
+func runDelayTest(args []string) error {
+	return runDelayTestWithAddr(args, telemetry.DefaultClashAddr)
+}
+
+func runDelayTestWithAddr(args []string, clashAddr string) error {
+	flags := flag.NewFlagSet("delay-test", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	group := flags.String("group", "", "selector/urltest group tag")
+	target := flags.String("target", "", "proxy/outbound tag")
+	probeURLFlag := flags.String("url", "", "override delay test URL")
+	timeoutMS := flags.Int("timeout-ms", 0, "timeout in milliseconds")
+	configPath := flags.String("config", "/etc/config/steer", "UCI configuration file")
+	runDirectory := flags.String("run-dir", "/run/steer", "runtime state directory")
+	nodeDirectory := flags.String("node-dir", openwrt.DefaultNodeDirectory, "subscription node store directory")
+	if err := flags.Parse(args); err != nil {
+		writeJSON(map[string]any{"ok": false, "error": err.Error()})
+		return err
+	}
+	if flags.NArg() != 0 || (strings.TrimSpace(*group) == "" && strings.TrimSpace(*target) == "") {
+		err := errors.New("usage: steer delay-test --group <tag> | --target <tag>")
+		writeJSON(map[string]any{"ok": false, "error": err.Error()})
+		return err
+	}
+	probeURL := strings.TrimSpace(*probeURLFlag)
+	if probeURL == "" {
+		if active := openwrt.ReadActiveIntent(*runDirectory); active != nil && strings.TrimSpace(active.Main.ProbeProxyURL) != "" {
+			probeURL = active.Main.ProbeProxyURL
+		} else if saved, decodeVal := loadIntent(*configPath, *nodeDirectory); decodeVal.OK && strings.TrimSpace(saved.Main.ProbeProxyURL) != "" {
+			probeURL = saved.Main.ProbeProxyURL
+		}
+	}
+	timeout := time.Duration(*timeoutMS) * time.Millisecond
+	wait := telemetry.DefaultDelayTimeout
+	if timeout > 0 {
+		wait = timeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait+3*time.Second)
+	defer cancel()
+
+	if g := strings.TrimSpace(*group); g != "" {
+		delays, err := telemetry.TestGroupDelay(ctx, clashAddr, g, probeURL, timeout)
+		if err != nil {
+			writeJSON(map[string]any{"ok": false, "error": err.Error()})
+			return err
+		}
+		writeJSON(map[string]any{"ok": true, "group": g, "delays": delays})
+		return nil
+	}
+	t := strings.TrimSpace(*target)
+	delayMS, err := telemetry.TestProxyDelay(ctx, clashAddr, t, probeURL, timeout)
+	if err != nil {
+		writeJSON(map[string]any{"ok": false, "error": err.Error()})
+		return err
+	}
+	writeJSON(map[string]any{"ok": true, "target": t, "delay_ms": delayMS, "delays": map[string]int{t: delayMS}})
+	return nil
+}
+
+func runDiff(args []string) error {
+	flags := flag.NewFlagSet("_diff", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	configPath := flags.String("config", "/etc/config/steer", "UCI configuration file")
+	runDirectory := flags.String("run-dir", "/run/steer", "runtime state directory")
+	stateDirectory := flags.String("state-dir", "/var/lib/steer", "generated state directory")
+	seedDirectory := flags.String("seed-dir", "/usr/share/steer/geodata-seed", "package-owned Geo seed directory")
+	nodeDirectory := flags.String("node-dir", openwrt.DefaultNodeDirectory, "subscription node store directory")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("_diff accepts flags only")
+	}
+	value, decodeValidation := loadIntent(*configPath, *nodeDirectory)
+	if !decodeValidation.OK {
+		writeJSON(map[string]any{"ok": false, "error": "configuration decode failed", "validation": decodeValidation})
+		return errors.New("configuration decode failed")
+	}
+	active := openwrt.ReadActiveIntent(*runDirectory)
+	diff := uistate.BuildDiff(active, value, compiler.Options{
+		StateDirectory: *stateDirectory, GeoDataDirectory: *seedDirectory,
+		Target: openwrt.NewPlan(value).CompilerTarget(),
+	})
+	writeJSON(struct {
+		OK bool `json:"ok"`
+		uistate.IntentDiff
+	}{OK: true, IntentDiff: diff})
 	return nil
 }
 

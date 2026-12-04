@@ -92,6 +92,9 @@ private:
     void toggleLocalProxyEnabled(const QString& proxyId);
     void deleteLocalProxy(const QString& proxyId);
     void updateLocalProxyActionButtons();
+    void openDiffDialog();
+    void testActiveRouteDelays();
+    void refreshPendingDiff();
 
     static QString formatBytes(quint64 bytes);
     static QString formatRate(double bytesPerSec);
@@ -112,6 +115,8 @@ private:
     QJsonObject m_draftIntent;
     QJsonObject m_lastStatus;
     QJsonObject m_proxies;
+    QHash<QString, int> m_memberDelays;
+    QJsonObject m_pendingDiff;
     QJsonArray m_connections;
     quint64 m_prevDownBytes = 0;
     quint64 m_prevUpBytes = 0;
@@ -129,6 +134,8 @@ private:
     // Pending changes bar
     QFrame* m_pendingBar = nullptr;
     QLabel* m_pendingLabel = nullptr;
+    QPushButton* m_applyBtn = nullptr;
+    QPushButton* m_delayTestBtn = nullptr;
 
     // Overview page
     QLabel* m_metricRate = nullptr;
