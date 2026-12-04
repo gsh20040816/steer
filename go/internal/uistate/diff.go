@@ -4,7 +4,7 @@ package uistate
 
 import (
 	"encoding/json"
-	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/gsh20040816/steer/go/internal/compiler"
@@ -57,9 +57,9 @@ func BuildDiff(active *model.Intent, candidate model.Intent, options compiler.Op
 	} else {
 		activeCompiled := compiler.Compile(*active, options)
 		candCompiled := compiler.Compile(candidate, options)
-		willRestart = !reflect.DeepEqual(active.Main.Bypass, candidate.Main.Bypass) ||
+		willRestart = !jsonEqual(active.Main.Bypass, candidate.Main.Bypass) ||
 			active.Main.DefaultInterface != candidate.Main.DefaultInterface ||
-			!equalCompiledSingBox(activeCompiled.SingBox, candCompiled.SingBox)
+			!jsonEqual(activeCompiled.SingBox, candCompiled.SingBox)
 	}
 
 	return IntentDiff{
@@ -71,7 +71,7 @@ func BuildDiff(active *model.Intent, candidate model.Intent, options compiler.Op
 	}
 }
 
-func equalCompiledSingBox(a, b map[string]any) bool {
+func jsonEqual(a, b any) bool {
 	encodedA, errA := json.Marshal(a)
 	encodedB, errB := json.Marshal(b)
 	if errA != nil || errB != nil {
@@ -198,7 +198,7 @@ func sharedOrderChanged(oldOrder, newOrder []string) bool {
 			newShared = append(newShared, id)
 		}
 	}
-	return !reflect.DeepEqual(oldShared, newShared)
+	return !slices.Equal(oldShared, newShared)
 }
 
 func diffMain(a, b model.Main) []string {
@@ -218,10 +218,10 @@ func diffMain(a, b model.Main) []string {
 	if a.DefaultInterface != b.DefaultInterface {
 		fields = append(fields, "default_interface")
 	}
-	if !reflect.DeepEqual(a.InfraDomains, b.InfraDomains) {
+	if !slices.Equal(a.InfraDomains, b.InfraDomains) {
 		fields = append(fields, "infra_domains")
 	}
-	if !reflect.DeepEqual(a.Bypass, b.Bypass) {
+	if !jsonEqual(a.Bypass, b.Bypass) {
 		fields = append(fields, "bypass")
 	}
 	return fields
@@ -258,18 +258,18 @@ func diffNode(a, b model.Node) []string {
 	if a.DomainStrategy != b.DomainStrategy {
 		fields = append(fields, "domain_strategy")
 	}
-	if !reflect.DeepEqual(a.NodeCredentials, b.NodeCredentials) || a.ObfsPassword != b.ObfsPassword {
+	if !jsonEqual(a.NodeCredentials, b.NodeCredentials) || a.ObfsPassword != b.ObfsPassword {
 		fields = append(fields, "credentials")
 	}
-	if !reflect.DeepEqual(a.NodeTransport, b.NodeTransport) {
+	if a.NodeTransport != b.NodeTransport {
 		fields = append(fields, "transport")
 	}
 	aProto, bProto := a.NodeProtocol, b.NodeProtocol
 	aProto.ObfsPassword, bProto.ObfsPassword = "", ""
-	if !reflect.DeepEqual(aProto, bProto) {
+	if !jsonEqual(aProto, bProto) {
 		fields = append(fields, "protocol")
 	}
-	if !reflect.DeepEqual(a.NodeTLS, b.NodeTLS) {
+	if !jsonEqual(a.NodeTLS, b.NodeTLS) {
 		fields = append(fields, "tls")
 	}
 	return fields
@@ -306,10 +306,10 @@ func diffRoute(a, b model.Route) []string {
 	if a.Tunnel != b.Tunnel {
 		fields = append(fields, "tunnel")
 	}
-	if !reflect.DeepEqual(a.PrimaryNodes(), b.PrimaryNodes()) {
+	if !slices.Equal(a.PrimaryNodes(), b.PrimaryNodes()) {
 		fields = append(fields, "nodes")
 	}
-	if !reflect.DeepEqual(a.UDPNodePool(), b.UDPNodePool()) {
+	if !slices.Equal(a.UDPNodePool(), b.UDPNodePool()) {
 		fields = append(fields, "udp_nodes")
 	}
 	if a.Detour != b.Detour {
@@ -372,16 +372,16 @@ func diffWireGuard(a, b model.WireGuardTunnel) []string {
 	if a.PrivateKey != b.PrivateKey {
 		fields = append(fields, "credentials")
 	}
-	if !reflect.DeepEqual(a.Address, b.Address) || a.ListenPort != b.ListenPort || a.MTU != b.MTU {
+	if !slices.Equal(a.Address, b.Address) || a.ListenPort != b.ListenPort || a.MTU != b.MTU {
 		fields = append(fields, "interface")
 	}
 	if a.EndpointStrategy != b.EndpointStrategy {
 		fields = append(fields, "endpoint_strategy")
 	}
-	if !reflect.DeepEqual(a.Peers, b.Peers) {
+	if !jsonEqual(a.Peers, b.Peers) {
 		fields = append(fields, "peers")
 	}
-	if !reflect.DeepEqual(a.Access, b.Access) {
+	if !jsonEqual(a.Access, b.Access) {
 		fields = append(fields, "remote_access")
 	}
 	return fields
@@ -402,14 +402,14 @@ func diffRule(a, b model.Rule) []string {
 		fields = append(fields, "route")
 	}
 	if a.AllowedIPs != b.AllowedIPs ||
-		!reflect.DeepEqual(a.Inbound, b.Inbound) ||
-		!reflect.DeepEqual(a.DomainMatch, b.DomainMatch) ||
-		!reflect.DeepEqual(a.IPMatch, b.IPMatch) ||
-		!reflect.DeepEqual(a.SourceIPCIDR, b.SourceIPCIDR) ||
-		!reflect.DeepEqual(a.SourceMACAddress, b.SourceMACAddress) ||
-		!reflect.DeepEqual(a.Network, b.Network) ||
-		!reflect.DeepEqual(a.Protocol, b.Protocol) ||
-		!reflect.DeepEqual(a.Port, b.Port) {
+		!slices.Equal(a.Inbound, b.Inbound) ||
+		!slices.Equal(a.DomainMatch, b.DomainMatch) ||
+		!slices.Equal(a.IPMatch, b.IPMatch) ||
+		!slices.Equal(a.SourceIPCIDR, b.SourceIPCIDR) ||
+		!slices.Equal(a.SourceMACAddress, b.SourceMACAddress) ||
+		!slices.Equal(a.Network, b.Network) ||
+		!slices.Equal(a.Protocol, b.Protocol) ||
+		!slices.Equal(a.Port, b.Port) {
 		fields = append(fields, "match")
 	}
 	return fields

@@ -106,3 +106,23 @@ func TestBuildDiffColdStart(t *testing.T) {
 		t.Fatalf("disabled candidate with no active generation should have no changes: %+v", stopped)
 	}
 }
+
+func TestBuildDiffTreatsNilAndEmptySlicesAsEqual(t *testing.T) {
+	opts := compiler.Options{StateDirectory: "/var/lib/steer"}
+	active := fixtureIntent()
+	cand := fixtureIntent()
+	cand.Main.InfraDomains = []string{}
+	cand.Main.Bypass.Interfaces = []string{}
+	cand.Main.Bypass.SourceCIDRs = []string{}
+	cand.Main.Bypass.Ports = []int{}
+	cand.Rules[0].Inbound = []string{}
+	cand.Rules[0].IPMatch = []string{}
+	cand.Rules[0].Port = []int{}
+	cand.Nodes[0].ALPN = []string{}
+	cand.Nodes[0].ExtraArgs = []string{}
+
+	diff := BuildDiff(&active, cand, opts)
+	if diff.HasChanges || diff.WillRestart || diff.HotSwitchOnly || len(diff.Changes) != 0 {
+		t.Fatalf("nil vs empty slices must not produce diff changes: %+v", diff)
+	}
+}
