@@ -19,21 +19,21 @@ func DecodeBytes(config []byte) (model.Intent, error) {
 }
 
 var optionNames = map[string]map[string]bool{
-	"steer":        set("schema_version", "enabled", "log_level", "probe_direct", "probe_proxy", "speedtest_proxy", "dns_cache_capacity", "dns_cache_persist", "dns_optimistic_cache", "direct_bypass", "default_interface", "infra_domain", "bypass_geoip_cn", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_ipv6_suffix", "bypass_port", "proxy_override_ip"),
+	"steer":        set("schema_version", "enabled", "log_level", "probe_direct", "probe_proxy", "speedtest_proxy", "dns_cache_capacity", "dns_cache_persist", "dns_optimistic_cache", "direct_bypass", "default_interface", "infra_domain", "bypass_geoip_cn", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_ipv6_suffix", "bypass_port", "bypass_port_range", "proxy_override_ip"),
 	"bootstrap":    set("protocol", "server", "server_port", "strategy"),
 	"node":         set("enabled", "name", "type", "server", "server_port", "domain_strategy", "uuid", "username", "flow", "packet_encoding", "password", "method", "plugin", "plugin_options", "security", "alter_id", "version", "network", "transport", "transport_path", "transport_host", "service_name", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "quic", "quic_congestion_control", "insecure_concurrency", "private_key", "host_key", "executable_path", "data_directory", "host_key_algorithms", "server_ports", "extra_args", "alpn", "hop_interval", "obfs_type", "obfs_password", "up_mbps", "down_mbps", "tls_server_name", "insecure", "reality_public_key", "reality_short_id", "utls_fingerprint", "source_subscription", "source_fingerprint", "pinned_stale"),
 	"subscription": set("enabled", "name", "url", "update_interval"),
 	"route":        set("enabled", "name", "kind", "node", "nodes", "udp_node", "udp_nodes", "detour"),
 	"dns_profile":  set("enabled", "name", "protocol", "server", "server_port", "domain_strategy", "tls_server_name", "path", "insecure"),
 	"local_proxy":  set("enabled", "name", "protocol", "listen", "listen_port", "username", "password"),
-	"rule":         set("enabled", "default", "name", "dns_profile", "route", "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"),
+	"rule":         set("enabled", "default", "name", "dns_profile", "route", "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port", "port_range"),
 }
 
 var listNames = map[string]map[string]bool{
-	"steer": set("infra_domain", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_ipv6_suffix", "bypass_port", "proxy_override_ip"),
+	"steer": set("infra_domain", "bypass_iface", "bypass_source_cidr", "bypass_dest_cidr", "bypass_ipv6_suffix", "bypass_port", "bypass_port_range", "proxy_override_ip"),
 	"node":  set("server_ports", "host_key_algorithms", "extra_args", "alpn"),
 	"route": set("nodes", "udp_nodes"),
-	"rule":  set("inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"),
+	"rule":  set("inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port", "port_range"),
 }
 
 func set(values ...string) map[string]bool {
@@ -172,6 +172,7 @@ func decodeMain(s uci.Section) (model.Main, error) {
 			DestCIDRs:        clone(s.Lists["bypass_dest_cidr"]),
 			IPv6Suffixes:     clone(s.Lists["bypass_ipv6_suffix"]),
 			Ports:            bypassPorts,
+			PortRanges:       clone(s.Lists["bypass_port_range"]),
 			ProxyOverrideIPs: clone(s.Lists["proxy_override_ip"]),
 		}}, nil
 }
@@ -310,7 +311,7 @@ func decodeRule(s uci.Section) (model.Rule, error) {
 	return model.Rule{ID: s.ID, Enabled: enabled, Default: isDefault, Name: s.Options["name"], DNSProfile: s.Options["dns_profile"], Route: s.Options["route"],
 		Inbound: clone(s.Lists["inbound"]), DomainMatch: clone(s.Lists["domain_match"]), IPMatch: clone(s.Lists["ip_match"]),
 		SourceIPCIDR: clone(s.Lists["source_ip_cidr"]), SourceMACAddress: clone(s.Lists["source_mac_address"]), Network: clone(s.Lists["network"]),
-		Protocol: clone(s.Lists["protocol"]), Port: ports}, nil
+		Protocol: clone(s.Lists["protocol"]), Port: ports, PortRange: clone(s.Lists["port_range"])}, nil
 }
 
 func integer(s uci.Section, key string, required bool) (int, error) {

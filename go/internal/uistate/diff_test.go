@@ -118,6 +118,7 @@ func TestBuildDiffTreatsNilAndEmptySlicesAsEqual(t *testing.T) {
 	cand.Rules[0].Inbound = []string{}
 	cand.Rules[0].IPMatch = []string{}
 	cand.Rules[0].Port = []int{}
+	cand.Rules[0].PortRange = []string{}
 	cand.Nodes[0].ALPN = []string{}
 	cand.Nodes[0].ExtraArgs = []string{}
 

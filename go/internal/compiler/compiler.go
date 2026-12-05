@@ -407,10 +407,10 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 			}
 		}
 		if dnsMatch := compileRuleMatch(rule, true); len(dnsMatch) > 0 {
+			if shouldSkipDNSProjection(rule, targetRoute.Kind) {
+				continue
+			}
 			if targetRoute.Kind == "block" {
-				if len(model.DNSProjectionUnsupportedConditions(rule)) > 0 {
-					continue
-				}
 				dnsMatch["action"] = "reject"
 				dnsRules = append(dnsRules, dnsMatch)
 			} else {
@@ -861,11 +861,29 @@ func compileRuleMatch(rule model.Rule, dns bool) map[string]any {
 		if len(rule.Protocol) > 0 {
 			groups = append(groups, map[string]any{"protocol": rule.Protocol})
 		}
-		if len(rule.Port) > 0 {
-			groups = append(groups, map[string]any{"port": rule.Port})
+		if portGroup := compilePortGroup(rule.Port, rule.PortRange); len(portGroup) > 0 {
+			groups = append(groups, portGroup)
 		}
 	}
 	return combine(groups, "and")
+}
+
+func compilePortGroup(ports []int, portRanges []string) map[string]any {
+	groups := []map[string]any{}
+	if len(ports) > 0 {
+		groups = append(groups, map[string]any{"port": ports})
+	}
+	if len(portRanges) > 0 {
+		groups = append(groups, map[string]any{"port_range": portRanges})
+	}
+	return combine(groups, "or")
+}
+
+func shouldSkipDNSProjection(rule model.Rule, routeKind string) bool {
+	if len(model.DNSProjectionUnsupportedConditions(rule)) == 0 {
+		return false
+	}
+	return routeKind == "block" || len(rule.DomainMatch) == 0
 }
 
 func compileDomainGroup(expressions []string) map[string]any {

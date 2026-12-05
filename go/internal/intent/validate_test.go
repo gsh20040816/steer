@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -672,10 +673,11 @@ func TestValidateVNextPrimitives(t *testing.T) {
 			SourceCIDRs:      []string{"not-a-cidr"},
 			IPv6Suffixes:     []string{"240e::1"},
 			Ports:            []int{70000},
+			PortRanges:       []string{"40000:30000"},
 			ProxyOverrideIPs: []string{"invalid"},
 		}
 		res := Validate(bad)
-		for _, code := range []string{"INVALID_INTERFACE", "INVALID_INFRA_DOMAIN", "INVALID_BYPASS_INTERFACE", "INVALID_BYPASS_CIDR", "INVALID_BYPASS_IPV6_SUFFIX", "INVALID_PORT"} {
+		for _, code := range []string{"INVALID_INTERFACE", "INVALID_INFRA_DOMAIN", "INVALID_BYPASS_INTERFACE", "INVALID_BYPASS_CIDR", "INVALID_BYPASS_IPV6_SUFFIX", "INVALID_PORT", "INVALID_PORT_RANGE"} {
 			if !hasIssue(res, code) {
 				t.Fatalf("expected error %s, got %#v", code, res.Errors)
 			}
@@ -805,6 +807,40 @@ func TestValidateVNextPrimitives(t *testing.T) {
 		value.DNSProfiles[0].DomainStrategy = "bogus"
 		if res := Validate(value); !hasIssue(res, "INVALID_DOMAIN_STRATEGY") {
 			t.Fatalf("expected INVALID_DOMAIN_STRATEGY, got %#v", res.Errors)
+		}
+	})
+
+	t.Run("rule port_range", func(t *testing.T) {
+		value := validIntent()
+		value.Rules = []Rule{
+			{
+				ID:               "fh4",
+				Enabled:          true,
+				DNSProfile:       "dns",
+				Route:            "direct",
+				SourceMACAddress: []string{"34:5A:60:C7:66:B8"},
+				Network:          []string{"udp"},
+				Port:             []int{3075},
+				PortRange:        []string{"30000:31000"},
+			},
+			value.Rules[len(value.Rules)-1],
+		}
+		if res := Validate(value); !res.OK {
+			t.Fatalf("expected valid rule port_range, got %#v", res.Errors)
+		}
+		if conds := DNSProjectionUnsupportedConditions(value.Rules[0]); !slices.Contains(conds, "port_range") {
+			t.Fatalf("expected port_range in DNSProjectionUnsupportedConditions, got %#v", conds)
+		}
+
+		for _, invalid := range []string{"30000", "31000:30000", "0:10", "30000:70000", "abc:def", "1:2:3"} {
+			bad := validIntent()
+			bad.Rules = []Rule{
+				{ID: "bad_pr", Enabled: true, DNSProfile: "dns", Route: "direct", PortRange: []string{invalid}},
+				bad.Rules[len(bad.Rules)-1],
+			}
+			if res := Validate(bad); res.OK || !hasIssueForOption(res, "INVALID_PORT_RANGE", "port_range") {
+				t.Fatalf("expected INVALID_PORT_RANGE for %q, got %#v", invalid, res.Errors)
+			}
 		}
 	})
 }

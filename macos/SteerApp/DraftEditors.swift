@@ -1263,6 +1263,7 @@ private struct RuleDraftForm: View {
                 object: $object
             )
             TextField("目标端口", text: intListBinding($object, "port"), prompt: Text("443, 8443"))
+            TextField("目标端口范围", text: stringListBinding($object, "port_range"), prompt: Text("30000:31000"))
         }
         Section("来源匹配") {
             MultilineStringListEditor(
@@ -1544,6 +1545,7 @@ func localizedFieldOptionLabel(_ key: String, fallback: String? = nil) -> String
         "source_mac_address": "源 MAC 地址",
         "inbound": "本地入口",
         "port": "目标端口",
+        "port_range": "目标端口范围",
         "url": "订阅地址",
         "update_interval": "更新间隔",
         "address": "本机隧道地址",

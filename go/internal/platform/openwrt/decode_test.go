@@ -237,6 +237,7 @@ func TestDecodeVNextBypassAndInterface(t *testing.T) {
 		"\tlist bypass_source_cidr '172.18.0.0/16'",
 		"\tlist bypass_ipv6_suffix '::42:acff:fe11:10'",
 		"\tlist bypass_port '51413'",
+		"\tlist bypass_port_range '30000:31000'",
 		"\tlist proxy_override_ip '1.1.1.1'",
 	}, "\n")
 	config := strings.Replace(minimalConfig, "option log_level 'warn'", extra, 1)
@@ -247,7 +248,8 @@ func TestDecodeVNextBypassAndInterface(t *testing.T) {
 	if value.Main.DefaultInterface != "eth1" || !value.Main.Bypass.GeoIPCN ||
 		len(value.Main.Bypass.Interfaces) != 1 || value.Main.Bypass.Interfaces[0] != "docker0" ||
 		len(value.Main.Bypass.IPv6Suffixes) != 1 || value.Main.Bypass.IPv6Suffixes[0] != "::42:acff:fe11:10" ||
-		len(value.Main.Bypass.Ports) != 1 || value.Main.Bypass.Ports[0] != 51413 {
+		len(value.Main.Bypass.Ports) != 1 || value.Main.Bypass.Ports[0] != 51413 ||
+		len(value.Main.Bypass.PortRanges) != 1 || value.Main.Bypass.PortRanges[0] != "30000:31000" {
 		t.Fatalf("unexpected decoded bypass/interface: %#v", value.Main)
 	}
 }
@@ -336,5 +338,31 @@ config route 'direct'`, 1)
 	asOption := strings.Replace(config, "list udp_nodes 'n1'\n\tlist udp_nodes 'n2'", "option udp_nodes 'n1'", 1)
 	if _, err := Decode(strings.NewReader(asOption)); err == nil || !strings.Contains(err.Error(), "must use list") {
 		t.Fatalf("option udp_nodes was accepted instead of list: %v", err)
+	}
+}
+
+func TestDecodeRulePortRange(t *testing.T) {
+	config := strings.Replace(minimalConfig, "config rule 'default'", `config rule 'fh4'
+	option dns_profile 'direct_dns'
+	option route 'direct'
+	list network 'udp'
+	list port '3075'
+	list port_range '30000:31000'
+
+config rule 'default'`, 1)
+	intent, err := Decode(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intent.Rules) != 2 || !reflect.DeepEqual(intent.Rules[0].Port, []int{3075}) || !reflect.DeepEqual(intent.Rules[0].PortRange, []string{"30000:31000"}) {
+		t.Fatalf("rule port_range did not survive UCI decode: %#v", intent.Rules)
+	}
+	if validation := model.Validate(intent); !validation.OK {
+		t.Fatalf("decoded rule port_range failed validation: %#v", validation.Errors)
+	}
+
+	asOption := strings.Replace(config, "list port_range '30000:31000'", "option port_range '30000:31000'", 1)
+	if _, err := Decode(strings.NewReader(asOption)); err == nil || !strings.Contains(err.Error(), "must use list") {
+		t.Fatalf("option port_range was accepted instead of list: %v", err)
 	}
 }

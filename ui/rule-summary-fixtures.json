@@ -10,6 +10,7 @@
     { "name": "protocol-only", "rule": { "protocol": ["quic"] }, "tokens": ["protocol:quic"], "dns_continues": true },
     { "name": "network-only", "rule": { "network": ["udp"] }, "tokens": ["network:udp"], "dns_continues": true },
     { "name": "connection-only", "rule": { "ip_match": ["10.0.0.0/8"], "network": ["tcp"], "protocol": ["tls"], "port": [443] }, "tokens": ["ip_match:1", "network:tcp", "protocol:tls", "port:1"], "dns_continues": true },
+    { "name": "port-range", "rule": { "source_mac_address": ["34:5a:60:c7:66:b8"], "network": ["udp"], "port": [3075], "port_range": ["30000:31000"] }, "tokens": ["source_mac_address:1", "network:udp", "port:1", "port_range:1"], "dns_continues": true },
     { "name": "empty", "rule": {}, "tokens": [], "dns_continues": false },
     { "name": "default", "rule": { "default": true }, "tokens": ["default"], "dns_continues": false }
   ]

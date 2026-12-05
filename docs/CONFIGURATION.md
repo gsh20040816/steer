@@ -154,7 +154,7 @@ config rule 'default'
 - `domain_match`：关键字，或 `full:`、`domain:`、`regexp:`、`geosite:` 开头；
 - `ip_match`：CIDR 或 `geoip:`；
 - `source_ip_cidr`、`source_mac_address`；
-- `network`、`protocol`、`port`。
+- `network`、`protocol`、`port`、`port_range`（`start:end` 格式）。
 
 同一个字段的多个值是「或」，不同字段之间是「且」。目标 IP、网络、协议和端口只影响流量走哪条路由，不影响选哪个 DNS 配置。
 

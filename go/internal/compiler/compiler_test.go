@@ -393,6 +393,11 @@ func TestCompileRejectDoesNotWidenDNSProjection(t *testing.T) {
 		expectedRoute string
 	}{
 		{name: "port", connectionSet: func(rule *model.Rule) { rule.Port = []int{8443} }, expectedRoute: `"port":[8443]`},
+		{name: "port_range", connectionSet: func(rule *model.Rule) { rule.PortRange = []string{"30000:31000"} }, expectedRoute: `"port_range":["30000:31000"]`},
+		{name: "port_and_port_range", connectionSet: func(rule *model.Rule) {
+			rule.Port = []int{3075}
+			rule.PortRange = []string{"30000:31000"}
+		}, expectedRoute: `"mode":"or","rules":[{"port":[3075]},{"port_range":["30000:31000"]}]`},
 		{name: "protocol", connectionSet: func(rule *model.Rule) { rule.Protocol = []string{"tls"} }, expectedRoute: `"protocol":["tls"]`},
 		{name: "network", connectionSet: func(rule *model.Rule) { rule.Network = []string{"tcp"} }, expectedRoute: `"network":["tcp"]`},
 		{name: "ip_match", connectionSet: func(rule *model.Rule) { rule.IPMatch = []string{"203.0.113.0/24"} }, expectedRoute: `"ip_cidr":["203.0.113.0/24"]`},
@@ -427,6 +432,32 @@ func TestCompileRejectDoesNotWidenDNSProjection(t *testing.T) {
 				t.Fatalf("connection-stage reject lost its exact match: %s", compiledRoute)
 			}
 		})
+	}
+}
+
+func TestCompileSourceConnectionRuleDoesNotWidenDNSProjection(t *testing.T) {
+	intent := representativeIntent()
+	intent.Rules = append([]model.Rule{
+		{
+			ID: "bt_mac_only", Enabled: true, DNSProfile: "public", Route: "direct",
+			SourceMACAddress: []string{"02:00:00:00:00:11"},
+		},
+		{
+			ID: "fh4_mac_ports", Enabled: true, DNSProfile: "public", Route: "direct",
+			SourceMACAddress: []string{"34:5A:60:C7:66:B8"},
+			Network:          []string{"udp"},
+			Port:             []int{3075},
+			PortRange:        []string{"30000:31000"},
+		},
+	}, intent.Rules...)
+
+	bundle := Compile(intent, testOptions())
+	dnsRules := string(mustJSON(bundle.SingBox["dns"].(map[string]any)["rules"]))
+	if !strings.Contains(dnsRules, "02:00:00:00:00:11") {
+		t.Fatalf("device-wide MAC rule lost its DNS projection: %s", dnsRules)
+	}
+	if strings.Contains(dnsRules, "34:5a:60:c7:66:b8") {
+		t.Fatalf("port-scoped MAC rule widened into a device-wide DNS rule: %s", dnsRules)
 	}
 }
 

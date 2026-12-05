@@ -338,8 +338,8 @@ func ContractValue() Contract {
 			"tls", "TLS", "http", "HTTP", "quic", "QUIC", "dns", "DNS", "stun", "STUN",
 			"bittorrent", "BitTorrent", "dtls", "DTLS", "ssh", "SSH", "rdp", "RDP", "ntp", "NTP",
 		),
-		RuleMatchFields:          []string{"allowed_ips", "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port"},
-		RuleConnectionOnlyFields: []string{"allowed_ips", "ip_match", "network", "protocol", "port"},
+		RuleMatchFields:          []string{"allowed_ips", "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port", "port_range"},
+		RuleConnectionOnlyFields: []string{"allowed_ips", "ip_match", "network", "protocol", "port", "port_range"},
 		CollectionReferences: []CollectionReference{
 			{TargetCollection: "wireguard_tunnels", SourceCollection: "routes", SourceObjectType: "route", Field: "tunnel"},
 			{TargetCollection: "nodes", SourceCollection: "routes", SourceObjectType: "route", Field: "node"},

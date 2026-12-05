@@ -210,6 +210,17 @@ function configureMatchEditor(option, catalog, kind) {
 		_('The valid-name catalog is unavailable: %s').format(steer.rpcErrorText(source));
 }
 
+function validatePortRange(_sectionId, value) {
+	if (!value) return true;
+	const match = /^(\d+):(\d+)$/.exec(String(value).trim());
+	if (!match) return _('Enter a port range in start:end format (1..65535).');
+	const first = Number(match[1]);
+	const last = Number(match[2]);
+	return (first >= 1 && last <= 65535 && first <= last)
+		? true
+		: _('Enter a port range in start:end format (1..65535).');
+}
+
 function matchSummaryTokens(sectionId) {
 	if (uci.get('steer', sectionId, 'default') == '1')
 		return [ 'default' ];
@@ -224,7 +235,7 @@ function matchSummaryTokens(sectionId) {
 
 function matchDNSContinues(sectionId) {
 	const populated = uiSpec.rule_match_fields.filter((field) => asList(uci.get('steer', sectionId, field)).length > 0);
-	return populated.length > 0 && populated.every((field) => uiSpec.rule_connection_only_fields.includes(field));
+	return !populated.includes('domain_match') && populated.some((field) => uiSpec.rule_connection_only_fields.includes(field));
 }
 
 function matchSummary(sectionId) {
@@ -237,6 +248,7 @@ function matchSummary(sectionId) {
 	const networks = asList(uci.get('steer', sectionId, 'network'));
 	const protocols = asList(uci.get('steer', sectionId, 'protocol'));
 	const ports = asList(uci.get('steer', sectionId, 'port')).length;
+	const portRanges = asList(uci.get('steer', sectionId, 'port_range')).length;
 	if (inbounds.length)
 		parts.push(_('%d inbounds').format(inbounds.length));
 	if (domains)
@@ -253,6 +265,8 @@ function matchSummary(sectionId) {
 		parts.push(_('Protocols: %s').format(protocols.join('/').toUpperCase()));
 	if (ports)
 		parts.push(_('%d ports').format(ports));
+	if (portRanges)
+		parts.push(_('%d port ranges').format(portRanges));
 	if (matchDNSContinues(sectionId))
 		parts.push(_('DNS continues to the next rule'));
 	return parts.length ? parts.join(', ') : _('No match condition');
@@ -304,6 +318,10 @@ return view.extend({
 		o.rmempty = true;
 		o = bypass.option(form.DynamicList, 'bypass_port', _('Bypass Ports'));
 		o.datatype = 'port';
+		o.rmempty = true;
+		o = bypass.option(form.DynamicList, 'bypass_port_range', _('Bypass Port Ranges'));
+		o.placeholder = '30000:31000';
+		o.validate = validatePortRange;
 		o.rmempty = true;
 		o = bypass.option(form.DynamicList, 'proxy_override_ip', _('Proxy Override IPs'));
 		o.rmempty = true;
@@ -397,6 +415,12 @@ return view.extend({
 		o.modalonly = true;
 		o.datatype = 'port';
 		o.description = _('Exact ports only. Evaluated during connection stage.');
+
+		o = s.taboption('match', form.DynamicList, 'port_range', _('Destination port ranges'));
+		o.modalonly = true;
+		o.placeholder = '30000:31000';
+		o.validate = validatePortRange;
+		o.description = _('Port ranges in start:end format. Evaluated during connection stage.');
 
 		s = m.section(form.TableSection, 'rule', _('Default'));
 		s.anonymous = false;

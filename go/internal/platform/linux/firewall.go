@@ -15,6 +15,7 @@ func RenderFirewall(plan Plan) string {
 		UnderlayIPv4:    plan.Resources.UnderlayIPv4,
 		UnderlayIPv6:    plan.Resources.UnderlayIPv6,
 		Bypass:          plan.Resources.Bypass,
+		DirectRules:     plan.Resources.DirectRules,
 		GeoIPCNFile:     plan.Resources.GeoIPCNFile,
 		WGAllowedV4:     plan.Resources.WGAllowedV4,
 		WGAllowedV6:     plan.Resources.WGAllowedV6,

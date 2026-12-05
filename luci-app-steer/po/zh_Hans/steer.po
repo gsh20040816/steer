@@ -27,6 +27,9 @@ msgstr "共 %d 个候选，显示前 %d 个。"
 msgid "%d ports"
 msgstr "%d 个端口"
 
+msgid "%d port ranges"
+msgstr "%d 个端口范围"
+
 msgid "%d valid %s names are available for dynamic completion."
 msgstr "当前有 %d 个合法 %s 名称可用于动态补全。"
 
@@ -71,6 +74,9 @@ msgstr "目的 IP 匹配"
 
 msgid "Destination ports"
 msgstr "目标端口"
+
+msgid "Destination port ranges"
+msgstr "目标端口范围"
 
 msgid "Detected protocol"
 msgstr "已识别协议"
@@ -780,6 +786,12 @@ msgstr "仅连接阶段生效。"
 msgid "Exact ports only. Evaluated during connection stage."
 msgstr "仅支持精确端口；在连接阶段进行评估。"
 
+msgid "Port ranges in start:end format. Evaluated during connection stage."
+msgstr "支持 start:end 格式的端口范围；在连接阶段进行评估。"
+
+msgid "Enter a port range in start:end format (1..65535)."
+msgstr "请输入 1..65535 范围内的 start:end 端口段。"
+
 msgid "Matches LAN clients by MAC address. Cannot be combined with a local proxy inbound."
 msgstr "按客户端 MAC 地址匹配；不能与本地代理入口同时使用。"
 
@@ -1027,6 +1039,9 @@ msgstr "旁路接口"
 
 msgid "Bypass Ports"
 msgstr "旁路端口"
+
+msgid "Bypass Port Ranges"
+msgstr "旁路端口范围"
 
 msgid "Bypass Source CIDRs"
 msgstr "旁路源 CIDR"

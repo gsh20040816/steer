@@ -37,22 +37,23 @@ type Plan struct {
 }
 
 type Resources struct {
-	TunInterface           string       `json:"tun_interface"`
-	TunAddresses           []string     `json:"tun_addresses"`
-	DNSPort                int          `json:"dns_port"`
-	DNSPort6               int          `json:"dns_port6"`
-	TunTable               int          `json:"tun_table"`
-	TunPriority            int          `json:"tun_priority"`
-	TunFallbackPriority    int          `json:"tun_fallback_priority"`
-	AutoRedirectInputMark  int          `json:"auto_redirect_input_mark"`
-	AutoRedirectOutputMark int          `json:"auto_redirect_output_mark"`
-	AutoRedirectResetMark  int          `json:"auto_redirect_reset_mark"`
-	UnderlayIPv4           []string     `json:"underlay_ipv4,omitempty"`
-	UnderlayIPv6           []string     `json:"underlay_ipv6,omitempty"`
-	Bypass                 model.Bypass `json:"bypass,omitempty"`
-	GeoIPCNFile            string       `json:"geoip_cn_file,omitempty"`
-	WGAllowedV4            []string     `json:"wg_allowed_v4,omitempty"`
-	WGAllowedV6            []string     `json:"wg_allowed_v6,omitempty"`
+	TunInterface           string                `json:"tun_interface"`
+	TunAddresses           []string              `json:"tun_addresses"`
+	DNSPort                int                   `json:"dns_port"`
+	DNSPort6               int                   `json:"dns_port6"`
+	TunTable               int                   `json:"tun_table"`
+	TunPriority            int                   `json:"tun_priority"`
+	TunFallbackPriority    int                   `json:"tun_fallback_priority"`
+	AutoRedirectInputMark  int                   `json:"auto_redirect_input_mark"`
+	AutoRedirectOutputMark int                   `json:"auto_redirect_output_mark"`
+	AutoRedirectResetMark  int                   `json:"auto_redirect_reset_mark"`
+	UnderlayIPv4           []string              `json:"underlay_ipv4,omitempty"`
+	UnderlayIPv6           []string              `json:"underlay_ipv6,omitempty"`
+	Bypass                 model.Bypass          `json:"bypass,omitempty"`
+	DirectRules            []nftables.DirectRule `json:"direct_rules,omitempty"`
+	GeoIPCNFile            string                `json:"geoip_cn_file,omitempty"`
+	WGAllowedV4            []string              `json:"wg_allowed_v4,omitempty"`
+	WGAllowedV6            []string              `json:"wg_allowed_v6,omitempty"`
 }
 
 func NewPlan(intent model.Intent) Plan {
@@ -65,7 +66,7 @@ func NewPlan(intent model.Intent) Plan {
 		TunFallbackPriority: TunFallbackPriority, AutoRedirectInputMark: AutoRedirectInputMark,
 		AutoRedirectOutputMark: AutoRedirectOutputMark, AutoRedirectResetMark: AutoRedirectResetMark,
 		UnderlayIPv4: underlay.IPv4, UnderlayIPv6: underlay.IPv6,
-		Bypass: intent.Main.Bypass, WGAllowedV4: wgV4, WGAllowedV6: wgV6,
+		Bypass: intent.Main.Bypass, DirectRules: nftables.CollectDirectRules(intent), WGAllowedV4: wgV4, WGAllowedV6: wgV6,
 	}}
 }
 

@@ -23,7 +23,7 @@ func ValidateWithGeoDataDirectory(value model.Intent, seedDirectory string) mode
 		IPv6WildcardDualStack: true,
 		GeoDataDirectory:      seedDirectory,
 	})
-	if b := value.Main.Bypass; b.GeoIPCN || len(b.Interfaces) > 0 || len(b.SourceCIDRs) > 0 || len(b.DestCIDRs) > 0 || len(b.IPv6Suffixes) > 0 || len(b.Ports) > 0 || len(b.ProxyOverrideIPs) > 0 {
+	if b := value.Main.Bypass; b.GeoIPCN || len(b.Interfaces) > 0 || len(b.SourceCIDRs) > 0 || len(b.DestCIDRs) > 0 || len(b.IPv6Suffixes) > 0 || len(b.Ports) > 0 || len(b.PortRanges) > 0 || len(b.ProxyOverrideIPs) > 0 {
 		validation.Errors = append(validation.Errors, model.Issue{
 			Code: "PLATFORM_UNSUPPORTED_BYPASS", ObjectType: "steer", ObjectID: value.Main.ID,
 			Option: "bypass", Message: "macOS does not support nftables kernel bypass",

@@ -847,9 +847,16 @@ async function runTests() {
 		const bypassSec = rulesMap.sections.find((s) => s.sectiontype == 'steer');
 		assert.ok(bypassSec.options.find((o) => o.option == 'bypass_source_cidr'));
 		assert.ok(bypassSec.options.find((o) => o.option == 'bypass_dest_cidr'));
+		const bypassPortRangeOpt = bypassSec.options.find((o) => o.option == 'bypass_port_range');
+		assert.ok(bypassPortRangeOpt && bypassPortRangeOpt.validate('main', '30000:31000') === true);
 		const ruleSec = rulesMap.sections.find((s) => s.sectiontype == 'rule' && s.type == 'GridSection');
 		const routeValues = ruleSec.options.find((o) => o.option == 'route').values.map((v) => v[1]).join(' | ');
 		assert.ok(!routeValues.includes('cfg01'), `rules.js must not leak raw route/node IDs: ${routeValues}`);
+		const portRangeOpt = ruleSec.options.find((o) => o.option == 'port_range');
+		assert.ok(portRangeOpt, 'rules.js must expose port_range option');
+		assert.equal(portRangeOpt.validate('r1', '30000:31000'), true);
+		assert.notEqual(portRangeOpt.validate('r1', '30000'), true);
+		assert.notEqual(portRangeOpt.validate('r1', '31000:30000'), true);
 	}
 
 	// 5b. overview.js live selector hot-switch checks

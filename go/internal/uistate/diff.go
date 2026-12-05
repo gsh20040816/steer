@@ -409,7 +409,8 @@ func diffRule(a, b model.Rule) []string {
 		!slices.Equal(a.SourceMACAddress, b.SourceMACAddress) ||
 		!slices.Equal(a.Network, b.Network) ||
 		!slices.Equal(a.Protocol, b.Protocol) ||
-		!slices.Equal(a.Port, b.Port) {
+		!slices.Equal(a.Port, b.Port) ||
+		!slices.Equal(a.PortRange, b.PortRange) {
 		fields = append(fields, "match")
 	}
 	return fields

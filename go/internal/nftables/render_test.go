@@ -77,3 +77,72 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 		t.Fatalf("bypass_prerouting must mark inbound steer0 UDP conntrack entries before iifname steer0 return:\n%s", preroutingChain)
 	}
 }
+
+func TestCollectAndRenderLeadingDirectRulesAndBypassPortRanges(t *testing.T) {
+	intent := model.Intent{
+		Main: model.Main{
+			Bypass: model.Bypass{
+				GeoIPCN:    true,
+				Ports:      []int{51413},
+				PortRanges: []string{"32000:33000"},
+			},
+		},
+		Routes: []model.Route{
+			{ID: "direct", Enabled: true, Kind: "direct"},
+			{ID: "proxy", Enabled: true, Kind: "single"},
+		},
+		Rules: []model.Rule{
+			{ID: "priv_dns", Enabled: true, Route: "direct", DomainMatch: []string{"domain:lan"}},
+			{ID: "mac_only", Enabled: true, Route: "direct", SourceMACAddress: []string{"02:00:00:00:00:10"}},
+			{ID: "ssh_direct", Enabled: true, Route: "direct", IPMatch: []string{"69.63.205.9/32", "2605:52c0:1::1/128"}, Network: []string{"tcp"}, Port: []int{22, 26765}},
+			{ID: "fh4", Enabled: true, Route: "direct", SourceMACAddress: []string{"34:5A:60:C7:66:B8"}, Network: []string{"udp"}, Port: []int{3075}, PortRange: []string{"30000:31000"}},
+			{ID: "proxy_rule", Enabled: true, Route: "proxy", DomainMatch: []string{"domain:example.com"}},
+			{ID: "after_proxy", Enabled: true, Route: "direct", Network: []string{"udp"}, PortRange: []string{"40000:41000"}},
+		},
+	}
+
+	directRules := CollectDirectRules(intent)
+	if len(directRules) != 2 || directRules[0].ID != "ssh_direct" || directRules[1].ID != "fh4" {
+		t.Fatalf("unexpected collected direct rules: %#v", directRules)
+	}
+
+	out := Render(Config{
+		TunInterface: "steer0",
+		InputMark:    0x2023,
+		OutputMark:   0x2024,
+		DNSPort:      1053,
+		Bypass:       intent.Main.Bypass,
+		DirectRules:  directRules,
+	})
+	preroutingChain := out[strings.Index(out, "chain bypass_prerouting"):strings.Index(out, "chain bypass_output")]
+	outputChain := out[strings.Index(out, "chain bypass_output"):strings.Index(out, "chain dns_prerouting")]
+
+	for _, expected := range []string{
+		"meta l4proto { tcp, udp } th dport { 32000-33000, 51413 } counter meta mark set 0x2024 return",
+		"ip daddr { 69.63.205.9/32 } meta l4proto tcp th dport { 22, 26765 } counter meta mark set 0x2024 return",
+		"ip6 daddr { 2605:52c0:1::1/128 } meta l4proto tcp th dport { 22, 26765 } counter meta mark set 0x2024 return",
+		"ether saddr { 34:5a:60:c7:66:b8 } meta l4proto udp th dport { 3075, 30000-31000 } counter meta mark set 0x2024 return",
+	} {
+		if !strings.Contains(preroutingChain, expected) {
+			t.Fatalf("missing prerouting direct rule %q in:\n%s", expected, preroutingChain)
+		}
+	}
+	if strings.Contains(preroutingChain, "02:00:00:00:00:10") {
+		t.Fatalf("pure MAC rule must stay out of nftables bypass_prerouting:\n%s", preroutingChain)
+	}
+	if strings.Contains(preroutingChain, "40000-41000") {
+		t.Fatalf("direct rule after proxy rule must not sink to nftables:\n%s", preroutingChain)
+	}
+	if !strings.Contains(outputChain, "ip daddr { 69.63.205.9/32 } meta l4proto tcp th dport { 22, 26765 }") {
+		t.Fatalf("expected non-source direct rule in bypass_output:\n%s", outputChain)
+	}
+	if strings.Contains(outputChain, "ether saddr") {
+		t.Fatalf("bypass_output must not emit ether saddr:\n%s", outputChain)
+	}
+	overrideIdx := strings.Index(preroutingChain, "ip daddr @proxy_override_v4 return")
+	fh4Idx := strings.Index(preroutingChain, "34:5a:60:c7:66:b8")
+	geoIdx := strings.Index(preroutingChain, "ip daddr @geoip_cn_v4 counter meta mark set 0x2024 return")
+	if overrideIdx >= fh4Idx || fh4Idx >= geoIdx {
+		t.Fatalf("expected proxy_override < sunk direct rules < geoip_cn ordering:\n%s", preroutingChain)
+	}
+}

@@ -763,11 +763,14 @@ func DNSProjectionUnsupportedConditions(value Rule) []string {
 	if len(value.Port) > 0 {
 		conditions = append(conditions, "port")
 	}
+	if len(value.PortRange) > 0 {
+		conditions = append(conditions, "port_range")
+	}
 	return conditions
 }
 
 func validateRule(value Rule, routes map[string]Route, dnsProfiles map[string]DNSProfile, localProxies map[string]LocalProxy, err, warn issueFn) {
-	hasMatch := value.AllowedIPs || len(value.Inbound)+len(value.DomainMatch)+len(value.IPMatch)+len(value.SourceIPCIDR)+len(value.SourceMACAddress)+len(value.Network)+len(value.Protocol)+len(value.Port) > 0
+	hasMatch := value.AllowedIPs || len(value.Inbound)+len(value.DomainMatch)+len(value.IPMatch)+len(value.SourceIPCIDR)+len(value.SourceMACAddress)+len(value.Network)+len(value.Protocol)+len(value.Port)+len(value.PortRange) > 0
 	if value.Default && hasMatch {
 		err("DEFAULT_HAS_MATCH", "rule", value.ID, "", "Default cannot have match conditions")
 	}
@@ -825,6 +828,11 @@ func validateRule(value Rule, routes map[string]Route, dnsProfiles map[string]DN
 	}
 	for _, port := range value.Port {
 		validPort(port, "rule", value.ID, "port", err)
+	}
+	for _, portRange := range value.PortRange {
+		if !validStrictPortRange(portRange) {
+			err("INVALID_PORT_RANGE", "rule", value.ID, "port_range", "port_range must be start:end within 1..65535: "+portRange)
+		}
 	}
 }
 
@@ -918,8 +926,16 @@ func validDomain(value string) bool {
 	return true
 }
 func validPortRange(value string) bool {
+	return parsePortRange(value, false)
+}
+
+func validStrictPortRange(value string) bool {
+	return parsePortRange(value, true)
+}
+
+func parsePortRange(value string, requireRange bool) bool {
 	parts := strings.Split(value, ":")
-	if len(parts) > 2 {
+	if len(parts) > 2 || (requireRange && len(parts) != 2) {
 		return false
 	}
 	first, firstErr := strconv.Atoi(parts[0])
@@ -978,5 +994,10 @@ func validateBypass(objectID string, bypass Bypass, err issueFn) {
 	}
 	for _, port := range bypass.Ports {
 		validPort(port, "steer", objectID, "bypass.ports", err)
+	}
+	for _, portRange := range bypass.PortRanges {
+		if !validStrictPortRange(portRange) {
+			err("INVALID_PORT_RANGE", "steer", objectID, "bypass.port_ranges", "port_range must be start:end within 1..65535: "+portRange)
+		}
 	}
 }

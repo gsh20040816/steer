@@ -15,6 +15,16 @@ import (
 	model "github.com/gsh20040816/steer/go/internal/intent"
 )
 
+type DirectRule struct {
+	ID          string   `json:"id,omitempty"`
+	SourceMACs  []string `json:"source_macs,omitempty"`
+	SourceCIDRs []string `json:"source_cidrs,omitempty"`
+	DestCIDRs   []string `json:"dest_cidrs,omitempty"`
+	Networks    []string `json:"networks,omitempty"`
+	Ports       []int    `json:"ports,omitempty"`
+	PortRanges  []string `json:"port_ranges,omitempty"`
+}
+
 type Config struct {
 	TunInterface     string
 	InputMark        int
@@ -26,6 +36,7 @@ type Config struct {
 	UnderlayIPv4     []string
 	UnderlayIPv6     []string
 	Bypass           model.Bypass
+	DirectRules      []DirectRule
 	GeoIPCNFile      string
 	WGAllowedV4      []string
 	WGAllowedV6      []string
@@ -166,8 +177,14 @@ func emitBypassChain(lines *[]string, name, hook, ifaceDir string, cfg Config, m
 	for _, suffix := range normalizeIPv6Suffixes(cfg.Bypass.IPv6Suffixes) {
 		add(fmt.Sprintf("\t\tip6 saddr & ::ffff:ffff:ffff:ffff == %s counter meta mark set %s return", suffix, markHex))
 	}
-	if len(cfg.Bypass.Ports) > 0 {
-		add(fmt.Sprintf("\t\tmeta l4proto { tcp, udp } th dport { %s } counter meta mark set %s return", intList(cfg.Bypass.Ports), markHex))
+	if len(cfg.Bypass.Ports) > 0 || len(cfg.Bypass.PortRanges) > 0 {
+		add(fmt.Sprintf("\t\tmeta l4proto { tcp, udp } th dport { %s } counter meta mark set %s return", portSetExpr(cfg.Bypass.Ports, cfg.Bypass.PortRanges), markHex))
+	}
+	for _, rule := range cfg.DirectRules {
+		if ifaceDir == "oifname" && (len(rule.SourceMACs) > 0 || len(rule.SourceCIDRs) > 0) {
+			continue
+		}
+		emitDirectRule(lines, rule, markHex)
 	}
 	if cfg.Bypass.GeoIPCN {
 		add(fmt.Sprintf("\t\tip daddr @geoip_cn_v4 counter meta mark set %s return", markHex),
@@ -231,6 +248,178 @@ func splitIPs(raws []string) (v4, v6 []string) {
 	slices.Sort(v6)
 	v6 = slices.Compact(v6)
 	return v4, v6
+}
+
+// CollectDirectRules extracts leading direct-routed rules that rely solely
+// on static L2-L4 selectors and precede any enabled non-direct rule.
+func CollectDirectRules(value model.Intent) []DirectRule {
+	routes := make(map[string]model.Route, len(value.Routes))
+	for _, route := range value.Routes {
+		routes[route.ID] = route
+	}
+	var out []DirectRule
+	for _, rule := range value.Rules {
+		if !rule.Enabled {
+			continue
+		}
+		if rule.Default {
+			break
+		}
+		route, exists := routes[rule.Route]
+		if !exists || route.Kind != "direct" {
+			break
+		}
+		if rule.AllowedIPs || len(rule.Inbound) > 0 || len(rule.DomainMatch) > 0 || len(rule.Protocol) > 0 {
+			continue
+		}
+		hasGeoIP := false
+		for _, expr := range rule.IPMatch {
+			if strings.HasPrefix(expr, "geoip:") {
+				hasGeoIP = true
+				break
+			}
+		}
+		if hasGeoIP {
+			continue
+		}
+		if len(rule.SourceIPCIDR)+len(rule.IPMatch)+len(rule.Network)+len(rule.Port)+len(rule.PortRange) == 0 {
+			continue
+		}
+		macs := make([]string, 0, len(rule.SourceMACAddress))
+		for _, mac := range rule.SourceMACAddress {
+			macs = append(macs, strings.ToLower(strings.TrimSpace(mac)))
+		}
+		slices.Sort(macs)
+		macs = slices.Compact(macs)
+		out = append(out, DirectRule{
+			ID:          rule.ID,
+			SourceMACs:  macs,
+			SourceCIDRs: append([]string(nil), rule.SourceIPCIDR...),
+			DestCIDRs:   append([]string(nil), rule.IPMatch...),
+			Networks:    append([]string(nil), rule.Network...),
+			Ports:       append([]int(nil), rule.Port...),
+			PortRanges:  append([]string(nil), rule.PortRange...),
+		})
+	}
+	return out
+}
+
+func emitDirectRule(lines *[]string, rule DirectRule, markHex string) {
+	macClause := ""
+	if len(rule.SourceMACs) > 0 {
+		macClause = fmt.Sprintf("ether saddr { %s }", strings.Join(rule.SourceMACs, ", "))
+	}
+	l4 := l4MatchExpr(rule.Networks, rule.Ports, rule.PortRanges)
+	srcV4, srcV6 := splitIPs(rule.SourceCIDRs)
+	dstV4, dstV6 := splitIPs(rule.DestCIDRs)
+	hasSrc := len(rule.SourceCIDRs) > 0
+	hasDst := len(rule.DestCIDRs) > 0
+
+	emit := func(familyClauses ...string) {
+		var parts []string
+		if macClause != "" {
+			parts = append(parts, macClause)
+		}
+		parts = append(parts, familyClauses...)
+		if l4 != "" {
+			parts = append(parts, l4)
+		}
+		if len(parts) == 0 {
+			return
+		}
+		*lines = append(*lines, fmt.Sprintf("\t\t%s counter meta mark set %s return", strings.Join(parts, " "), markHex))
+	}
+
+	if !hasSrc && !hasDst {
+		emit()
+		return
+	}
+	if (!hasSrc || len(srcV4) > 0) && (!hasDst || len(dstV4) > 0) {
+		var clauses []string
+		if len(srcV4) > 0 {
+			clauses = append(clauses, fmt.Sprintf("ip saddr { %s }", strings.Join(srcV4, ", ")))
+		}
+		if len(dstV4) > 0 {
+			clauses = append(clauses, fmt.Sprintf("ip daddr { %s }", strings.Join(dstV4, ", ")))
+		}
+		emit(clauses...)
+	}
+	if (!hasSrc || len(srcV6) > 0) && (!hasDst || len(dstV6) > 0) {
+		var clauses []string
+		if len(srcV6) > 0 {
+			clauses = append(clauses, fmt.Sprintf("ip6 saddr { %s }", strings.Join(srcV6, ", ")))
+		}
+		if len(dstV6) > 0 {
+			clauses = append(clauses, fmt.Sprintf("ip6 daddr { %s }", strings.Join(dstV6, ", ")))
+		}
+		emit(clauses...)
+	}
+}
+
+func l4MatchExpr(networks []string, ports []int, portRanges []string) string {
+	hasTCP, hasUDP := false, false
+	for _, n := range networks {
+		switch n {
+		case "tcp":
+			hasTCP = true
+		case "udp":
+			hasUDP = true
+		}
+	}
+	hasPorts := len(ports) > 0 || len(portRanges) > 0
+	protoExpr := ""
+	switch {
+	case hasTCP && hasUDP, !hasTCP && !hasUDP && hasPorts:
+		protoExpr = "meta l4proto { tcp, udp }"
+	case hasTCP:
+		protoExpr = "meta l4proto tcp"
+	case hasUDP:
+		protoExpr = "meta l4proto udp"
+	}
+	if protoExpr == "" {
+		return ""
+	}
+	if !hasPorts {
+		return protoExpr
+	}
+	return fmt.Sprintf("%s th dport { %s }", protoExpr, portSetExpr(ports, portRanges))
+}
+
+func portSetExpr(ports []int, portRanges []string) string {
+	type entry struct {
+		start int
+		end   int
+		text  string
+	}
+	entries := make([]entry, 0, len(ports)+len(portRanges))
+	for _, p := range ports {
+		entries = append(entries, entry{start: p, end: p, text: strconv.Itoa(p)})
+	}
+	for _, r := range portRanges {
+		norm := strings.ReplaceAll(strings.TrimSpace(r), ":", "-")
+		parts := strings.SplitN(norm, "-", 2)
+		start, _ := strconv.Atoi(parts[0])
+		end := start
+		if len(parts) == 2 {
+			end, _ = strconv.Atoi(parts[1])
+		}
+		entries = append(entries, entry{start: start, end: end, text: norm})
+	}
+	slices.SortFunc(entries, func(a, b entry) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		if a.end != b.end {
+			return a.end - b.end
+		}
+		return strings.Compare(a.text, b.text)
+	})
+	tokens := make([]string, 0, len(entries))
+	for _, e := range entries {
+		tokens = append(tokens, e.text)
+	}
+	tokens = slices.Compact(tokens)
+	return strings.Join(tokens, ", ")
 }
 
 func quoteList(values []string) string {

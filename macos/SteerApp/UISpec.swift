@@ -550,7 +550,7 @@ enum SteerUISpec {
 
     static func ruleDNSContinues(_ object: [String: JSONValue]) -> Bool {
         let populated = contract.ruleMatchFields.filter { object[$0]?.boolValue == true || !(object[$0]?.arrayValue ?? []).isEmpty }
-        return !populated.isEmpty && populated.allSatisfy(contract.ruleConnectionOnlyFields.contains)
+        return !populated.contains("domain_match") && populated.contains(where: contract.ruleConnectionOnlyFields.contains)
     }
 
     /// References into one object of the complete Intent. Subscription nodes

@@ -37,7 +37,7 @@ func compileICMPRules(intent model.Intent, directID string) []any {
 			defaultRule = &copy
 			continue
 		}
-		if len(rule.Inbound) > 0 || len(rule.Port) > 0 || len(rule.Protocol) > 0 || len(rule.Network) > 0 {
+		if len(rule.Inbound) > 0 || len(rule.Port) > 0 || len(rule.PortRange) > 0 || len(rule.Protocol) > 0 || len(rule.Network) > 0 {
 			continue
 		}
 		action, outbound := resolveAction(rule.Route)

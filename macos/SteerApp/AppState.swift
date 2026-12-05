@@ -867,7 +867,7 @@ indirect enum JSONValue: Codable, Sendable, Equatable {
 enum RuleDraftPolicy {
     static let matchKeys = ["allowed_ips",
         "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address",
-        "network", "protocol", "port",
+        "network", "protocol", "port", "port_range",
     ]
 
     static func isDefault(_ object: [String: JSONValue]) -> Bool {
@@ -4304,7 +4304,7 @@ final class AppModel: ObservableObject {
             let labels = [
                 "allowed_ips":"出口 AllowedIPs", "inbound": "本地入口", "domain_match": "域名", "ip_match": "目标 IP",
                 "source_ip_cidr": "源 IP", "source_mac_address": "源 MAC",
-                "network": "网络", "protocol": "协议", "port": "端口",
+                "network": "网络", "protocol": "协议", "port": "端口", "port_range": "端口范围",
             ]
             var summary = SteerUISpec.ruleSummaryTokens(object).map { token -> String in
                 if token == "default" { return "Default" }

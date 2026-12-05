@@ -42,6 +42,7 @@ type Bypass struct {
 	DestCIDRs        []string `json:"dest_cidrs,omitempty"`
 	IPv6Suffixes     []string `json:"ipv6_suffixes,omitempty"`
 	Ports            []int    `json:"ports,omitempty"`
+	PortRanges       []string `json:"port_ranges,omitempty"`
 	ProxyOverrideIPs []string `json:"proxy_override_ips,omitempty"`
 }
 
@@ -221,6 +222,7 @@ type Rule struct {
 	Network          []string `json:"network,omitempty"`
 	Protocol         []string `json:"protocol,omitempty"`
 	Port             []int    `json:"port,omitempty"`
+	PortRange        []string `json:"port_range,omitempty"`
 }
 
 type Issue struct {

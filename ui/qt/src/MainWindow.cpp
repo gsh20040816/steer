@@ -759,6 +759,8 @@ QWidget* MainWindow::buildRulesPage() {
     m_bypassIPv6Suffixes->setPlaceholderText(QStringLiteral("IPv6 EUI-64 后缀，如 ::42:acff:fe11:10"));
     m_bypassPorts = new QLineEdit(bypassBox);
     m_bypassPorts->setPlaceholderText(QStringLiteral("旁路端口，如 6881, 51413"));
+    m_bypassPortRanges = new QLineEdit(bypassBox);
+    m_bypassPortRanges->setPlaceholderText(QStringLiteral("旁路端口范围，如 30000:31000"));
     m_bypassProxyOverride = new QLineEdit(bypassBox);
     m_bypassProxyOverride->setPlaceholderText(QStringLiteral("强制走代理覆盖 IP（优先级高于 GeoIP）"));
 
@@ -768,11 +770,12 @@ QWidget* MainWindow::buildRulesPage() {
     form->addRow(QStringLiteral("目标 CIDR:"), m_bypassDstCIDRs);
     form->addRow(QStringLiteral("IPv6 后缀:"), m_bypassIPv6Suffixes);
     form->addRow(QStringLiteral("旁路端口:"), m_bypassPorts);
+    form->addRow(QStringLiteral("旁路端口范围:"), m_bypassPortRanges);
     form->addRow(QStringLiteral("强制代理覆盖 IP:"), m_bypassProxyOverride);
 
     auto wireBypass = [this]() { syncBypassFromUI(); };
     connect(m_bypassGeoIP, &QCheckBox::toggled, this, wireBypass);
-    for (auto* edit : {m_bypassIfaces, m_bypassSrcCIDRs, m_bypassDstCIDRs, m_bypassIPv6Suffixes, m_bypassPorts, m_bypassProxyOverride}) {
+    for (auto* edit : {m_bypassIfaces, m_bypassSrcCIDRs, m_bypassDstCIDRs, m_bypassIPv6Suffixes, m_bypassPorts, m_bypassPortRanges, m_bypassProxyOverride}) {
         connect(edit, &QLineEdit::textEdited, this, wireBypass);
     }
 
@@ -1545,6 +1548,7 @@ void MainWindow::syncIntentToViews() {
     m_bypassDstCIDRs->setText(joinJsonArray(bypass.value("dest_cidrs").toArray()));
     m_bypassIPv6Suffixes->setText(joinJsonArray(bypass.value("ipv6_suffixes").toArray()));
     m_bypassPorts->setText(joinJsonArray(bypass.value("ports").toArray()));
+    m_bypassPortRanges->setText(joinJsonArray(bypass.value("port_ranges").toArray()));
     m_bypassProxyOverride->setText(joinJsonArray(bypass.value("proxy_override_ips").toArray()));
 
     const QHash<QString, QString> nodeNames = buildIdNameMap(m_draftIntent.value("nodes").toArray());
@@ -1996,6 +2000,7 @@ void MainWindow::syncBypassFromUI() {
         if (ok && v > 0 && v <= 65535) ports.append(v);
     }
     bypass.insert("ports", ports);
+    bypass.insert("port_ranges", QJsonArray::fromStringList(splitCSV(m_bypassPortRanges->text())));
     bypass.insert("proxy_override_ips", QJsonArray::fromStringList(splitCSV(m_bypassProxyOverride->text())));
     mainObj.insert("bypass", bypass);
     m_draftIntent.insert("main", mainObj);
@@ -2117,6 +2122,8 @@ void MainWindow::rebuildRulesTable() {
 
         const auto ports = joinJsonArray(r.value("port").toArray());
         if (!ports.isEmpty()) matches.append(QStringLiteral("端口: ") + ports);
+        const auto portRanges = joinJsonArray(r.value("port_range").toArray());
+        if (!portRanges.isEmpty()) matches.append(QStringLiteral("端口范围: ") + portRanges);
 
         const QString matchStr = matches.isEmpty() ? QStringLiteral("—") : matches.join(QStringLiteral(" | "));
         const QString routeId = r.value("route").toString();
@@ -2880,6 +2887,7 @@ void MainWindow::openRuleDialog(const QString& ruleId) {
     QCheckBox* udpCheck = nullptr;
     QLineEdit* protoEdit = nullptr;
     QLineEdit* portEdit = nullptr;
+    QLineEdit* portRangeEdit = nullptr;
 
     if (!isDefault) {
         allowedIpsCheck = new QCheckBox(QStringLiteral("自动匹配 WireGuard 隧道的 AllowedIPs"), &dlg);
@@ -2937,6 +2945,8 @@ void MainWindow::openRuleDialog(const QString& ruleId) {
         protoEdit->setPlaceholderText(QStringLiteral("tls, http, quic, dns, stun, bittorrent, dtls, ssh, rdp, ntp"));
         portEdit = new QLineEdit(joinJsonArray(rule.value("port").toArray()), &dlg);
         portEdit->setPlaceholderText(QStringLiteral("逗号分隔端口，如 80, 443"));
+        portRangeEdit = new QLineEdit(joinJsonArray(rule.value("port_range").toArray()), &dlg);
+        portRangeEdit->setPlaceholderText(QStringLiteral("逗号分隔端口范围，如 30000:31000"));
 
         form->addRow(QStringLiteral("域名匹配："), domainEdit);
         form->addRow(QStringLiteral("目标 IP 匹配："), ipEdit);
@@ -2945,6 +2955,7 @@ void MainWindow::openRuleDialog(const QString& ruleId) {
         form->addRow(QStringLiteral("传输层协议："), netWrap);
         form->addRow(QStringLiteral("嗅探应用协议："), protoEdit);
         form->addRow(QStringLiteral("目标端口："), portEdit);
+        form->addRow(QStringLiteral("目标端口范围："), portRangeEdit);
     }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
@@ -3001,6 +3012,7 @@ void MainWindow::openRuleDialog(const QString& ruleId) {
         }
         if (ports.isEmpty()) rule.remove("port");
         else rule.insert("port", ports);
+        setOrRemoveStringArray("port_range", portRangeEdit->text());
     }
 
     rules[idx] = rule;

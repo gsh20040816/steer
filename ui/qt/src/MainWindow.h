@@ -173,6 +173,7 @@ private:
     QLineEdit* m_bypassDstCIDRs = nullptr;
     QLineEdit* m_bypassIPv6Suffixes = nullptr;
     QLineEdit* m_bypassPorts = nullptr;
+    QLineEdit* m_bypassPortRanges = nullptr;
     QLineEdit* m_bypassProxyOverride = nullptr;
 
     // Connections & Logs page

@@ -1336,14 +1336,16 @@ enum GeneratedUISpec {
     "source_mac_address",
     "network",
     "protocol",
-    "port"
+    "port",
+    "port_range"
   ],
   "rule_connection_only_fields": [
     "allowed_ips",
     "ip_match",
     "network",
     "protocol",
-    "port"
+    "port",
+    "port_range"
   ],
   "collection_references": [
     {

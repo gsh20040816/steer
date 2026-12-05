@@ -87,7 +87,7 @@ func TestReferenceAndRuleStageContractsAreExplicit(t *testing.T) {
 	if !reflect.DeepEqual(contract.CollectionReferences, want) {
 		t.Fatalf("collection reference contract drifted: %#v", contract.CollectionReferences)
 	}
-	if !reflect.DeepEqual(contract.RuleConnectionOnlyFields, []string{"allowed_ips", "ip_match", "network", "protocol", "port"}) {
+	if !reflect.DeepEqual(contract.RuleConnectionOnlyFields, []string{"allowed_ips", "ip_match", "network", "protocol", "port", "port_range"}) {
 		t.Fatalf("connection-only rule fields drifted: %#v", contract.RuleConnectionOnlyFields)
 	}
 }
