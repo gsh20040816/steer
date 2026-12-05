@@ -17,6 +17,7 @@ import (
 
 type Config struct {
 	TunInterface     string
+	InputMark        int
 	OutputMark       int
 	DNSPort          int
 	DNSPort6         int
@@ -120,6 +121,16 @@ func emitBypassChain(lines *[]string, name, hook, ifaceDir string, cfg Config, m
 	add := func(values ...string) { *lines = append(*lines, values...) }
 	add("\tchain "+name+" {",
 		"\t\t"+hook,
+	)
+	if ifaceDir == "iifname" && cfg.InputMark != 0 {
+		// Preserve Full-Cone / multi-IP UDP (e.g. Teredo, P2P gaming): inbound UDP
+		// flows originating from steer0 arrive with ct mark 0, so without marking
+		// ct mark here, sing-box auto_redirect's prerouting_udp_icmp treats LAN/host
+		// replies (ct direction reply) as ct mark != InputMark and diverts them
+		// to OutputMark (direct bypass) instead of back through steer0.
+		add(fmt.Sprintf("\t\tiifname %q meta l4proto udp ct mark 0 ct mark set 0x%x return", cfg.TunInterface, cfg.InputMark))
+	}
+	add(
 		// Keep oifname "steer0" return in bypass_output: on OpenWrt, WAN IPv6
 		// default routes in table main are source-specific (default from PD/64),
 		// so locally-originated IPv6 sockets initially routed to steer0 bind its

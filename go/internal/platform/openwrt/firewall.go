@@ -6,6 +6,7 @@ import "github.com/gsh20040816/steer/go/internal/nftables"
 func RenderFirewall(plan Plan) string {
 	return nftables.Render(nftables.Config{
 		TunInterface:     plan.Resources.TunInterface,
+		InputMark:        plan.Resources.AutoRedirectInputMark,
 		OutputMark:       plan.Resources.AutoRedirectOutputMark,
 		DNSPort:          plan.Resources.DNSPort,
 		IncludeNTPBypass: true,

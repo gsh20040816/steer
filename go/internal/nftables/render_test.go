@@ -12,6 +12,7 @@ import (
 func TestRenderStaticBypassRuleset(t *testing.T) {
 	out := Render(Config{
 		TunInterface:     "steer0",
+		InputMark:        0x2023,
 		OutputMark:       0x2024,
 		DNSPort:          1053,
 		IncludeNTPBypass: true,
@@ -63,5 +64,16 @@ func TestRenderStaticBypassRuleset(t *testing.T) {
 	outputChain := out[strings.Index(out, "chain bypass_output"):strings.Index(out, "chain dns_prerouting")]
 	if !strings.Contains(outputChain, `oifname "steer0" return`) {
 		t.Fatalf("bypass_output must keep oifname steer0 return so source-specific IPv6 sockets are not rerouted into ENETUNREACH:\n%s", outputChain)
+	}
+	if strings.Contains(outputChain, "ct mark set") {
+		t.Fatalf("bypass_output must not emit steer0 inbound ct mark rule:\n%s", outputChain)
+	}
+	preroutingChain := out[strings.Index(out, "chain bypass_prerouting"):strings.Index(out, "chain bypass_output")]
+	ctMarkRule := `iifname "steer0" meta l4proto udp ct mark 0 ct mark set 0x2023 return`
+	iifReturn := `iifname "steer0" return`
+	ctIdx := strings.Index(preroutingChain, ctMarkRule)
+	iifIdx := strings.Index(preroutingChain, iifReturn)
+	if ctIdx < 0 || iifIdx < 0 || ctIdx >= iifIdx {
+		t.Fatalf("bypass_prerouting must mark inbound steer0 UDP conntrack entries before iifname steer0 return:\n%s", preroutingChain)
 	}
 }
