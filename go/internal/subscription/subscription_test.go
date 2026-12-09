@@ -403,3 +403,172 @@ func TestParseHysteriaMPortPreservesSingleAndMultipleRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestParseNekoBoxSingBoxOutboundsJSON(t *testing.T) {
+	doc := `{
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "Proxy",
+      "outbounds": ["AnyTLS JP", "Hysteria2 HK"]
+    },
+    {
+      "type": "wireguard",
+      "tag": "WG 10.8.0.5",
+      "server": "wg.example.com",
+      "server_port": 51820
+    },
+    {
+      "type": "anytls",
+      "tag": "AnyTLS JP",
+      "server": "jp.example.com",
+      "server_port": 443,
+      "password": "secret-password",
+      "tls": {
+        "enabled": true,
+        "server_name": "sni.example.com",
+        "insecure": false,
+        "utls": {"enabled": true, "fingerprint": "chrome"}
+      }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "Hysteria2 HK",
+      "server": "hk.example.com",
+      "server_ports": ["20000:30000"],
+      "password": "hy2-password",
+      "up_mbps": 100,
+      "down_mbps": 500,
+      "obfs": {"type": "salamander", "password": "obfs-password"},
+      "tls": {"enabled": true, "server_name": "hk.example.com", "alpn": ["h3"]}
+    },
+    {
+      "type": "vless",
+      "tag": "VLESS Reality",
+      "server": "us.example.com",
+      "server_port": 24426,
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "flow": "xtls-rprx-vision",
+      "packet_encoding": "xudp",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.com",
+        "utls": {"enabled": true, "fingerprint": "chrome"},
+        "reality": {
+          "enabled": true,
+          "public_key": "public-key-value",
+          "short_id": "6ba85179e30d4fc2"
+        }
+      }
+    },
+    {
+      "type": "trojan",
+      "tag": "Trojan WS",
+      "server": "tr.example.com",
+      "server_port": 443,
+      "password": "tr-password",
+      "tls": {"enabled": true, "server_name": "tr.example.com"},
+      "transport": {"type": "ws", "path": "/tr", "headers": {"Host": "cdn.example.com"}}
+    },
+    {
+      "type": "tuic",
+      "tag": "TUIC SG",
+      "server": "sg.example.com",
+      "server_port": 8443,
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "password": "tuic-password",
+      "congestion_control": "bbr",
+      "udp_relay_mode": "native",
+      "zero_rtt_handshake": true,
+      "tls": {"enabled": true, "server_name": "sg.example.com", "alpn": ["h3"]}
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "SS2022",
+      "server": "ss.example.com",
+      "server_port": 8388,
+      "method": "2022-blake3-aes-128-gcm",
+      "password": "ss-password"
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ]
+}`
+	result := ParseList(doc)
+	if len(result.Nodes) != 6 {
+		t.Fatalf("expected 6 parsed nodes, got %d (skipped=%d reasons=%#v)", len(result.Nodes), result.Skipped, result.SkippedReasons)
+	}
+	if result.Skipped != 1 || result.SkippedReasons[0].Scheme != "wireguard" {
+		t.Fatalf("expected only wireguard outbound to be skipped, got %#v", result.SkippedReasons)
+	}
+	for _, n := range result.Nodes {
+		if v := model.ValidateNode(n); !v.OK {
+			t.Fatalf("parsed node %q failed validation: %#v", n.Name, v.Errors)
+		}
+	}
+	hy2 := result.Nodes[1]
+	if hy2.ServerPort != 20000 || !reflect.DeepEqual(hy2.ServerPorts, []string{"20000:30000"}) || hy2.DownMbps != 500 || hy2.ObfsType != "salamander" {
+		t.Fatalf("unexpected Hysteria2 node lowering: %#v", hy2)
+	}
+	compiledHy2 := compiler.CompileNodeOutbound(hy2)
+	if _, hasSinglePort := compiledHy2["server_port"]; hasSinglePort {
+		t.Fatalf("compiled Hysteria2 with server_ports should omit server_port: %#v", compiledHy2)
+	}
+	if result.Nodes[3].Transport != "ws" || result.Nodes[3].TransportHost != "cdn.example.com" || result.Nodes[3].TransportPath != "/tr" {
+		t.Fatalf("unexpected Trojan WS transport lowering: %#v", result.Nodes[3])
+	}
+}
+
+func TestParseSubmeloURICompatibility(t *testing.T) {
+	lines := strings.Join([]string{
+		"trojan://secret@example.com:443?security=tls&type=tcp&sni=edge.example&fp=chrome#Trojan",
+		"tuic://00000000-0000-4000-8000-000000000001:secret@example.com:443?congestion_control=bbr&udp_relay_mode=native&reduce_rtt=1&sni=edge.example#TUIC",
+		"anytls://secret@example.com:443?sni=edge.example&udp=0#AnyTLS",
+		"naive+quic://user:secret@example.com:443?sni=edge.example#NaiveQUIC",
+	}, "\n")
+	result := ParseList(lines)
+	if result.Skipped != 0 || len(result.Nodes) != 4 {
+		t.Fatalf("expected all 4 submelo URIs to parse cleanly, got len=%d skipped=%d reasons=%#v", len(result.Nodes), result.Skipped, result.SkippedReasons)
+	}
+	if !result.Nodes[1].ZeroRTTHandshake {
+		t.Fatalf("expected TUIC reduce_rtt=1 to lower to ZeroRTTHandshake=true: %#v", result.Nodes[1])
+	}
+	if !result.Nodes[3].QUIC {
+		t.Fatalf("expected naive+quic to lower to QUIC=true: %#v", result.Nodes[3])
+	}
+	if _, err := ParseURI("trojan://secret@example.com:443?security=none&sni=edge.example"); err == nil {
+		t.Fatal("expected trojan security=none to be rejected")
+	}
+}
+
+func TestParseNekoBoxKryoConfigURI(t *testing.T) {
+	// Construct a Kryo ConfigBean v0 link matching submelo's renderNekoBoxPluginNodes.
+	var buf strings.Builder
+	rawBytes := []byte{
+		0, 0, 0, 0, // version = 0
+		'1', '2', '7', '.', '0', '.', '0', '.', '1' | 0x80, // "127.0.0.1" (ASCII 9 chars)
+		0x38, 0x04, 0, 0, // port = 1080
+		1, 0, 0, 0, // configType = 1
+	}
+	outboundJSON := `{"type":"anytls","tag":"日本 07｜流媒体","server":"jp.example.com","server_port":443,"password":"secret","tls":{"enabled":true,"server_name":"sni.example.com"}}`
+	runes := []rune(outboundJSON)
+	size := len(runes) + 1
+	firstByte := byte(size&63) | 0x80 | 0x40
+	secondByte := byte(size >> 6)
+	payload := append(rawBytes, firstByte, secondByte)
+	payload = append(payload, []byte(outboundJSON)...)
+	payload = append(payload, 1, 0, 0, 0) // extraVer = 1
+	payload = append(payload, 0x81, 0x81, 0x81)
+	buf.WriteString("sn://config:")
+	buf.WriteString(base64.RawURLEncoding.EncodeToString(payload))
+
+	node, err := ParseURI(buf.String())
+	if err != nil {
+		t.Fatalf("ParseURI(sn://config:...): %v", err)
+	}
+	if node.Type != "anytls" || node.Name != "日本 07｜流媒体" || node.TLSServerName != "sni.example.com" {
+		t.Fatalf("unexpected Kryo ConfigBean node: %#v", node)
+	}
+}

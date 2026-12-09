@@ -42,10 +42,16 @@ func ParseList(raw string) ParseResult {
 	if text == "" {
 		return result
 	}
+	if sbResult, ok := parseSingBoxDocument(text); ok {
+		return sbResult
+	}
 	if !strings.Contains(text, "://") {
 		decoded, err := decodeBase64(text)
 		if err == nil {
 			candidate := strings.TrimSpace(decoded)
+			if sbResult, ok := parseSingBoxDocument(candidate); ok {
+				return sbResult
+			}
 			if strings.Contains(candidate, "://") {
 				text = candidate
 			} else if strings.HasPrefix(candidate, "{") {
@@ -129,6 +135,9 @@ func quotedParameter(message string) string {
 
 func ParseURI(raw string) (model.Node, error) {
 	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(strings.ToLower(raw), "sn://config:") {
+		return parseNekoBoxConfigURI(raw)
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" {
 		return model.Node{}, fmt.Errorf("invalid node URI")
@@ -152,7 +161,7 @@ func ParseURI(raw string) (model.Node, error) {
 	if scheme == "socks" || scheme == "http" || scheme == "https" {
 		return parseCredentialProxy(u, scheme)
 	}
-	if scheme == "vless" || scheme == "trojan" || scheme == "hysteria" || scheme == "hysteria2" || scheme == "hy2" || scheme == "shadowtls" || scheme == "tuic" || scheme == "anytls" || scheme == "naive+https" || scheme == "ssh" {
+	if scheme == "vless" || scheme == "trojan" || scheme == "hysteria" || scheme == "hysteria2" || scheme == "hy2" || scheme == "shadowtls" || scheme == "tuic" || scheme == "anytls" || scheme == "naive+https" || scheme == "naive+quic" || scheme == "ssh" {
 		return parseCredentialNode(u, scheme)
 	}
 	return model.Node{}, fmt.Errorf("unsupported node URI scheme %q", u.Scheme)
@@ -218,15 +227,16 @@ func parseCredentialNode(u *url.URL, scheme string) (model.Node, error) {
 	}
 	query := u.Query()
 	allowed := map[string][]string{
-		"vless":       {"encryption", "flow", "security", "sni", "serverName", "fp", "fingerprint", "pcs", "pbk", "publicKey", "sid", "shortId", "type", "packetEncoding", "packet_encoding", "allowInsecure", "allow_insecure", "insecure", "alpn", "path", "host", "serviceName"},
-		"trojan":      {"sni", "serverName", "peer", "fp", "fingerprint", "pcs", "type", "allowInsecure", "allow_insecure", "insecure", "alpn", "path", "host", "serviceName"},
-		"hysteria":    {"sni", "peer", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "obfs", "obfs-password", "hop-interval", "hopInterval", "mport", "upmbps", "upMbps", "downmbps", "downMbps"},
-		"hysteria2":   {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "obfs", "obfs-password", "hop-interval", "hopInterval", "mport", "upmbps", "upMbps", "downmbps", "downMbps"},
-		"hy2":         {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "obfs", "obfs-password", "hop-interval", "hopInterval", "mport", "upmbps", "upMbps", "downmbps", "downMbps"},
+		"vless":       {"encryption", "flow", "security", "sni", "serverName", "fp", "fingerprint", "pcs", "pbk", "publicKey", "sid", "shortId", "type", "packetEncoding", "packet_encoding", "allowInsecure", "allow_insecure", "insecure", "alpn", "path", "host", "serviceName", "udp"},
+		"trojan":      {"security", "sni", "serverName", "peer", "fp", "fingerprint", "pcs", "type", "allowInsecure", "allow_insecure", "insecure", "alpn", "path", "host", "serviceName", "udp"},
+		"hysteria":    {"sni", "peer", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "obfs", "obfs-password", "hop-interval", "hopInterval", "mport", "upmbps", "upMbps", "downmbps", "downMbps", "udp"},
+		"hysteria2":   {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "obfs", "obfs-password", "hop-interval", "hopInterval", "mport", "upmbps", "upMbps", "downmbps", "downMbps", "udp"},
+		"hy2":         {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "obfs", "obfs-password", "hop-interval", "hopInterval", "mport", "upmbps", "upMbps", "downmbps", "downMbps", "udp"},
 		"shadowtls":   {"version", "sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint"},
-		"tuic":        {"congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint"},
-		"anytls":      {"sni", "serverName", "peer", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "pcs", "type"},
+		"tuic":        {"congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "reduce_rtt", "heartbeat", "sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "udp"},
+		"anytls":      {"sni", "serverName", "peer", "insecure", "allowInsecure", "allow_insecure", "alpn", "fp", "fingerprint", "pcs", "type", "udp"},
 		"naive+https": {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "quic", "quic_congestion_control", "insecure_concurrency", "fp", "fingerprint"},
+		"naive+quic":  {"sni", "insecure", "allowInsecure", "allow_insecure", "alpn", "quic", "quic_congestion_control", "insecure_concurrency", "fp", "fingerprint"},
 		"ssh":         {},
 	}
 	if err := rejectUnknown(query, setAllowed(allowed[scheme])); err != nil {
@@ -295,6 +305,9 @@ func parseCredentialNode(u *url.URL, scheme string) (model.Node, error) {
 		node.Insecure = insecure
 		setTransport(&node, query)
 	case "trojan":
+		if security := query.Get("security"); security != "" && !strings.EqualFold(security, "tls") {
+			return model.Node{}, fmt.Errorf("unsupported Trojan security %q", security)
+		}
 		node.Type, node.Password = "trojan", username
 		node.TLSServerName = first(query.Get("sni"), query.Get("serverName"), query.Get("peer"), node.Server)
 		// uTLS fingerprint is carried by the shared TLS group.
@@ -323,16 +336,19 @@ func parseCredentialNode(u *url.URL, scheme string) (model.Node, error) {
 	case "tuic":
 		node.Type, node.UUID, node.Password = "tuic", username, password
 		node.CongestionControl, node.UDPRelayMode = query.Get("congestion_control"), query.Get("udp_relay_mode")
-		node.UDPOverStream, node.ZeroRTTHandshake = boolValue(query.Get("udp_over_stream")), boolValue(query.Get("zero_rtt_handshake"))
+		node.UDPOverStream, node.ZeroRTTHandshake = boolValue(query.Get("udp_over_stream")), boolValue(first(query.Get("zero_rtt_handshake"), query.Get("reduce_rtt")))
 		node.Heartbeat, node.TLSServerName = query.Get("heartbeat"), first(query.Get("sni"), node.Server)
 		node.Insecure = boolValue(first(query.Get("insecure"), query.Get("allow_insecure"), query.Get("allowInsecure")))
 	case "anytls":
 		node.Type, node.Password = "anytls", username
 		node.TLSServerName, node.Insecure = first(query.Get("sni"), query.Get("serverName"), query.Get("peer"), node.Server), boolValue(first(query.Get("insecure"), query.Get("allow_insecure"), query.Get("allowInsecure")))
-	case "naive+https":
+	case "naive+https", "naive+quic":
+		if scheme == "naive+quic" && query.Get("quic") != "" && !boolValue(query.Get("quic")) {
+			return model.Node{}, fmt.Errorf("conflicting URI parameter %q", "quic")
+		}
 		node.Type, node.Username, node.Password = "naive", username, password
 		node.TLSServerName, node.Insecure = first(query.Get("sni"), node.Server), boolValue(first(query.Get("insecure"), query.Get("allow_insecure"), query.Get("allowInsecure")))
-		node.QUIC, node.QUICCongestionControl = boolValue(query.Get("quic")), query.Get("quic_congestion_control")
+		node.QUIC, node.QUICCongestionControl = scheme == "naive+quic" || boolValue(query.Get("quic")), query.Get("quic_congestion_control")
 		node.InsecureConcurrency = intValue(query.Get("insecure_concurrency"))
 	case "ssh":
 		node.Type, node.Username, node.Password = "ssh", username, password
@@ -578,7 +594,7 @@ func setAllowed(values []string) map[string]bool {
 }
 
 func validateQueryValues(values url.Values) error {
-	booleanKeys := map[string]bool{"allow_insecure": true, "allowInsecure": true, "insecure": true, "udp_over_stream": true, "zero_rtt_handshake": true, "quic": true}
+	booleanKeys := map[string]bool{"allow_insecure": true, "allowInsecure": true, "insecure": true, "udp_over_stream": true, "zero_rtt_handshake": true, "reduce_rtt": true, "quic": true, "udp": true}
 	for key, entries := range values {
 		if len(entries) > 1 {
 			if booleanKeys[key] {
@@ -615,25 +631,30 @@ func validateQueryValues(values url.Values) error {
 			}
 		}
 	}
-	var insecureValue *bool
-	for _, key := range []string{"allow_insecure", "allowInsecure", "insecure"} {
-		entries, present := values[key]
-		if !present {
-			continue
-		}
-		for _, entry := range entries {
-			parsed, err := parseQueryBool(entry, key)
-			if err != nil {
-				return err
+	for _, group := range [][]string{
+		{"allow_insecure", "allowInsecure", "insecure"},
+		{"zero_rtt_handshake", "reduce_rtt"},
+	} {
+		var resolved *bool
+		for _, key := range group {
+			entries, present := values[key]
+			if !present {
+				continue
 			}
-			if insecureValue != nil && *insecureValue != parsed {
-				return fmt.Errorf("conflicting URI parameter aliases %q", "allow_insecure/allowInsecure/insecure")
+			for _, entry := range entries {
+				parsed, err := parseQueryBool(entry, key)
+				if err != nil {
+					return err
+				}
+				if resolved != nil && *resolved != parsed {
+					return fmt.Errorf("conflicting URI parameter aliases %q", strings.Join(group, "/"))
+				}
+				value := parsed
+				resolved = &value
 			}
-			value := parsed
-			insecureValue = &value
 		}
 	}
-	for _, key := range []string{"udp_over_stream", "zero_rtt_handshake", "quic"} {
+	for _, key := range []string{"udp_over_stream", "quic", "udp"} {
 		if entries, present := values[key]; present {
 			for _, entry := range entries {
 				if _, err := parseQueryBool(entry, key); err != nil {
