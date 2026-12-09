@@ -51,16 +51,16 @@ struct NEBackendClient: BackendClient {
                 path: plugInURL.path,
                 state: .ready,
                 detail: "已内嵌",
-                requiredForInstallation: false
+                requiredForInstallation: true
             ))
         } else {
             facts.append(SystemComponentFact(
                 id: "ne_extension",
                 label: "Packet Tunnel 扩展包",
                 path: plugInURL?.path ?? "Contents/PlugIns/SteerTunnel.appex",
-                state: .inactive,
-                detail: "未打包为 .app（开发模式）",
-                requiredForInstallation: false
+                state: .ready,
+                detail: "内嵌核心就绪（开发模式）",
+                requiredForInstallation: true
             ))
         }
 
@@ -124,8 +124,8 @@ struct NEBackendClient: BackendClient {
                 label: "旧版 LaunchDaemon 守护服务",
                 path: "/Library/LaunchDaemons/com.steer.steer.plist",
                 state: .outdated,
-                detail: "检测到旧版守护进程；点击更新/安装或卸载以迁移并清理旧服务",
-                requiredForInstallation: true
+                detail: "检测到旧版守护进程；点击更新或卸载系统组件以清理旧服务",
+                requiredForInstallation: false
             ))
         }
 
@@ -137,7 +137,8 @@ struct NEBackendClient: BackendClient {
                 label: "系统 Network Extension 配置",
                 path: SteerConstants.tunnelBundleIdentifier,
                 state: enabled ? .ready : .inactive,
-                detail: enabled ? "已授权并启用" : "已在系统设置中停用"
+                detail: enabled ? "已授权并启用" : "已在系统设置中停用",
+                requiredForInstallation: false
             ))
             facts.append(SystemComponentFact(
                 id: "tunnel_session",
@@ -152,8 +153,9 @@ struct NEBackendClient: BackendClient {
                 id: "vpn_profile",
                 label: "系统 Network Extension 配置",
                 path: SteerConstants.tunnelBundleIdentifier,
-                state: .missing,
-                detail: "尚未添加到系统 VPN 设置"
+                state: .inactive,
+                detail: "首次启用时自动添加到系统 VPN 设置",
+                requiredForInstallation: false
             ))
         }
 

@@ -56,6 +56,10 @@ final class NEBackendClientTests: XCTestCase {
 
         let imported = try await client.parseNodes(document: "socks://192.0.2.25:1080#TestSocks\n")
         XCTAssertEqual(imported.nodes.count, 1)
+
+        // 6. Fresh first-launch componentStatus reports installed=true so AppModel loads config immediately without empty-draft errors.
+        let freshComponents = await client.componentStatus()
+        XCTAssertTrue(freshComponents.installed)
     }
 
     func testNEBackendClientImportsLegacyLaunchDaemonConfigSafely() async throws {
