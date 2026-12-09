@@ -4,7 +4,7 @@
 
 - OpenWrt：`/etc/config/steer`（UCI），用 LuCI 编辑；
 - Linux：`/etc/steer/config.json`（Canonical JSON），用网页界面编辑；
-- macOS：`/Library/Application Support/Steer/config/config.json`（Canonical JSON），用 App 编辑。
+- macOS：`~/Library/Group Containers/group.com.bovmelo.steer/Library/Application Support/Steer/config/config.json`（Canonical JSON），用 App 编辑。
 
 订阅节点不写在配置里，而是由订阅保存在订阅节点存储里（见[订阅](#订阅)），配置里只有手动节点。
 
@@ -198,10 +198,10 @@ steer subscription clean --id public --node <node-id>
 ```text
 OpenWrt  /etc/steer/subscription-nodes/<订阅 ID>.json
 Linux    /var/lib/steer/subscription-nodes/<订阅 ID>.json
-macOS    /Library/Application Support/Steer/state/subscription-nodes/<订阅 ID>.json
+macOS    ~/Library/Group Containers/group.com.bovmelo.steer/Library/Application Support/Steer/state/subscription-nodes/<订阅 ID>.json
 ```
 
-- 文件格式是 `{"schema_version": 1, "subscription_id": "…", "nodes": [...]}`，节点字段和配置里的一样，另外带 `source_subscription`、`source_fingerprint`、`pinned_stale`。文件权限 0600（macOS 和配置文件一样是 admin 组只读的 0640），原子写入，内容没变时不重写。
+- 文件格式是 `{"schema_version": 1, "subscription_id": "…", "nodes": [...]}`，节点字段和配置里的一样，另外带 `source_subscription`、`source_fingerprint`、`pinned_stale`。文件权限 0600，原子写入，内容没变时不重写。
 - 校验、编译、测试和状态用的是「配置 + 所有已配置订阅（不论是否启用）的存储节点」。配置里的节点不能带 `source_subscription`、`source_fingerprint`、`pinned_stale`，否则报 `SUBSCRIPTION_NODE_IN_CONFIG`。
 - 配置里已经删掉的订阅，它的存储文件不再参与，下一次成功的保存（Linux、macOS）、Apply 或订阅更新后删除。删除订阅前，它的节点不能还被路由引用。
 
@@ -283,7 +283,7 @@ steer probe --kind speedtest --route <route-id> --download
 
 - OpenWrt：安装或升级软件包时由 uci-defaults 脚本和安装后脚本调用；`_start` 发现 schema 9 时也先迁移再启动。
 - Linux：`steer.service`（`_run`）和 `steer web` 启动时发现 schema 9 先迁移；Arch 包的升级钩子也调用一次。
-- macOS：LaunchDaemon（`_run`）和 control 服务启动时发现 schema 9 先迁移。
+- macOS：应用或 Packet Tunnel 扩展首次读取或初始化 App Group 配置时发现 schema 9 自动迁移。
 
 0.12.0 不能直接回退到 0.11.x：schema 10 的配置在旧版本上会被拒绝。要回退，先用 0.11.x 恢复 schema 9 的配置备份。
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import NetworkExtension
 import SwiftUI
 
 @MainActor
@@ -55,6 +56,10 @@ struct SteerApp: App {
                 .frame(minWidth: 1_080, minHeight: 700)
                 .onAppear { appDelegate.model = model }
                 .task { model.loadInitialState() }
+                .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
+                    guard !model.isBusy, !model.isDirty, model.hasInitializedDraft else { return }
+                    model.refreshStatus()
+                }
         }
         .defaultSize(width: 1_180, height: 760)
         .commands {

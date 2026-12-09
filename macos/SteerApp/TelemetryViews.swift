@@ -181,10 +181,10 @@ struct TelemetryBackendClient: Sendable {
     }
 
     static let live = TelemetryBackendClient(
-        fetchTelemetry: { try await HelperBackendClient.fetchTelemetry() },
-        closeConnection: { try await HelperBackendClient.closeTelemetryConnection(id: $0) },
-        selectProxy: { try await HelperBackendClient.selectTelemetryProxy(group: $0, target: $1) },
-        testDelay: { try await HelperBackendClient.testTelemetryDelay(group: $0, target: $1) }
+        fetchTelemetry: { try await NEBackendClient.fetchTelemetry() },
+        closeConnection: { try await NEBackendClient.closeTelemetryConnection(id: $0) },
+        selectProxy: { try await NEBackendClient.selectTelemetryProxy(group: $0, target: $1) },
+        testDelay: { try await NEBackendClient.testTelemetryDelay(group: $0, target: $1) }
     )
 }
 

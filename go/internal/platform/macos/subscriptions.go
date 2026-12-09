@@ -28,30 +28,48 @@ func ReadSubscriptionStatus(configPath, stateDirectory string) ([]SubscriptionSt
 // UpdateConfiguredSubscriptions writes only the node store and the status
 // snapshots; config.json and its revision are never changed.
 func UpdateConfiguredSubscriptions(ctx context.Context, client *http.Client, configPath, stateDirectory, id string) ([]SubscriptionSnapshot, error) {
+	return UpdateConfiguredSubscriptionsWithGeoData(ctx, client, configPath, stateDirectory, DefaultGeoDataDirectory, id)
+}
+
+func validatorForGeoData(geoDataDirectory string) func(model.Intent) model.Validation {
+	return func(v model.Intent) model.Validation {
+		return ValidateWithGeoDataDirectory(v, geoDataDirectory)
+	}
+}
+
+func UpdateConfiguredSubscriptionsWithGeoData(ctx context.Context, client *http.Client, configPath, stateDirectory, geoDataDirectory, id string) ([]SubscriptionSnapshot, error) {
 	store := SavedStore(configPath, stateDirectory)
 	saved, _, err := store.LoadSaved()
 	if err != nil {
 		return nil, err
 	}
-	return subscription.Update(ctx, client, saved, store.nodes(), stateDirectory, id, Validate)
+	return subscription.Update(ctx, client, saved, store.nodes(), stateDirectory, id, validatorForGeoData(geoDataDirectory))
 }
 
 func CleanSubscriptionNode(configPath, stateDirectory, id, nodeID string) error {
+	return CleanSubscriptionNodeWithGeoData(configPath, stateDirectory, DefaultGeoDataDirectory, id, nodeID)
+}
+
+func CleanSubscriptionNodeWithGeoData(configPath, stateDirectory, geoDataDirectory, id, nodeID string) error {
 	store := SavedStore(configPath, stateDirectory)
 	saved, _, err := store.LoadSaved()
 	if err != nil {
 		return err
 	}
-	return subscription.CleanStale(saved, store.nodes(), id, nodeID, Validate)
+	return subscription.CleanStale(saved, store.nodes(), id, nodeID, validatorForGeoData(geoDataDirectory))
 }
 
 func SetSubscriptionNodeEnabled(configPath, stateDirectory, id, nodeID string, enabled bool) error {
+	return SetSubscriptionNodeEnabledWithGeoData(configPath, stateDirectory, DefaultGeoDataDirectory, id, nodeID, enabled)
+}
+
+func SetSubscriptionNodeEnabledWithGeoData(configPath, stateDirectory, geoDataDirectory, id, nodeID string, enabled bool) error {
 	store := SavedStore(configPath, stateDirectory)
 	saved, _, err := store.LoadSaved()
 	if err != nil {
 		return err
 	}
-	return subscription.SetNodeEnabled(saved, store.nodes(), id, nodeID, enabled, Validate)
+	return subscription.SetNodeEnabled(saved, store.nodes(), id, nodeID, enabled, validatorForGeoData(geoDataDirectory))
 }
 
 func ListSubscriptionNodes(configPath, stateDirectory, id string) (subscription.NodeList, error) {

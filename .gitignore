@@ -5,4 +5,7 @@
 /private/
 /*.private.*
 /macos/.build/
+/macos/Build/
+/macos/Resources/geodata-seed/
+xcuserdata/
 /.sshcfg-*

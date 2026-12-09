@@ -2,6 +2,9 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(SteerShared)
+import SteerShared
+#endif
 
 struct DraftActionButtons: View {
     @ObservedObject var model: AppModel
@@ -2422,12 +2425,14 @@ struct SystemView: View {
                         }
                     }
                 }
-                DisclosureGroup("本地存储路径", isExpanded: $showStoragePaths) {
-                    pathRow("配置", "/Library/Application Support/Steer/config/config.json")
-                    pathRow("运行目录", "/Library/Application Support/Steer/run")
-                    pathRow("状态目录", "/Library/Application Support/Steer/state")
-                    pathRow("规则数据", "/Library/Application Support/Steer/geodata-seed")
-                    pathRow("日志", "/Library/Logs/Steer")
+                DisclosureGroup("本地存储路径（Network Extension / App Group）", isExpanded: $showStoragePaths) {
+                    let paths = NEStoragePaths.shared
+                    pathRow("App Group", SteerConstants.appGroupIdentifier)
+                    pathRow("配置", paths.configPath)
+                    pathRow("运行目录", paths.runDirectory)
+                    pathRow("状态目录", paths.stateDirectory)
+                    pathRow("规则数据", paths.geoDataDirectory)
+                    pathRow("隧道日志", paths.logPath)
                 }
             }
         }

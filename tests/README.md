@@ -14,7 +14,7 @@ go vet ./...
 
 - **OpenWrt**：执行计划、nftables 规则、启用、健康检查和日志。
 - **Linux**：本机和转发流量的执行计划、DNS 接管、本机目标地址的例外规则、监听端口保护、源 MAC 规则、JSON 原子写入和 ETag 冲突、systemd 和应用流程、网页界面的 token 认证和 CSP、开关失败后的回滚、临时测速进程的流量标记、静态编译。
-- **macOS**：TUN 计划、端口 53 劫持、JSON 存储、运行配置、launchd 和平台限制。
+- **macOS**：`NEPacketTunnelNetworkSettings` 路由与排除网段映射、WireGuard `AllowedIPs` 挖除、热点探测与本地后缀规则注入、端口 53 劫持、`necore` 生命周期与静态库桥接。
 
 ## 界面和发布检查
 
@@ -27,8 +27,10 @@ python3 tests/check-release-consistency.py
 python3 tests/check-ui-contract.py
 python3 tests/check-macos-packaging.py   # 只在 macOS 上有实际作用
 
+# 运行 Swift 测试前必须先构建 libsteerne.a
+./macos/scripts/build-ne-core.sh
 cd macos
-swift test --disable-sandbox --build-system native
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --disable-sandbox
 ```
 
 各个文件测什么：
@@ -91,11 +93,13 @@ python3 tests/check-release-consistency.py
 python3 tests/check-ui-contract.py
 sh -n tests/integration/run-openwrt-vm.sh
 sh -n tests/integration/run-linux-system.sh
-(cd macos && swift test --disable-sandbox --build-system native)
+./macos/scripts/build-ne-core.sh
+(cd macos && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --disable-sandbox)
+STEER_UNSIGNED_BUILD=1 ./macos/scripts/build-ne-app.sh
 git diff --check
 ```
 
-推送到 master 和每个 PR 都会在 CI 里跑：Ubuntu 上的 Linux/OpenWrt 测试、Linux systemd 容器集成测试、arm64 macOS 上 macOS 专属 Go 包（`cmd/steer-macos`、`internal/platform/macos`）和 Swift 的测试（Xcode 27.0、macOS 27 SDK）。共享的 Go 包只在 Ubuntu 上测；Swift 的 release 构建和 SDK 版本检查只在 tag 发布时做。其他分支和 tag 的推送不触发 CI，需要时可以手动运行。CI 不限制并发，也不保存正式发布包。
+推送到 master 和每个 PR 都会在 CI 里跑：Ubuntu 上的 Linux/OpenWrt 测试（`go test -race ./...` 同时覆盖无 tag 的 `internal/necore` 测试）、Linux systemd 容器集成测试、arm64 macOS 上编译 `libsteerne.a`、运行完整 NE tag 的 Go 测试、Swift 测试以及 `STEER_UNSIGNED_BUILD=1` 的 `Steer.app + SteerTunnel.appex` Xcode 完整构建验证。其他分支和 tag 的推送不触发 CI，需要时可以手动运行。CI 不限制并发，也不保存正式发布包。
 
 打 tag 的规则：
 
@@ -155,7 +159,17 @@ unshare -Ur python3 tests/integration/check-direct-bypass.py /tmp/steer-bypass-f
 go test ./internal/wireguard -run TestNativeWireGuardRemoteAccess -count=1 -v
 ```
 
-这个测试只用用户态的 WireGuard 端点和回环端口，不修改系统路由。macOS 发布流程会自动运行它。
+这个测试只用用户态的 WireGuard 端点和回环端口，不修改系统路由。
+
+## macOS Network Extension 真机验收清单
+
+由于 CI 使用 `STEER_UNSIGNED_BUILD=1` 验证编译与单元测试，无法在无 Apple Provisioning Profile 的虚拟 Runner 上激活内核 `NEPacketTunnelProvider`，发版或重大网络改动后请在已签名的 Mac 真机上核对以下项目：
+
+1. **首次授权与启停**：首次启用弹出系统 VPN 授权确认；连接后菜单栏状态与系统设置 VPN 状态同步，停用后虚拟路由与默认 DNS 立即清除。
+2. **公共 Wi-Fi 热点认证（Captive Portal）**：默认规则设为远端代理时接入需要网页认证的酒店/机场/校园网 Wi-Fi，系统 CNA 登录弹窗能正常弹出并完成认证。
+3. **AirDrop 与 Continuity**：隧道连接状态下，Mac 与 iPhone / 另一台 Mac 之间双向 AirDrop 收发文件、Handoff 接力与通用剪贴板均正常工作，`awdl0` 不被代理出站绑定。
+4. **Bonjour / 局域网访问**：AirPlay 投屏、`*.local` mDNS 域名解析以及直连局域网设备（NAS / 路由器管理页）访问正常。
+5. **网络切换与睡眠唤醒**：Wi-Fi 与有线网卡切换、合盖睡眠唤醒后，隧道自动跟随新的物理 WAN 网卡恢复转发。
 
 ## ICMP
 

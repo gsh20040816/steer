@@ -16,11 +16,15 @@ go/internal/geodata                随包 Geo 数据的清单和文件检查
 go/internal/platform/openwrt       OpenWrt：网络、服务、UCI、Geo、日志
 go/internal/platform/openwrt/uci   严格的 UCI 语法解析
 go/internal/platform/linux         Linux：systemd、TUN、DNS 的 nftables 规则、JSON 配置、状态
-go/internal/platform/macos         macOS：launchd、utun、JSON 配置、状态
+go/internal/platform/macos         macOS：Network Extension 路由/DNS 计划（ne_plan.go）及兼容适配器
+go/internal/necore                 macOS：内嵌 sing-box 1.14.4 运行时、NEPlatformInterface、热重载与控制面
 go/cmd/steer-openwrt               OpenWrt 命令行
 go/cmd/steer-linux                 Linux 命令行和本机网页界面
-go/cmd/steer-macos                 macOS 后台程序和 LaunchDaemon 入口
-macos/SteerApp                     macOS 图形界面
+go/cmd/steer-ne                    macOS C-archive 静态库入口（编译为 libsteerne.a）
+go/cmd/steer-macos                 macOS 旧版命令行/LaunchDaemon 兼容入口
+macos/SteerShared                  macOS App 与 PacketTunnel 扩展共用的常量、App Group 与 CGO 桥接
+macos/SteerApp                     macOS SwiftUI 图形界面与 NEBackendClient
+macos/SteerTunnel                  macOS NEPacketTunnelProvider App Extension
 ```
 
 共享包只能依赖共享包；平台包可以依赖共享包，反过来不行。
@@ -104,16 +108,13 @@ Steer 不设置全局的 `dns.strategy`，也不在 DNS 规则上设置查询级
 
 ## macOS 数据面
 
-macOS 由 LaunchDaemon 运行 sing-box 的 utun TUN，不用 pf，也不用 Network Extension。TUN 设置了 `dns_mode: hijack`。`_run` 作为父进程看护 sing-box，在 IPv4/IPv6 的 UDP/TCP DNS 入口可用后，把物理网络服务的系统 DNS 改成 `198.18.0.2` 和 `fdfe:dcba:9876::2`。
+macOS 采用 `NEPacketTunnelProvider`（`SteerTunnel.appex`）加进程内静态链接的 `sing-box 1.14.4`（`go/internal/necore`），不再依赖 root LaunchDaemon 或 `networksetup` 改写物理网卡 DNS：
 
-- 修改前按服务 UUID 持久保存原来的 DNS，并区分是自动获取还是手动填写。停止、sing-box 退出和卸载时恢复。
-- control 后台服务每 5 秒检查一次：运行已经停止但留下了恢复记录，就执行恢复。这样被 SIGKILL 或重启后也能恢复。
-- 用户之后自己改了某个服务的 DNS，Steer 就不再管它。
-- 不修改 VPN 专用服务和搜索域。
+- **路由与系统 DNS**：由 `PacketTunnelProvider` 调用 `setTunnelNetworkSettings` 下发 IPv4/IPv6 默认路由、MTU `4064`（适配 Darwin NE 页大小余量）、排除网段与作为系统默认解析器的 `NEDNSSettings`（`198.18.0.2` / `fdfe:dcba:9876::2`，`matchDomains: [""]`）。隧道断开或异常退出时，macOS 内核自动回收虚拟路由与 DNS，无需额外看护进程恢复。
+- **热点认证与 AirDrop 兼容**：`NETunnelProviderProtocol` 保持 `includeAllNetworks = false`、`enforceRoutes = false` 并开启 `excludeLocalNetworks = true`；内核 `excludedRoutes` 排除回环、链路本地（`169.254.0.0/16`、`fe80::/10`）、组播（`224.0.0.0/4`、`ff00::/8`）及私网/CGNAT/ULA（并自动按 WireGuard `AllowedIPs` 精确挖除私网/ULA，保留回环、链路本地与组播）；`NWPathMonitor` 严禁绑定 `awdl0`/`llw0`；运行时在内存中为 `captive.apple.com`、`netcts.cdn-apple.com` 注入高优先级物理网卡 Scoped DHCP DNS 直通，并在用户规则之后追加本地后缀兜底直通。
+- **文件描述符复用与两阶段事务化热重载**：`NEPlatformInterface.OpenInterface` 通过 `syscall.Dup` 复制 `NEPacketTunnelProvider` 持有的 `utun` fd，使内嵌 `sing-box` 实例关闭重建时不会关闭外层隧道会话。热重载先执行候选校验与 `setTunnelNetworkSettings`，确认成功后再重建 `sing-box` 实例并由扩展唯一更新 `current.json`；若新实例启动失败则自动恢复旧实例与旧路由。
 
-TUN 使用默认公网路由加必要的排除。进入 TUN 的流量依次处理：① 目标端口 53 的 TCP/UDP 走 `hijack-dns`；② ping 按规则处理（直连/WireGuard/拒绝）；③ 私网地址直连；④ 嗅探；⑤ 解析；⑥ 用户规则。应用如果硬编码了链路本地或直连的 DNS，不保证会进 TUN。
-
-网络轮询只接管新出现的物理网络服务，不读 Saved 配置、不生成运行配置，也不会自动应用。健康状态要求：DNS 地址路由到带 Steer 地址的本机 utun、DNS 入口可用、当前运行配置的系统 DNS 接管已完成。这不代表所有 VPN 的分域名解析或加密 DNS 都经过 Steer。
+进入 TUN 的流量依次处理：① 目标端口 53 的 TCP/UDP 走 `hijack-dns`（其中热点探测与本地后缀优先走物理网卡 DHCP DNS）；② ping 按规则处理（直连/WireGuard/拒绝）；③ 私网兜底直连；④ 嗅探；⑤ 解析（随后匹配热点探测域名直通）；⑥ 用户规则。
 
 ## 应用配置（Apply）
 
@@ -127,21 +128,21 @@ TUN 使用默认公网路由加必要的排除。进入 TUN 的流量依次处�
 6. **健康检查**：检查服务进程、TUN、nftables 和必要的监听端口；
 7. **收尾**：删除其他运行配置。
 
-第 5 步用共享的 `generation.Unchanged` 判断：平台只提供运行文件列表（`sing-box.json` 之外，OpenWrt/Linux 是 `platform.json`、`firewall.nft`，macOS 是 `platform.json`）和一次性的健康检查。`intent.json` 不参与比较，所以只改了节点名、没被引用的节点或订阅设置时不会重启。应用结果里的 `restarted` 说明这次有没有重启服务。macOS 的看护进程用 `sing-box.json` 的内容摘要标记 DNS 接管和 WireGuard 状态，切换到等价的运行配置后这些标记依然有效。
+第 5 步用共享的 `generation.Unchanged` 判断：平台只提供运行文件列表（`sing-box.json` 之外，OpenWrt/Linux 是 `platform.json`、`firewall.nft`，macOS 是 `platform.json`）和一次性的健康检查。`intent.json` 不参与比较，所以只改了节点名、没被引用的节点或订阅设置时不会重启。应用结果里的 `restarted` 说明这次有没有重建核心。
 
-第 4 步之前的失败不会改动正在运行的东西。`current` 在启动新进程之前就已更新，供 procd 读取。切换之后的失败会返回错误并保持出错时的状态；没有自动恢复、没有旧配置备份，也没有回滚接口。
+第 4 步之前的失败不会改动正在运行的东西。OpenWrt/Linux 上 `current` 在启动新进程之前更新供 procd/systemd 读取，切换之后的失败返回错误并保持出错时状态；macOS Network Extension 模式下仅在扩展成功启动或提交新实例后才发布 `current.json`，热重载启动失败时自动恢复上一运行实例（若恢复亦失败则主动断开 VPN 以撤回系统路由）。
 
-停用走单独的 `Disable`：停止服务并清理运行资源（包括 nftables 规则）。OpenWrt 停用时只停 sing-box 而保留 procd 服务对象（以便下次 LuCI 提交能触发重新启用），所以 Steer 会在停用时自己删掉 `inet steer` 表，否则局域网 DNS 会被转发到已经没人监听的端口。
+停用走单独的 `Disable`：停止服务并清理运行资源（包括 nftables 规则或停止 VPN 会话并清理 `current.json`）。OpenWrt 停用时只停 sing-box 而保留 procd 服务对象（以便下次 LuCI 提交能触发重新启用），所以 Steer 会在停用时自己删掉 `inet steer` 表，否则局域网 DNS 会被转发到已经没人监听的端口。
 
-开机时：
+启动入口：
 
 - OpenWrt 由 procd 调用内部的 `_start`，完成校验、编译、准备和启用。
 - Linux 由 systemd 调用内部的 `_run`，必要时准备启动用的运行配置，然后直接 `exec` 成 sing-box。
-- macOS 由 LaunchDaemon 调用内部的 `_run`，必要时准备运行配置，然后把 sing-box 作为子进程启动并看护，负责 DNS 接管和恢复。
+- macOS 由系统 `nesessionmanager` 拉起 `SteerTunnel.appex`（`PacketTunnelProvider.startTunnel`），在进程内调用 `libsteerne.a` 启动内嵌 `sing-box`（未配置 On-Demand，系统重启后需用户手动或在菜单栏重新连接）。
 
-这几个入口（以及 Linux 的 `web`、macOS 的 control 服务）发现配置还是 schema 9 时，先在操作锁里执行一次内部的 `_migrate`，把订阅节点移进节点存储。只在发现 schema 9 时才拿锁，因为应用会在持锁期间启动服务。
+这几个入口（以及 Linux 的 `web`、macOS 首次加载 App Group 配置时）发现配置还是 schema 9 时，先在操作锁里执行一次幂等迁移，把订阅节点移进节点存储。
 
-这些入口都不是公开命令，也不是第二套配置逻辑。macOS 图形界面和 LuCI、Linux 网页一样，只通过平台后台读写配置、触发公开的操作。
+这些入口都不是公开命令行接口，也不是第二套配置逻辑。macOS 图形界面和 LuCI、Linux 网页一样，只通过 Go 核心接口读写配置、触发公开的操作。
 
 ## 运行配置与状态
 

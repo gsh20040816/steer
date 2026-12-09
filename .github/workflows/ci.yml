@@ -51,13 +51,16 @@ jobs:
           sh -n macos/scripts/install-launchdaemon.sh
           sh -n macos/scripts/install-embedded-payload.sh
           sh -n macos/scripts/build-app-bundle.sh
+          sh -n macos/scripts/build-ne-core.sh
+          sh -n macos/scripts/build-ne-app.sh
+          sh -n macos/scripts/package-ne-dmg.sh
           sh -n tests/integration/run-openwrt-vm.sh
           sh -n tests/integration/run-linux-system.sh
           sh -n tests/integration/start-linux-system-container.sh
           python3 - <<'PY'
           import plistlib
           from pathlib import Path
-          for path in Path("macos").rglob("*.plist"):
+          for path in list(Path("macos").rglob("*.plist")) + list(Path("macos").rglob("*.entitlements")):
               with path.open("rb") as source:
                   plistlib.load(source)
           PY
@@ -155,17 +158,30 @@ jobs:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
 
-      - name: Test native macOS packaging and plist quarantine handling
-        run: python3 tests/check-macos-packaging.py
+      - name: Test native macOS packaging and generated Xcode project consistency
+        run: |
+          python3 tests/check-macos-packaging.py
+          python3 macos/scripts/generate-xcodeproj.py
+          git diff --exit-code macos/Steer.xcodeproj macos/SteerApp/Assets.xcassets
 
-      # Shared packages are tested on Linux; only cmd/steer-macos has
-      # darwin-only files, and the adapter is worth running on a real Mac.
-      - name: Test native macOS adapter and helper
+      # Shared packages are tested on Linux; macOS tests verify the embedded
+      # sing-box NE static core, Swift GUI, and full Xcode App+Extension bundle.
+      - name: Build embedded Steer NE static core
+        run: ./macos/scripts/build-ne-core.sh
+
+      - name: Test native macOS adapter, NE core, and helper
         working-directory: go
         run: |
+          tags="$(awk -F'"' '/^feature_tags=/ {print $2}' ../macos/scripts/build-ne-core.sh),badlinkname,tfogo_checklinkname0"
           go test -race ./cmd/steer-macos/... ./internal/platform/macos/...
-          go vet ./cmd/steer-macos/... ./internal/platform/macos/...
+          go test -tags "$tags" -ldflags "-checklinkname=0" ./internal/necore/...
+          go vet ./cmd/steer-macos/... ./internal/platform/macos/... ./internal/necore/... ./cmd/steer-ne/...
 
-      - name: Test Swift GUI
+      - name: Test Swift GUI and NEBackendClient
         working-directory: macos
-        run: swift test --disable-sandbox --build-system native
+        run: swift test --disable-sandbox
+
+      - name: Verify Xcode App + NEPacketTunnelProvider Extension bundle
+        env:
+          STEER_UNSIGNED_BUILD: "1"
+        run: ./macos/scripts/build-ne-app.sh

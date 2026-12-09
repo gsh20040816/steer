@@ -1,227 +1,88 @@
 # macOS
 
-macOS 版分两部分：
+macOS 版采用 **Apple Network Extension（`NEPacketTunnelProvider` App Extension）+ 进程内静态链接 `libsteerne.a`（Go 核心 + `sing-box 1.14.4`）** 架构：
 
-- **SwiftUI 图形界面**：和 OpenWrt 的 LuCI、Linux 的网页界面地位相同，只负责编辑配置、执行操作和显示状态，本身不转发任何流量。
-- **后台服务**：几个以 root 身份运行的 LaunchDaemon，加上外部的 sing-box，负责真正接管流量。
+- **SwiftUI 图形界面与菜单栏（`Steer.app`）**：和 OpenWrt 的 LuCI、Linux 的网页界面共用同一套 `internal/uispec` 界面契约，通过 `NEBackendClient` 直接调用进程内链接的 `libsteerne.a` 完成配置校验、保存、订阅管理、进程内临时实例测速与 Geo 规则查询，并通过 `NETunnelProviderManager` / `NETunnelProviderSession` 管理隧道生命周期。
+- **数据面扩展（`SteerTunnel.appex`）**：运行在系统 App Sandbox 中的 `NEPacketTunnelProvider`，负责向 macOS 内核下发 `NEPacketTunnelNetworkSettings`（路由、排除网段、MTU `4064` 与作为系统默认解析器的 `NEDNSSettings`），跟踪物理 WAN 网卡变化，并在进程内运行内嵌 `sing-box 1.14.4`。
 
 ```text
-Steer 图形界面
-  ├── 编辑配置
-  ├── 读取 / 校验 / 查看状态（不需要密码）
-  ├── 首次「安装系统组件」
-  │          ↓ 输入一次管理员密码
-  └── 保存 / 应用 / 更新或清理订阅（之后不再要密码）
-             ↓ /var/run/steer/control.sock
-root 后台服务：steer-macos _control
-             ↓ 只允许固定的几种操作
-/usr/local/libexec/steer/steer-macos
-             ├── launchctl bootstrap → root 后台服务：steer-macos _run
-             └── 每 15 分钟 → root 后台服务：subscription update
-root 后台服务：steer-macos _run
-             ↓ 作为子进程启动并看护
-sing-box run -c current/sing-box.json
+Steer.app (com.bovmelo.steer)
+  ├── 编辑配置（Draft）
+  ├── 进程内调用 libsteerne.a：读取 / 校验 / 保存 / 节点与路由测速 / 订阅更新（免管理员密码）
+  ├── App Group 共享容器：~/Library/Group Containers/group.com.bovmelo.steer/Library/Application Support/Steer/
+  │     ├── config/config.json
+  │     ├── state/（subscription-nodes、subscriptions、测速结果、cache.db）
+  │     ├── run/（generations、current.json、pending-candidate.json、last-apply.json、logs/tunnel.log）
+  │     └── geodata-seed/（自动同步 App Bundle 内置 SRS 规则集）
+  └── NETunnelProviderManager / sendProviderMessage
              ↓
-macOS utun 虚拟网卡 + auto_route
+SteerTunnel.appex (com.bovmelo.steer.packet-tunnel, NEPacketTunnelProvider)
+  ├── setTunnelNetworkSettings → 系统 utun 路由表 + 作为默认解析器的 NEDNSSettings
+  ├── NWPathMonitor → 跟踪真实 Wi-Fi / 以太网 / 蜂窝物理网卡（排除 awdl0/llw0）
+  └── 内嵌 sing-box 1.14.4（dup 接管 utun fd、端口 53 DNS 劫持、热点探测 DHCP DNS 直通、WireGuard 刷新、Clash API 遥测与两阶段事务化热重载）
 ```
 
-整条路径不需要付费的 Apple 开发者账号。sing-box 官方支持在 macOS 上使用 TUN 入站；`auto_redirect` 只在 Linux 上有，macOS 不用。参见 [sing-box Tun 文档](https://sing-box.sagernet.org/configuration/inbound/tun/)。
+具体签名边界（Apple TN3134）、Xcode 调试与 GitHub Actions Secrets 配置步骤参见 [`macos/README.md`](../macos/README.md)。
 
 ## 三份配置：Draft、Saved、Active
 
 界面里会反复出现这三个词：
 
 - **Draft**：界面里正在编辑、还没保存的配置。
-- **Saved**：已经写入 `/Library/Application Support/Steer/config/config.json` 的配置。这是唯一的权威配置。
-- **Active**：sing-box 当前实际在运行的配置。
+- **Saved**：已经写入 App Group 共享容器 `config/config.json` 的配置。这是唯一的权威配置。
+- **Active**：`SteerTunnel.appex` 内嵌 `sing-box` 当前实际在运行的配置（唯一由扩展在启动和热重载提交时写入 `run/current.json`）。
 
-## 图形界面
+## 图形界面与生命周期
 
-`macos/SteerApp` 直接调用系统里安装的 `steer-macos`，不自己实现配置的含义。各页面：
+各页面保持与三端统一的职责：
 
-- **总览**：显示 Draft/Saved/Active 三者是否一致、当前 Draft 里六类对象各有多少、校验错误和警告、最近一次应用的结果，以及常用操作。不显示内部的 generation 编号、摘要值或原始错误链。
+- **总览**：显示 Draft/Saved/Active 三者是否一致、当前 Draft 里六类对象各有多少、校验错误和警告、最近一次应用的结果，以及常用操作。
 - **基础设置**：编辑全局选项、测试网址、DNS 缓存和引导 DNS。
-- **节点、路由、DNS、规则、订阅、本地代理**：用表格和表单编辑，可以拖动排序。列表只显示名称，不显示内部 ID。
-- **高级（JSON）**：直接编辑完整配置，用于整体导入、排查问题或编辑表单里没有的字段。
-- **诊断**：显示校验结果、最近一次应用、网络测试和结果摘要、DNS 接管检查，以及按需加载的运行日志。节点和路由的最近测速结果显示在各自旁边，不保留历史。
-- **系统**：逐项列出后台程序、sing-box 版本和编译选项、当前运行的配置、最近一次应用、Geo 数据版本和规则数、三个 LaunchDaemon、DNS 接管范围、配置文件和 control socket 是否就位。缺东西或版本不一致时可以点「修复」，也可以卸载。
+- **节点、路由、DNS、规则、订阅、WireGuard、本地代理**：用表格和表单编辑，支持拖动排序与导入/导出。
+- **实时遥测**：隧道连接期间通过带超时的 `NETunnelProviderSession.sendProviderMessage` 查询扩展进程内回环 Clash API 的实时连接、流量速率与策略组延迟测试。
+- **高级（JSON）**：直接编辑完整 Canonical Intent JSON。
+- **诊断**：显示校验结果、最近一次应用、网络测试和结果摘要、DNS 接管检查，以及按需加载的有界轮转运行日志（`run/logs/tunnel.log`，单文件上限 512 KiB，自动轮转为 `tunnel.log.1`）。
+- **系统**：列出 `SteerTunnel.appex` 扩展状态、App Group 容器、Geo 规则数据清单、系统 VPN Profile 状态与内嵌 `sing-box` 编译特性（`with_gvisor`、`with_quic`、`with_wireguard`、`with_utls`、`with_clash_api`、`with_naive_outbound`），并在检测到旧版 LaunchDaemon 时提供一键迁移清理。保留的用户配置文件不计入“已安装系统组件”，默认卸载系统 VPN 配置后保留用户数据且不会误报残留组件。
 
-工具栏和菜单栏在所有页面都有这几个按钮：
+工具栏和菜单栏按钮语义：
 
-- **保存**：把 Draft 写入 Saved。
-- **应用已保存**：从磁盘重新读取 Saved 再应用。即使 Draft 有未保存的修改，也不会带进去或被覆盖。应用失败时，新配置不会被当作 Active。
+- **保存**：在跨进程文件锁（`run/operation.lock`）保护下校验并把 Draft 原子写入 Saved。只读查询（`status`、`state`、`diff` 等）和长耗时网络测速不持有排他锁，不会阻塞界面交互。
+- **应用已保存**：从磁盘读取 Saved，通过内嵌 `sing-box` 原生配置检查生成候选 generation。若隧道未启动则暂存候选配置并启动 VPN（仅在扩展成功启动 `sing-box` 后才将 `current.json` 切换到新配置并清理旧 generation；若启动超时或失败则停止连接并保留上一可用 generation）；若隧道已连接则通过 `sendProviderMessage` 执行两阶段事务化热重载：外层 VPN `utun` 会话不断开，运行配置未变化（`Unchanged`）时不重启核心，运行配置变化时先更新 `setTunnelNetworkSettings` 再重建内嵌 `sing-box` 实例（现有活动连接会中断；若新实例启动失败则自动恢复上一运行实例与路由）。
 - **保存并应用**：先保存再应用。
-- **启用开关**：只修改 Saved 里的 `enabled` 并立即应用，不动 Draft；Draft 里未保存或格式有误的修改都会原样保留。失败时，开关显示 Saved 里的期望状态，运行状态标记显示 sing-box 的真实状态。
+- **启用开关**：只修改 Saved 里的 `enabled` 并立即启停隧道，不动 Draft。若保存 `enabled=true` 后原生检查失败，界面仍会同步更新最新的 Saved revision，避免后续保存冲突；停用时会等待系统 VPN 会话确认进入 `.disconnected` 后再清理运行态快照。
 
-读取配置、查看状态、校验、网络测试和查询 Geo 分类都不需要密码。配置文件权限是 `root:admin 0640`；当前运行配置的摘要文件 `current.json` 不含密钥，界面可以直接读。
+### 未保存修改保护与并发冲突处理
 
-网络测试也通过 control socket 交给 root 后台服务执行。请求里只有测试类型、节点或路由 ID、是否测下载这几个字段，不能传网址、路径或命令。后台服务从 Saved 配置里选择测试目标，直接用 Mac 当前的网络访问，所以就算 sing-box 没在运行也能测。
+- **未保存修改保护**：应用启动后只自动读取一次配置，关闭主窗口从菜单栏重新打开不会丢失内存中的 Draft。执行重新读取、安装/修复组件或退出应用时，若 Draft 有未保存修改，会弹出「保存 / 丢弃 / 取消」确认；后台 VPN 状态变化通知在 Draft 处于未保存编辑态时不会覆盖草稿。
+- **Revision 冲突三选项**：每次读取记下 SHA-256（revision），保存和应用在文件锁内比对当前 Saved 的 revision。若不一致则返回 `REVISION_CONFLICT`，界面提供「重新读取 Saved / 保留本地 Draft / 强制覆盖」（强制覆盖携带最新 revision 再次原子比对，不跳过并发保护）。
+- **订阅与测速**：订阅节点存储在 App Group 的 `state/subscription-nodes/<订阅 ID>.json` 中，不写入 `config.json` 也不抢占 revision。隧道运行期间或主界面空闲时，每 5 分钟自动检查到期（`AutomaticUpdateDue`）的启用订阅并静默刷新节点存储（不隐式触发 Apply）。节点与单节点路由测速在应用进程内启动绑定到物理 WAN 网卡的临时 `sing-box` 回环 Mixed 监听器完成测量。
 
-### 后台服务接受什么
+## DNS、热点认证（Captive Portal）与 AirDrop 保护
 
-control 后台服务只接受这些请求：`status`、`state`、`set-enabled`、`save`、`apply`、`probe`、`diagnostics`、`probe-results`、`subscription-update`、`subscription-clean`、`subscription-nodes`、`subscription-node-set`。请求格式固定、大小有上限，不能传 shell 命令、网址、路径或可执行文件。
+在 Network Extension 模式下，不再通过 `networksetup` 或 `scutil` 改写物理网卡的系统 DNS：系统在隧道连接期间通过作为系统默认解析器的 `NEDNSSettings`（`198.18.0.2` / `fdfe:dcba:9876::2`，`matchDomains: [""]`）路由 DNS，隧道断开或进程退出时由 macOS 内核自动还原。
 
-需要特别注意的是：任何管理员组用户都能免密码让这个 root 服务保存配置，而 Tor 节点本来允许指定 Tor 程序路径和启动参数。为了不让它变成「以 root 运行任意程序」的入口，macOS 版会拒绝带有 `executable_path`、`extra_args` 或 `data_directory` 的 Tor 节点，只能使用 sing-box 默认的 Tor 设置。
+进入 `utun` 的端口 53 TCP/UDP 查询由 `sing-box` 的 `hijack-dns` 接管。同时针对 macOS 系统生态做了四层保护：
 
-其他安全措施：
+1. **`NETunnelProviderProtocol` 协议配置**：设置 `includeAllNetworks = false`、`excludeLocalNetworks = true`、`enforceRoutes = false`，保留 `captiveagent` 热点登录弹窗助手、DHCP、Bonjour/mDNS 与直连局域网。
+2. **内核 `excludedRoutes` 精确裁剪**：回环、链路本地（`169.254.0.0/16`、`fe80::/10`）、组播（`224.0.0.0/4`、`ff00::/8`）及私网/CGNAT/ULA 默认排除在隧道之外；启用 WireGuard 时自动从私网/ULA 排除列表中挖除 `AllowedIPs`（含 `0.0.0.0/0` 与 `::/0` 全隧道），同时始终保留回环、链路本地与组播排除以保障 AirDrop 与 Bonjour。
+3. **物理网卡过滤**：`NWPathMonitor` 与 Go 默认网卡探测器严格过滤掉 `awdl0`、`llw0`、`p2p*`、`anpi*`、`utun*`，防止代理连接误绑到 AirDrop 专用接口。
+4. **热点探测域名直通与本地后缀兜底**：运行时在内存中为 `captive.apple.com`、`netcts.cdn-apple.com` 注入高优先级物理网卡 Scoped DHCP DNS（`type: local`）无缓存解析与 `direct` 出站；并在所有用户规则**之后**为 `.local`（及未启用 WireGuard 时的 `.lan` / `.home.arpa`）追加本地 DHCP DNS 直通兜底，不覆盖用户的 WireGuard 或内网自定义规则。
 
-- socket 所在目录归 root 所有，普通管理员无法替换；socket 本身权限是 `root:admin 0660`。
-- 服务端会再用 `LOCAL_PEERCRED` 确认调用者是 root 或管理员组成员。
-- 写入的配置同样经过严格解码和完整校验（拼上订阅节点存储后再校验；文档里不能包含订阅节点），再以 `root:admin 0640` 原子替换。
-- `apply` 和 `set-enabled` 的响应带 `apply_result`，其中 `restarted` 说明这次有没有重启 LaunchDaemon。运行配置没变时只切换 `current.json`，sing-box 和系统 DNS 接管都不中断。
-- 测试结果只把摘要返回给界面，原始测量数据和完整错误链不会传过去。
+## 相对旧版 LaunchDaemon（`<= 0.15.8`）的行为变化与升级说明
 
-界面不直接写运行配置，也不直接启动 sing-box。编辑器只在表单里给出少量即时提示（例如监听地址的暴露范围、失效的引用），不拦截写入工作副本；配置是否合法以后台服务的校验结果为准。
+- **升级与数据导入**：管理员用户首次启动新版且 App Group 尚无配置时，会自动导入 `/Library/Application Support/Steer/config/config.json`（`root:admin 0640`）；旧版 `state/` 目录为 `root:wheel 0700`，普通用户进程无法读取，升级后需在「订阅」页点一次更新以重新拉取订阅节点。非管理员账号无法读取旧配置，将生成默认配置。若检测到旧版 LaunchDaemon plist 仍存在，导入时会将 `enabled` 置为 `false` 并在「系统」页提示一键清理旧服务。
+- **重启后行为**：未配置 VPN On-Demand 规则，macOS 重启或注销重登后隧道不会自动在后台自启，需在菜单栏、应用内或系统设置 VPN 中开启。
+- **私网分流与 MTU**：未启用覆盖对应网段的 WireGuard `AllowedIPs` 时，RFC1918/CGNAT/ULA 私网目标在内核路由表即被排除出隧道，直走物理网卡（因此针对私网 IP 的分流规则仅在启用了覆盖该网段的 WireGuard 隧道或经本地代理入口进入时才经过 `sing-box`）。隧道 MTU 从旧版 `9000` 调整为适配 Darwin NE 页大小余量的 `4064`。
 
-### 并发修改保护
+## 故障排查
 
-界面每次读取配置时会记下内容的 SHA-256（revision）。保存和应用时必须带上这个值。后台服务在操作锁（和订阅定时任务共用）里先比较当前 Saved 的 revision，一致才写入。如果不一致，返回 `REVISION_CONFLICT`，Saved、Active 和 Draft 都不变。
-
-这时界面给出三个选择：重新读取 Saved、保留本地 Draft、强制覆盖。强制覆盖会用冲突响应里的最新 revision 再比较一次，不会跳过保护。
-
-### 订阅
-
-订阅节点不在 `config.json` 里，而在 `state/subscription-nodes/<订阅 ID>.json`。订阅的定时更新和手动更新只写这里和订阅状态，从不修改 Saved 配置，也从不自动应用，所以不会和界面的保存抢 revision。
-
-- `subscription-nodes`（可选 `id`）返回 `{"subscriptions": [{"id": "…", "nodes": [...]}]}`，每个节点带共享规则生成的 `manual_copy`，界面「复制到我的节点」直接用它。
-- `subscription-node-set`（`id`、`node_id`、`enabled`）启用或停用一个订阅节点，只写节点存储；停用正被路由引用的节点返回 `NODE_STILL_REFERENCED`。成功时返回更新后的节点列表。
-- 保存时删掉的订阅，它的节点存储文件随后删除。
-- 订阅更新、清理和订阅节点的启用/停用在有未保存的修改时也可以做，完成后界面只刷新订阅节点和订阅状态，不重新读取配置，也不弹版本冲突。
-- 节点存储文件和配置一样是 `root:admin 0640`，界面不用提权就能读订阅状态。
-
-订阅列表会同时显示最近一次成功和最近一次失败。上游删掉的节点，如果没有路由在用，更新时直接删除；如果有路由在用，就保留并标记为「过期（pinned-stale）」，同时给出警告，提醒尽快改掉引用。节点页会显示过期标记；订阅页会列出过期节点的名称、所属订阅和引用它的路由。被路由引用的节点（包括只在未保存的草稿里引用的）不能清理，界面会列出这些路由。
-
-### 未保存修改的保护
-
-应用启动后只自动读取一次配置。关掉主窗口再从菜单栏打开，Draft 仍保留在内存里。
-
-重新读取、安装或修复组件、退出应用时，如果 Draft 有未保存的修改，会询问「保存 / 放弃 / 取消」。选「取消」什么都不改。安装完成后不会自动覆盖 Draft：选「保存」会把安装前的 Draft 写入，选「放弃」才会换成安装后的 Saved。
-
-## DNS
-
-TUN 设置了 `dns_mode: hijack`。sing-box 不会自己修改 macOS 的系统 DNS，所以 `_run` 在 sing-box 的 DNS 可用后，用 `networksetup` 修改物理网络服务的 DNS：
-
-- 按服务 UUID 记下原来的设置。原来是自动获取的，恢复成 `Empty`；原来是手动填写的，恢复成原地址。
-- 每 5 秒检查一次，新出现的网络服务也会被接管。
-- 如果用户之后自己改了某个服务的 DNS，Steer 就不再管它。
-- 不修改 VPN 专用的服务，也不修改搜索域。
-- 只接管已启用的以太网和 Wi-Fi 服务。
-
-DNS 健康检查会确认 IPv4/IPv6 的 DNS 地址确实路由到 Steer 的 utun 网卡、DNS 能正常回复、系统默认解析器用的是 Steer 的地址。这样可以避免路由器劫持 DNS 时，把远端的回复误当成本机 sing-box 已就绪。
-
-检查失败时，sing-box 继续运行，每 5 秒重试一次，失败原因写入日志和 `dns-ready.json`。**目前检查失败不会撤销 DNS 接管**：如果 sing-box 的 DNS 一直不通，系统 DNS 会一直指向 198.18.0.2，需要手动停用 Steer。接管记录会持久保存，所以进程异常退出后可以恢复原设置；如果 control 后台服务也同时被停掉，需要重启电脑或运行 `steer-macos cleanup` 来恢复。
-
-macOS 没有 Linux 那样的 nftables 规则，也不用 SmartDNS。所有 DNS 都由 sing-box 自己的 DNS 模块处理。Steer 只在 TUN 入站上为目标端口 53 的 TCP/UDP 流量加一条 `hijack-dns` 规则：
-
-```text
-应用 / 系统解析器 → 198.18.0.2 / fdfe:dcba:9876::2
-        ↓
-macOS utun
-        ↓
-sing-box 路由：inbound=steer-tun，tcp/udp，端口 53
-        ↓
-sing-box DNS 模块
-        ↓
-DNS 配置 → 路由 / 出口
-```
-
-几点说明：
-
-- 劫持只看端口，不靠协议嗅探判断是不是 DNS。
-- 引导 DNS 只用来解析 DNS 服务器等基础设施的域名。直连的 UDP/TCP 引导 DNS 会产生明文的 53 端口查询，但里面不包含用户实际访问的域名。
-- 应用自己发起的 DoH/DoT/DoQ 是普通的加密流量，端口 53 劫持识别不了，也改不了它们。
-- 进入 TUN 的 ping（ICMP echo）在嗅探前就按规则路由：保留规则顺序、WireGuard 和拒绝；本应走代理的目标会改走直连，因为代理协议不能转发 ping。
-
-诊断页里的 DNS 检查只确认当前运行的配置里有这条劫持规则，并列出不接管的地址范围。它不是抓包，不能证明没有 DNS 泄漏。回环地址、链路本地地址、组播、文档地址和其他保留地址都不接管，避免影响本地网络。
-
-## Go 适配器
-
-`go/internal/platform/macos` 负责：
-
-- TUN 网卡的地址、MTU、`auto_route` 和不接管的地址范围。注意 `198.18.0.0/15` 里包含系统网络栈自己的 IPv4 对端地址，不能放进排除列表。
-- 端口 53 的 DNS 劫持规则和 ping 的路由。
-- 检查 sing-box 的版本和编译选项，让它校验生成的配置。
-- 生成和发布运行配置（generation）。
-- 用 launchd 停止和启动后台服务。
-- 检查 utun 地址、后台服务和 DNS 接管是否正常。
-- `_run` 作为子进程启动 sing-box 并看护它；停止时先恢复 DNS 再结束 sing-box。control 后台服务会处理崩溃后留下的 `state/dns-restore.json`；卸载时，在删除程序和状态目录前也会再恢复一次 DNS。
-- 记录每次应用的结果、读取状态、清理。
-
-默认目录：
-
-```text
-/Library/Application Support/Steer/config/config.json
-/Library/Application Support/Steer/run/
-/Library/Application Support/Steer/state/
-/Library/Application Support/Steer/state/subscription-nodes/
-/Library/Application Support/Steer/geodata-seed/manifest.json
-/Library/Application Support/Steer/geodata-seed/rules/*.srs
-```
-
-`_run` 和 control 服务启动时，如果配置还是 schema 9，先用内部的 `_migrate` 把订阅节点移进 `state/subscription-nodes`。
-
-`_run` 只给 LaunchDaemon 用。它的 plist 设置了 `RunAtLoad`，所以开机或安装时总会被加载一次；如果 Saved 里 `enabled=false`，它会直接退出。因此 Steer 停用时，「系统」页可能显示这个后台服务已加载但没有在运行，这是正常的，不需要修复。判断安装是否完整只看程序、sing-box、三个 plist、配置文件、Geo 数据、control 和订阅两个后台服务以及 control socket。
-
-## 从 Release 安装
-
-稳定版和预发布版在 GitHub 的 `xcode-27` Apple Silicon 机器上用 Xcode 27.0 和 macOS 27 SDK 构建，产物是：
-
-```text
-steer-macos-arm64.dmg
-```
-
-DMG 里的 `Steer.app` 包含：图形界面、`steer-macos`、SagerNet 官方 sing-box、三个 LaunchDaemon 的 plist（运行、control、订阅定时）、完整的 Geo 数据、许可证和安装器。构建时会检查 SteerApp 的最低部署版本和 SDK，最后对内部程序和整个应用做 ad-hoc 签名。
-
-项目没有付费的 Apple 开发者账号，所以 DMG **没有公证**。ad-hoc 签名只能保证构建后文件没被改动，Gatekeeper 不会因此自动放行。安装步骤：
-
-1. 从 GitHub Release 下载 DMG，核对 `SHA256SUMS`。也可以运行 `gh attestation verify steer-macos-arm64.dmg -R gsh20040816/steer` 确认它来自本仓库的发布流程。
-2. 把 `Steer.app` 拖进「应用程序」，按 macOS 打开未认证开发者应用的步骤手动确认。
-3. 在「系统」页点「安装系统组件」，输入一次管理员密码。
-4. 之后保存、应用、启停和更新配置都不再需要密码。
-
-构件证明（attestation）只能证明文件来自对应 tag 的构建流程，不能代替 Developer ID 签名或公证，也不会改变 Gatekeeper 的判断。
-
-「系统」页不会因为程序文件存在就认为安装完整。任何必需文件、后台服务、配置、Geo 清单或 control socket 缺失，或者应用内附带的组件版本对不上，都会逐项列出并提供「修复」。修复只运行应用内固定的安装器，默认保留配置和状态，完成后会重新检查一遍。
-
-「卸载系统组件」只运行应用内固定的卸载器：先停掉三个后台服务，再删除程序、sing-box、plist、control socket、运行目录和 Geo 数据。默认保留 `/Library/Application Support/Steer/config`、`state` 和 `/Library/Logs/Steer`；要连这些一起删，需要在第二次确认里单独勾选。卸载器不接受路径或命令参数，重复运行也没问题。
-
-## 从源码安装（开发用）
-
-先装 sing-box，再装后台程序和 LaunchDaemon：
-
-```sh
-brew install sing-box
-sudo macos/scripts/install-launchdaemon.sh
-```
-
-这个开发用安装器会把 `command -v sing-box` 找到的 sing-box 复制到 root 所有的 `/usr/local/libexec/steer/sing-box`，并安装三个 LaunchDaemon。正式应用使用的是 `Contents/Resources/Installer` 里的固定文件，不依赖 PATH，也不会在用户电脑上编译。
-
-构建图形界面：
-
-```sh
-cd macos
-swift build --disable-sandbox --build-system native
-swift run --build-system native SteerApp
-```
-
-也可以直接用命令行：
-
-```sh
-sudo /usr/local/libexec/steer/steer-macos validate
-sudo /usr/local/libexec/steer/steer-macos apply
-sudo /usr/local/libexec/steer/steer-macos health
-sudo /usr/local/libexec/steer/steer-macos status
-```
+- **提示“Network Extension 隧道未连接”**：打开 macOS「系统设置 → VPN」确认 `Steer` 配置存在且处于启用状态；若为源码自行构建，请确认 Xcode 中两个 Target 均使用了含 `Packet Tunnel` 与 `App Groups` 能力的有效 Provisioning Profile。
+- **查看运行日志**：在应用「诊断」页按需加载日志，或直接查看 `~/Library/Group Containers/group.com.bovmelo.steer/Library/Application Support/Steer/run/logs/tunnel.log`。
 
 ## 不支持的功能
 
 - 按来源 MAC 匹配（`source_mac_address`）。
-- IPv6 内核直连（`direct_bypass`）。
-- Tor 节点的自定义程序路径、启动参数和数据目录。
+- Linux nftables IPv6 内核直连（`bypass` / `direct_bypass`）。
+- Tor 节点：扩展运行在 macOS App Sandbox 中无法启动外部 `tor` 进程，且内嵌静态核心不含 embedded Tor（自定义 `executable_path`、`extra_args`、`data_directory` 亦由平台校验直接拒绝）。
 - Linux 的 `auto_redirect`、nftables，以及 macOS 的 pf。
-- 独立的 SmartDNS 进程。
-- 识别应用自带的 DoH/DoQ 查询。
-
-Geo 规则可以正常使用。DMG 里附带的 `geodata-seed/` 就是这次发布流程下载的那一份；Geo 格式转换在 CI 里完成，用户电脑上不装 geoview，也不读 DAT 文件。
-
-目前的发布版没有 Developer ID 签名和公证。以后如果有了签名证书，可以直接加上签名和公证，不需要改动安装包内容、后台服务接口或配置格式。
+- 识别应用自身写死的 DoH/DoQ 加密 DNS 查询。

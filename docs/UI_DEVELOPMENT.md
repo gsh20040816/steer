@@ -52,7 +52,7 @@ Canonical Intent / Validate / Compiler
 
 - LuCI：`form.Map`、`GridSection`、UCI 待提交修改、LuCI 会话和 ACL。
 - Linux：只监听本机的网页、Bearer token、ETag、浏览器的无障碍支持。
-- macOS：`NavigationSplitView`、`Table`、`Form`、管理员授权、系统组件安装页。
+- macOS：`NavigationSplitView`、`Table`、`Form`、系统 Network Extension VPN 配置管理与旧版迁移页。
 - 字段怎么分页分组、列表密度、弹窗、拖拽、帮助文字由各平台自己决定。CSS、SF Symbols、LuCI 主题这些不需要统一。
 
 ## 普通页面显示什么
@@ -135,9 +135,9 @@ Canonical Intent / Validate / Compiler
 
 - macOS 不支持 `source_mac_address`，界面要说明原因，不能假装支持；
 - Canonical JSON 原文编辑只在 JSON 平台有；OpenWrt 只给只读预览，UCI 仍是唯一的配置；
-- 系统组件安装/升级只在 macOS 有；
-- macOS 接管物理网络服务的系统 DNS；进入 TUN 的流量按「53 端口劫持 → ICMP → 私网直连 → 嗅探 → 解析 → 用户规则」处理，网络服务变化由平台的 DNS 看护处理；
-- LuCI ACL、Linux token、macOS peer credential 是传输层的权限，不进共享配置；
+- 系统组件/VPN 配置状态页只在 macOS 有；
+- macOS 通过 `NEPacketTunnelProvider` 与 `NEDNSSettings` 接管流量和默认 DNS；进入 TUN 的流量按「53 端口劫持 → ICMP → 私网直连 → 嗅探 → 解析 → 用户规则」处理，默认物理网卡切换由 `NWPathMonitor` 跟踪；
+- LuCI ACL、Linux token、macOS App Group 容器隔离是平台层的权限边界，不进共享配置；
 - 日志来源和订阅调度是平台自己的实现，但用户看到的操作和结果要一致。
 
 后端没声明的操作不要显示。不能用的功能隐藏或禁用，并给出固定的原因，不要用一段说明文字假装功能已经实现。页面行为由 Node 和 Swift 测试验证，生成文件和 LuCI 菜单由一致性检查验证。

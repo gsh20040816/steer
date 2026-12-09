@@ -12,12 +12,14 @@ go/internal/{subscription,probe,capability}     订阅、测速、sing-box 能�
 go/internal/uispec                              三端界面共用的描述文件（构建时生成）
 go/internal/platform/openwrt                    OpenWrt 适配器
 go/internal/platform/linux                      Linux systemd 适配器
-go/internal/platform/macos                      macOS 适配器
+go/internal/platform/macos                      macOS NE 路由计划与平台校验适配器
+go/internal/necore                              macOS 内嵌 sing-box 核心与控制面
 go/cmd/steer-openwrt                            OpenWrt 命令行
 go/cmd/steer-linux                              Linux 命令行和网页界面
-go/cmd/steer-macos                              macOS 后台程序
+go/cmd/steer-ne                                 macOS C-archive 静态库入口
+go/cmd/steer-macos                              macOS 旧版命令行兼容入口
 go/cmd/steer-geodata-build                      CI 里生成 Geo 数据的工具
-macos/SteerApp                                  macOS 图形界面
+macos/{SteerApp,SteerTunnel,SteerShared}        macOS SwiftUI 界面、PacketTunnel 扩展与共享桥接
 linux                                           Linux 发布包里的示例配置和 systemd unit
 luci-app-steer                                  LuCI 界面、RPC、权限、翻译
 steer                                           OpenWrt 软件包
@@ -29,6 +31,8 @@ tests/integration                               在一次性 OpenWrt 虚拟机�
 Go 模块路径是 `github.com/gsh20040816/steer/go`。OpenWrt 软件包和命令都叫 `steer`。
 
 ## 本地检查
+
+> 注意：在 macOS 上运行 `swift test` 前必须先执行 `./macos/scripts/build-ne-core.sh` 生成 `libsteerne.a`；在 Linux 上运行 `go test -race ./...` 也会编译 `internal/necore` 中的无 tag 生命周期测试（首次拉取并编译 `sing-box` 模块耗时较长）。
 
 ```sh
 cd go
@@ -44,9 +48,11 @@ python3 tests/check-luci-i18n.py
 python3 tests/check-release-consistency.py
 python3 tests/check-ui-contract.py
 
+./macos/scripts/build-ne-core.sh
 cd macos
-swift test --disable-sandbox --build-system native
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --disable-sandbox
 cd ..
+STEER_UNSIGNED_BUILD=1 ./macos/scripts/build-ne-app.sh
 git diff --check
 ```
 
@@ -81,7 +87,7 @@ version validate apply health status probe subscription geo-catalog cleanup
 4. sing-box、nftables、iproute2 和 ca-certificates 由系统包管理器提供；geoview 只在 CI 生成 Geo 数据时用到。
 5. 打 `v*` tag 时，OpenWrt、Linux、macOS 的正式产物都从这个 tag 的源码重新构建，不复用其他 CI 运行的产物。
 
-macOS 用 launchd、utun 和管理员授权。SwiftUI 界面和 LuCI、Linux 网页地位相同，不要在里面重新实现规则、路由、DNS、订阅、校验或应用的逻辑。
+macOS 使用 `NEPacketTunnelProvider` App Extension（`SteerTunnel.appex`）、App Group（`group.com.bovmelo.steer`）与进程内静态链接的 `libsteerne.a`。SwiftUI 界面和 LuCI、Linux 网页地位相同，不要在 Swift 层重新实现规则、路由、DNS、订阅、校验或编译的逻辑。
 
 界面代码可以有平台自己的布局和控件绑定，但不能自己维护一份协议支持表或完整的校验逻辑。生成的界面描述文件必须来自 `internal/uispec`，`check-ui-contract.py` 会检查三端是否一致。
 

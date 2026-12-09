@@ -8,7 +8,7 @@ Steer 是一个透明代理的配置和管理工具，底层用 sing-box 转发�
 
 - **OpenWrt 25.12.5 x86/64**：提供 APK 软件源。
 - **Linux（systemd）**：提供 x86_64 和 aarch64 的通用 tar.zst 包。
-- **macOS（Apple Silicon）**：提供 DMG，内含 SwiftUI 图形界面。首次安装时输入一次管理员密码，之后保存和应用都不再需要密码。不需要 Apple 开发者账号。
+- **macOS（Apple Silicon，macOS 13+）**：`Steer.app` 内含 `NEPacketTunnelProvider` 扩展和静态链接的 `sing-box 1.14.4`，不再安装 root LaunchDaemon，默认不接管私网、链路本地与组播网段以避免影响热点认证和 AirDrop / Bonjour。**需要付费 Apple Developer 账号的签名和描述文件**：Release 的 DMG 只能在描述文件已登记的 Mac 上运行，其他用户需用自己的 Team 从源码构建。
 
 ## 功能
 
@@ -21,18 +21,18 @@ Steer 是一个透明代理的配置和管理工具，底层用 sing-box 转发�
 - **IPv6 内核直连（可选）**：如果能根据规则提前确定某个 IPv6 流量一定走直连，就直接交给内核处理，不经过 sing-box。确定不了的仍走完整的规则匹配。
 - **OpenWrt**：用 UCI 存配置、LuCI 做界面、procd 管服务。流量由 sing-box TUN 接管，源 MAC 规则用 sing-box 1.14 的原生能力实现，nftables 只额外加了一小段 DNS 转发规则。
 - **Linux**：配置存成 JSON 文件，流量由 sing-box TUN 接管；nftables 规则同时处理本机和虚拟机/Docker 的 DNS，并在 nftables 服务重启后自动恢复；自带一个只监听本机地址的网页管理界面。
-- **macOS**：图形界面直接编辑配置。保存和应用通过一个以 root 身份运行的后台服务完成，这个服务只接受本机管理员组用户的请求。流量由单独的 LaunchDaemon 和 sing-box TUN 处理。
+- **macOS**：SwiftUI 图形界面通过进程内静态链接的 `libsteerne.a` 与 App Group（`group.com.bovmelo.steer`）读写、校验配置和管理订阅；流量与系统默认 DNS 由内嵌 `SteerTunnel.appex`（`NEPacketTunnelProvider`）配合内嵌 `sing-box 1.14.4` 接管。热重载时外层 VPN 会话不断开；运行配置实际发生变化时会重建内嵌 `sing-box` 实例（现有活动连接会中断，启动失败时自动恢复上一运行实例）。
 - **三个界面风格统一**：LuCI、Linux 网页和 macOS 应用各自保留平台习惯，但字段、选项和「状态 / 配置 / 服务 / 高级」的页面结构都来自同一份自动生成的界面描述文件。
 - **Geo 数据**：CI 把 Loyalsoldier 的 GeoSite/GeoIP 转成 sing-box 的 SRS 格式，随安装包附带一份，离线也能启动。sing-box 每 24 小时会去 GitHub Pages 检查一次更新。
 
 ## 不做什么
 
-- 不在安装包里锁定 sing-box 版本。应用配置时，Steer 会让实际安装的 sing-box 检查生成的配置并读取它的编译选项，不兼容就直接报错，让你换一个合适的版本。
+- Linux 和 OpenWrt 安装包不锁定 sing-box 版本：应用配置时让系统实际安装的 sing-box 检查生成的配置并读取编译选项，不兼容直接报错；macOS 受 App Extension 沙盒限制无法执行外部进程，改为在编译期将固定版本 `sing-box 1.14.4` 静态链接进 `libsteerne.a`。
 - 引导 DNS（Bootstrap DNS）必须填 IP 地址，且固定直连。远程订阅和 Geo 数据里不能包含会在本机执行的操作。
 - 启用时，配置里必须恰好有一条直连路由和一条默认规则。
 - 三个测试网址都必须填写，且必须是 HTTPS，没有默认值。
-- 没有自动故障切换、配置历史、自动回滚、手动回滚命令，也不记录每个连接实际走了哪个出口。
-- 配置有错、sing-box 不支持或原生检查不通过，都会直接拒绝。已经切换到新配置后才出错的，保持出错时的状态，不会假装成功，也不会自动恢复旧配置。
+- 没有自动故障切换、多版本配置历史或手动回滚命令，也不持久化记录每个连接实际走了哪个出口。
+- 配置有错、sing-box 不支持或原生检查不通过，都会直接拒绝。OpenWrt/Linux 切换到新配置后才出错的保持出错状态；macOS 在扩展热重载时若新实例启动失败会自动恢复热重载前正在运行的实例（恢复亦失败则主动断开 VPN 以撤回系统路由，不黑洞流量）。
 
 ## 文档
 
@@ -73,7 +73,7 @@ steer subscription status
 
 GitHub Release 里有 `steer-linux-x86_64.tar.zst` 和 `steer-linux-aarch64.tar.zst`，包里带了一份 Geo 数据，但不包含 sing-box、geoview 或 DAT 数据库。本仓库不打 deb、rpm、Arch 等发行版的包；发行版维护者请从源码 tag 构建，并安装为 `/usr/bin/steer`。
 
-macOS 只提供 Apple Silicon 版的 `steer-macos-arm64.dmg`，用 Xcode 27.0 和 macOS 27 SDK 构建。应用里打包了后台程序、官方 sing-box（固定版本）、Geo 数据和安装器。目前只做了 ad-hoc 签名、没有公证，第一次打开时需要按 macOS 打开「未认证开发者」应用的步骤手动确认。DMG 和 `SHA256SUMS` 附有 GitHub 构件证明（attestation），但它不能代替 Developer ID 签名，也不能让 Gatekeeper 放行。
+macOS 提供 Apple Silicon 版的 `steer-macos-arm64.dmg`（详见 [`macos/README.md`](macos/README.md) 与 [`docs/MACOS.md`](docs/MACOS.md)）。`Steer.app` 内嵌 `SteerTunnel.appex`（`packet-tunnel-provider`）、静态链接的 `sing-box 1.14.4` 核心（含 WireGuard、QUIC、uTLS、gVisor、NaiveProxy/Cronet、Clash API）和离线 Geo SRS 规则集。由于 macOS 系统安全策略（Apple TN3134）要求 `.appex` 形态的 `packet-tunnel-provider` 携带受描述文件授权的 Entitlements：本地可通过 Xcode 登录付费 Apple Developer Team 直接构建运行；GitHub Release 在配置了 `Apple Development` 证书与描述文件 Secrets 时自动构建签名 DMG（供描述文件中已登记 UDID 的 Mac 使用；未配置 Secrets 时自动跳过 DMG 构建以免阻塞 OpenWrt/Linux 发版）。
 
 ## OpenWrt 软件源
 
@@ -92,4 +92,4 @@ apk add steer luci-app-steer luci-i18n-steer-zh-cn
 
 ## 许可证
 
-GPL-3.0-or-later。sing-box、Geo 数据等第三方组件遵循各自的许可证。Steer 不修改也不重新编译 sing-box，只是在 OpenWrt 软件源里转发官方构件，并重新签名。
+GPL-3.0-or-later。sing-box（GPL-3.0-or-later）、cronet-go（BSD-3-Clause）、Geo 数据等第三方组件遵循各自的许可证。Steer 不修改上游 sing-box 源码：OpenWrt 软件源直接重签并转发 SagerNet 官方 APK；macOS 从未修改的 `github.com/sagernet/sing-box` 模块源码编译静态库并随应用附带许可证文本。

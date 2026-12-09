@@ -129,42 +129,40 @@ steer-linux-<arch>/
 
 压缩包里没有 sing-box、geoview 或 DAT 文件。目标系统需要自己装好 systemd、合适版本的 sing-box、nftables、iproute2 和 ca-certificates。发行版维护者请从固定的源码 tag 构建 `./go/cmd/steer-linux`，安装为 `/usr/bin/steer`，并原样安装发布的 Geo 数据。
 
-## macOS DMG
+## macOS DMG（NEPacketTunnelProvider）
 
-GitHub Release 只提供 Apple Silicon 版：
+GitHub Release 提供 Apple Silicon 版：
 
 ```text
-steer-macos-arm64.dmg       # xcode-27 / arm64 / Xcode 27.0
+steer-macos-arm64.dmg       # xcode-27 / arm64
 ```
 
-Swift 界面不交叉编译。构建任务会编译 Swift 程序和同架构的 `steer-macos`，下载 SagerNet 官方 `sing-box 1.14.4` 的 macOS 压缩包，然后调用 `macos/scripts/build-app-bundle.sh` 组装。DMG 里的内容固定为：
+构建脚本 `macos/scripts/package-ne-dmg.sh` 首先调用 `build-ne-core.sh` 将 Go 核心、`sing-box 1.14.4` 与 `cronet-go`（NaiveProxy）合并编译为静态库 `libsteerne.a`，再由 `xcodebuild` 构建完整应用包并封装 DMG。DMG 内的 `Steer.app` 结构为：
 
 ```text
 Steer.app/
 └── Contents/
-    ├── MacOS/SteerApp
+    ├── MacOS/Steer
     ├── Info.plist
+    ├── embedded.provisionprofile          （配置 Apple 签名 Secrets 时嵌入）
+    ├── PlugIns/
+    │   └── SteerTunnel.appex/
+    │       └── Contents/
+    │           ├── MacOS/SteerTunnel
+    │           ├── Info.plist
+    │           └── embedded.provisionprofile
     └── Resources/
-        ├── Installer/
-        │   ├── steer-macos
-        │   ├── sing-box
-        │   ├── install-embedded-payload.sh
-        │   ├── uninstall-embedded-payload.sh
-        │   ├── com.steer.steer.plist
-        │   ├── com.steer.steer.control.plist
-        │   ├── com.steer.steer.subscription.plist
-        │   └── config.example.json
+        ├── AppIcon.icns / Assets.car
+        ├── payload/uninstall-embedded-payload.sh   （供旧版 LaunchDaemon 升级清理使用）
         ├── geodata-seed/{manifest.json,rules/...}
-        └── LICENSES/{Steer-GPL-3.0.txt,sing-box-GPL-3.0.txt}
+        └── LICENSES/{Steer-GPL-3.0.txt,sing-box-GPL-3.0.txt,cronet-go-BSD-3-Clause.txt}
 ```
 
-Swift 的测试、构建和查询输出路径都显式加上 `--build-system native`。原因是 Swift 6.4 默认的构建系统在当前工具链下，会把二进制里记录的 SDK 版本写成最低部署版本 13.0；原生构建系统能正确记录 SDK 27.0。打包脚本会检查 SteerApp 的最低部署版本是 13.0、SDK 是 27，防止这个问题回来。
+### 签名与分发约束（Apple TN3134）
 
-组装时 `Info.plist` 会写入真实版本号、build number（Actions 的 run number）、`CFBundleExecutable=SteerApp`、`CFBundleIdentifier=com.steer.steer` 和 `LSMinimumSystemVersion=13.0`。签名时先 ad-hoc 签内部程序，再签整个应用；安装和卸载脚本运行前用 `codesign --verify --deep --strict` 校验整个应用。
-
-项目没有 Developer ID，构建信息里写的是 `Notarization: none`。DMG 和应用都不能宣称已公证；第一次打开时需要手动确认，这是预期行为。
-
-应用内的安装器和卸载器只读取 `Resources/Installer` 里的文件，这些文件必须是普通文件（不能是符号链接）并且和 SHA 清单一致；不依赖 PATH，也不在用户电脑上编译。第一次安装时输入一次管理员密码，装好 root 所有的后台程序和 sing-box，以及三个 LaunchDaemon（运行、control、订阅定时）。日常的保存、应用、测试、订阅更新都通过 `/var/run/steer/control.sock` 交给 control 服务完成，它会核对调用者的身份，所以不需要再输入密码。修复和默认卸载都保留用户的配置、状态和日志；要删用户数据，需要单独再确认一次。
+- Network Extension 必须携带受 Provisioning Profile 授权的 `com.apple.developer.networking.networkextension`（`packet-tunnel-provider`）与 `com.apple.security.application-groups`（`group.com.bovmelo.steer`）Entitlements 才能被 macOS `nesessionmanager` 加载；无 Entitlements 的 ad-hoc 签名无法启动 VPN。
+- 在 `release.yml` 中：若仓库尚未配置 `APPLE_CERTIFICATE_P12_BASE64`、`APPLE_APP_PROVISION_PROFILE_BASE64`、`APPLE_TUNNEL_PROVISION_PROFILE_BASE64`，流水线会自动跳过 macOS DMG 构建并打印告警，使 OpenWrt 与 Linux 发版不受阻塞，同时杜绝发布无法激活 VPN 的 ad-hoc DMG；一旦配置了签名 Secrets，则以 `STEER_REQUIRE_APPLE_SIGNING=1` 严格校验证书与描述文件（本地无签名编译检查请使用 `ci.yml` 或 `STEER_UNSIGNED_BUILD=1 ./macos/scripts/build-ne-app.sh`）。
+- 根据 Apple TN3134，`.appex` 形态的 `packet-tunnel-provider` 使用 **`Apple Development`** 签名时可在 Provisioning Profile 已登记设备 UDID 的 Mac 上直接运行（不支持 `Developer ID Application` 直发 `.appex`，`package-ne-dmg.sh` 会显式拦截误传的 `Developer ID Application` 证书；Mac App Store `.pkg` 上架流未在此脚本实现）。各 Secret 配置方法详见 [`macos/README.md`](../macos/README.md)。
 
 DMG 和最终的 `SHA256SUMS` 附有 GitHub 构件证明，可以这样验证：
 

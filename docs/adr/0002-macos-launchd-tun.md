@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳。这是 macOS 唯一支持的流量处理方式。
+已被 [ADR 0004](0004-macos-ne-packet-tunnel.md) 取代（本分支 macOS 已迁移至 `NEPacketTunnelProvider` App Extension 与内嵌 `sing-box` 静态核心；保留本文档作为旧版 `<= 0.15.8` LaunchDaemon 方案的历史记录）。
 
 ## 背景
 

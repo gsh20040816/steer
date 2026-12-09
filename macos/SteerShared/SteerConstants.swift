@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+public enum SteerConstants {
+    public static let appBundleIdentifier = "com.bovmelo.steer"
+    public static let tunnelBundleIdentifier = "com.bovmelo.steer.packet-tunnel"
+    public static let appGroupIdentifier = "group.com.bovmelo.steer"
+    public static let vpnLocalizedDescription = "Steer"
+    public static let vpnServerAddress = "Steer Packet Tunnel"
+    public static let candidateOptionKey = "SteerCandidateGeneration"
+    public static let legacySupportDirectory = "/Library/Application Support/Steer"
+    public static let errorRevisionConflict = "REVISION_CONFLICT"
+    public static let errorTunnelFatal = "TUNNEL_FATAL"
+}
+
+public struct NEStoragePaths: Codable, Sendable, Equatable {
+    public let rootDirectory: String
+    public let configPath: String
+    public let stateDirectory: String
+    public let runDirectory: String
+    public let geoDataDirectory: String
+    public let logPath: String
+    public let legacySupportDirectory: String
+
+    enum CodingKeys: String, CodingKey {
+        case rootDirectory = "root_directory"
+        case configPath = "config_path"
+        case stateDirectory = "state_directory"
+        case runDirectory = "run_directory"
+        case geoDataDirectory = "geodata_directory"
+        case logPath = "log_path"
+        case legacySupportDirectory = "legacy_support_directory"
+    }
+
+    public static let shared = resolve()
+
+    public static func resolve(
+        overrideRoot: URL? = nil,
+        legacySupportDirectory: String? = nil
+    ) -> NEStoragePaths {
+        let fm = FileManager.default
+        let baseURL: URL
+        let defaultLegacyDir: String
+        if let overrideRoot {
+            baseURL = overrideRoot
+            defaultLegacyDir = ""
+        } else if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: SteerConstants.appGroupIdentifier) {
+            baseURL = groupURL.appendingPathComponent("Library/Application Support/Steer", isDirectory: true)
+            defaultLegacyDir = SteerConstants.legacySupportDirectory
+        } else {
+            baseURL = fm.temporaryDirectory.appendingPathComponent(SteerConstants.appBundleIdentifier, isDirectory: true)
+            defaultLegacyDir = ""
+        }
+
+        let runURL = baseURL.appendingPathComponent("run", isDirectory: true)
+        return NEStoragePaths(
+            rootDirectory: baseURL.path,
+            configPath: baseURL.appendingPathComponent("config/config.json", isDirectory: false).path,
+            stateDirectory: baseURL.appendingPathComponent("state", isDirectory: true).path,
+            runDirectory: runURL.path,
+            geoDataDirectory: baseURL.appendingPathComponent("geodata-seed", isDirectory: true).path,
+            logPath: runURL.appendingPathComponent("logs/tunnel.log", isDirectory: false).path,
+            legacySupportDirectory: legacySupportDirectory ?? defaultLegacyDir
+        )
+    }
+
+    /// Ensures the App Group directories exist and synchronizes bundled Geo SRS
+    /// seed data when the App or Extension bundle carries a newer manifest.
+    public func prepareContainerAndSeedGeoData(bundle: Bundle = .main) throws {
+        let fm = FileManager.default
+        for directory in [
+            (configPath as NSString).deletingLastPathComponent,
+            stateDirectory,
+            runDirectory,
+            (logPath as NSString).deletingLastPathComponent,
+        ] {
+            try fm.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        }
+
+        guard let bundledGeo = Self.locateBundledGeoSeed(in: bundle) else {
+            return
+        }
+        let bundledManifest = bundledGeo.appendingPathComponent("manifest.json")
+        let targetGeo = URL(fileURLWithPath: geoDataDirectory, isDirectory: true)
+        let targetManifest = targetGeo.appendingPathComponent("manifest.json")
+        if let existingData = try? Data(contentsOf: targetManifest),
+           let bundledData = try? Data(contentsOf: bundledManifest),
+           existingData == bundledData {
+            return
+        }
+
+        let stagingURL = URL(fileURLWithPath: rootDirectory, isDirectory: true)
+            .appendingPathComponent(".geodata-stage-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: stagingURL) }
+        try fm.copyItem(at: bundledGeo, to: stagingURL)
+        if fm.fileExists(atPath: targetGeo.path) {
+            _ = try fm.replaceItemAt(targetGeo, withItemAt: stagingURL)
+        } else {
+            try fm.moveItem(at: stagingURL, to: targetGeo)
+        }
+    }
+
+    private static func locateBundledGeoSeed(in bundle: Bundle) -> URL? {
+        if let direct = bundle.resourceURL?.appendingPathComponent("geodata-seed", isDirectory: true),
+           FileManager.default.fileExists(atPath: direct.appendingPathComponent("manifest.json").path) {
+            return direct
+        }
+        let hostResources = bundle.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Resources/geodata-seed", isDirectory: true)
+        if FileManager.default.fileExists(atPath: hostResources.appendingPathComponent("manifest.json").path) {
+            return hostResources
+        }
+        return nil
+    }
+}

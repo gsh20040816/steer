@@ -9,15 +9,49 @@ let package = Package(
         .executable(name: "SteerApp", targets: ["SteerApp"]),
     ],
     targets: [
+        .systemLibrary(
+            name: "CSteerNE",
+            path: "Build/SteerNECore"
+        ),
+        .target(
+            name: "SteerShared",
+            dependencies: ["CSteerNE"],
+            path: "SteerShared",
+            linkerSettings: [
+                .unsafeFlags(["-LBuild/SteerNECore", "-lsteerne"]),
+                .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("CFNetwork"),
+                .linkedFramework("CoreFoundation"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreServices"),
+                .linkedFramework("CoreText"),
+                .linkedFramework("CryptoTokenKit"),
+                .linkedFramework("Foundation"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("LocalAuthentication"),
+                .linkedFramework("Network"),
+                .linkedFramework("NetworkExtension"),
+                .linkedFramework("OpenDirectory"),
+                .linkedFramework("Security"),
+                .linkedFramework("SystemConfiguration"),
+                .linkedFramework("UniformTypeIdentifiers"),
+                .linkedLibrary("c++"),
+                .linkedLibrary("bsm"),
+                .linkedLibrary("pmenergy"),
+                .linkedLibrary("pmsample"),
+                .linkedLibrary("resolv"),
+            ]
+        ),
         .executableTarget(
             name: "SteerApp",
-            dependencies: [],
+            dependencies: ["SteerShared"],
             path: "SteerApp",
-            exclude: ["Info.plist"]
+            exclude: ["Info.plist", "SteerApp.entitlements"]
         ),
         .testTarget(
             name: "SteerAppTests",
-            dependencies: ["SteerApp"],
+            dependencies: ["SteerApp", "SteerShared"],
             path: "SteerAppTests"
         ),
     ]

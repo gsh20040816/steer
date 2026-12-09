@@ -1,0 +1,539 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		D53A84EBF6832371209EDCA0 /* SteerConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 783143203E3E9BE8C9881A3B /* SteerConstants.swift */; };
+		51D09E4B82A964C51801537B /* SteerConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 783143203E3E9BE8C9881A3B /* SteerConstants.swift */; };
+		858D70C898035CCC42612542 /* SteerNECoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCC4624539F945A3072DF27D /* SteerNECoreBridge.swift */; };
+		02CBC7513C6B8D3C5C5C4A73 /* SteerNECoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCC4624539F945A3072DF27D /* SteerNECoreBridge.swift */; };
+		37C975D1FECF297F0E7E98D6 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DDDEE2E15DA039F432E04EB /* AppState.swift */; };
+		400C7603D01A80CCD10C776B /* ConfigurationFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ACCE0F2A09B9260EACAB788 /* ConfigurationFormView.swift */; };
+		F173AF1AE3026CA4F6ACD0E9 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4375B5AC7C702CD3EC097B1 /* ContentView.swift */; };
+		0EE52B05703A12258D4C8A97 /* DraftEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27D031CC94A3EECB405023FE /* DraftEditors.swift */; };
+		6D672F5DFF42B3D42626764F /* GeneratedUISpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BEBDA4CC708E09B32AD123 /* GeneratedUISpec.swift */; };
+		490C010A24FB305B14DCA49C /* NEBackendClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1123EA8DC6DA4445F9C75C65 /* NEBackendClient.swift */; };
+		9B55F970876A4D92D8C60865 /* SteerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEFD27544C50E64AD6FAE62D /* SteerApp.swift */; };
+		3D416094511EC8C24762F3BC /* TelemetryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 706F170BD19FCF96483A7C14 /* TelemetryViews.swift */; };
+		23CD70454C43FF5A38124543 /* UISpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E4212CFB88F7392C3041F8B /* UISpec.swift */; };
+		288F395EA91143C33260C32B /* WireGuardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF33ACEB5121D64C88C09478 /* WireGuardView.swift */; };
+		8974EF609ED4D4B03DE5B6F6 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7F7FA8CDAE3303A9C995B7C /* PacketTunnelProvider.swift */; };
+		DCA66D86EC07CEEE7726F868 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 41FBEB48BF1C9754251AABA6 /* Assets.xcassets */; };
+		9C6A640073528B3CF384E60F /* uninstall-embedded-payload.sh in Resources */ = {isa = PBXBuildFile; fileRef = 7A9C0DA1F02977B5FE121219 /* uninstall-embedded-payload.sh */; };
+		7118FC2439917506A87CDC28 /* SteerTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		8AE09F0FC2858AE5CF8A8C16 /* libsteerne.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1636D9DE455490A9C920A756 /* libsteerne.a */; };
+		16819A51855F9BA0E3DD50EA /* libsteerne.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1636D9DE455490A9C920A756 /* libsteerne.a */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		420B803EE7973996DBC8E0E6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2245FE0BDB33203A21127068 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 77D651F1C4F9B0629B716E23;
+			remoteInfo = SteerTunnel;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F720E546E4FAC56679559DF6 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				7118FC2439917506A87CDC28 /* SteerTunnel.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		783143203E3E9BE8C9881A3B /* SteerConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteerConstants.swift; sourceTree = "<group>"; };
+		FCC4624539F945A3072DF27D /* SteerNECoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteerNECoreBridge.swift; sourceTree = "<group>"; };
+		2DDDEE2E15DA039F432E04EB /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		9ACCE0F2A09B9260EACAB788 /* ConfigurationFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationFormView.swift; sourceTree = "<group>"; };
+		B4375B5AC7C702CD3EC097B1 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		27D031CC94A3EECB405023FE /* DraftEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftEditors.swift; sourceTree = "<group>"; };
+		02BEBDA4CC708E09B32AD123 /* GeneratedUISpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedUISpec.swift; sourceTree = "<group>"; };
+		1123EA8DC6DA4445F9C75C65 /* NEBackendClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NEBackendClient.swift; sourceTree = "<group>"; };
+		AEFD27544C50E64AD6FAE62D /* SteerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteerApp.swift; sourceTree = "<group>"; };
+		706F170BD19FCF96483A7C14 /* TelemetryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryViews.swift; sourceTree = "<group>"; };
+		6E4212CFB88F7392C3041F8B /* UISpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UISpec.swift; sourceTree = "<group>"; };
+		AF33ACEB5121D64C88C09478 /* WireGuardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WireGuardView.swift; sourceTree = "<group>"; };
+		C7F7FA8CDAE3303A9C995B7C /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
+		07271C86715C32B6FD189B21 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		640F2E6251C3343BCACBC777 /* SteerApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SteerApp.entitlements; sourceTree = "<group>"; };
+		41FBEB48BF1C9754251AABA6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		7A9C0DA1F02977B5FE121219 /* uninstall-embedded-payload.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "uninstall-embedded-payload.sh"; path = "scripts/uninstall-embedded-payload.sh"; sourceTree = "<group>"; };
+		5488DDB609FD25F8A0FC8109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		54E154EBF7C5EF1036A1E538 /* SteerTunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SteerTunnel.entitlements; sourceTree = "<group>"; };
+		1636D9DE455490A9C920A756 /* libsteerne.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libsteerne.a; path = Build/SteerNECore/libsteerne.a; sourceTree = "<group>"; };
+		A0B46D46F0E4C3EC56D924DF /* Steer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Steer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SteerTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E0C0212DCDE16626E59CCFC5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8AE09F0FC2858AE5CF8A8C16,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8DA6DFA2C5BCC1F3168FAF50 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				16819A51855F9BA0E3DD50EA,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		50EF78E9B78B43117495EF85 = {
+			isa = PBXGroup;
+			children = (
+				5A8974D907784104FBEC92E5 /* SteerShared */,
+				3A694281664AC6BCD65C8877 /* SteerApp */,
+				30A11713688D7FC0FF0A8108 /* SteerTunnel */,
+				7A9C0DA1F02977B5FE121219 /* uninstall-embedded-payload.sh */,
+				DE6EF7EEE5F6241FEA5698B4 /* Frameworks */,
+				BDC1C5D0F7033D726385BBD9 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5A8974D907784104FBEC92E5 /* SteerShared */ = {
+			isa = PBXGroup;
+			children = (
+				783143203E3E9BE8C9881A3B,
+				FCC4624539F945A3072DF27D,
+			);
+			path = SteerShared;
+			sourceTree = "<group>";
+		};
+		3A694281664AC6BCD65C8877 /* SteerApp */ = {
+			isa = PBXGroup;
+			children = (
+				2DDDEE2E15DA039F432E04EB,
+				9ACCE0F2A09B9260EACAB788,
+				B4375B5AC7C702CD3EC097B1,
+				27D031CC94A3EECB405023FE,
+				02BEBDA4CC708E09B32AD123,
+				1123EA8DC6DA4445F9C75C65,
+				AEFD27544C50E64AD6FAE62D,
+				706F170BD19FCF96483A7C14,
+				6E4212CFB88F7392C3041F8B,
+				AF33ACEB5121D64C88C09478,
+				07271C86715C32B6FD189B21,
+				640F2E6251C3343BCACBC777,
+				41FBEB48BF1C9754251AABA6,
+			);
+			path = SteerApp;
+			sourceTree = "<group>";
+		};
+		30A11713688D7FC0FF0A8108 /* SteerTunnel */ = {
+			isa = PBXGroup;
+			children = (
+				C7F7FA8CDAE3303A9C995B7C,
+				5488DDB609FD25F8A0FC8109,
+				54E154EBF7C5EF1036A1E538,
+			);
+			path = SteerTunnel;
+			sourceTree = "<group>";
+		};
+		DE6EF7EEE5F6241FEA5698B4 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				1636D9DE455490A9C920A756 /* libsteerne.a */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		BDC1C5D0F7033D726385BBD9 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A0B46D46F0E4C3EC56D924DF /* Steer.app */,
+				3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0C47D6610D81A8BFCCF9BF94 /* Steer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 65E3B205BA5F1312AC94317D /* Build configuration list for PBXNativeTarget "Steer" */;
+			buildPhases = (
+				87D3B110ED829ACCCAC9C906 /* Sources */,
+				E0C0212DCDE16626E59CCFC5 /* Frameworks */,
+				AD8DD1A2044A0C633CA560FA /* Resources */,
+				F720E546E4FAC56679559DF6 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				548EAC648E1A2987BB6E3364 /* PBXTargetDependency */,
+			);
+			name = Steer;
+			productName = Steer;
+			productReference = A0B46D46F0E4C3EC56D924DF /* Steer.app */;
+			productType = "com.apple.product-type.application";
+		};
+		77D651F1C4F9B0629B716E23 /* SteerTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A354BA3E9A9933406EDF9CC0 /* Build configuration list for PBXNativeTarget "SteerTunnel" */;
+			buildPhases = (
+				7FD88151737D6E1EA66204EF /* Ensure libsteerne.a */,
+				DCBD2043250F9208B279AC5B /* Sources */,
+				8DA6DFA2C5BCC1F3168FAF50 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SteerTunnel;
+			productName = SteerTunnel;
+			productReference = 3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2245FE0BDB33203A21127068 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					0C47D6610D81A8BFCCF9BF94 = {
+						DevelopmentTeam = LAZVVSZ5H6;
+						ProvisioningStyle = Automatic;
+					};
+					77D651F1C4F9B0629B716E23 = {
+						DevelopmentTeam = LAZVVSZ5H6;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 2FEC979FC7F852B1F1A312BA /* Build configuration list for PBXProject "Steer" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_Hans;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh_Hans,
+				Base,
+			);
+			mainGroup = 50EF78E9B78B43117495EF85;
+			productRefGroup = BDC1C5D0F7033D726385BBD9 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0C47D6610D81A8BFCCF9BF94 /* Steer */,
+				77D651F1C4F9B0629B716E23 /* SteerTunnel */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AD8DD1A2044A0C633CA560FA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DCA66D86EC07CEEE7726F868,
+				9C6A640073528B3CF384E60F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		7FD88151737D6E1EA66204EF /* Ensure libsteerne.a */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Ensure libsteerne.a";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nSTEER_VERSION=\"${STEER_VERSION:-$MARKETING_VERSION}\" \"$SRCROOT/scripts/build-ne-core.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		87D3B110ED829ACCCAC9C906 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D53A84EBF6832371209EDCA0,
+				858D70C898035CCC42612542,
+				37C975D1FECF297F0E7E98D6,
+				400C7603D01A80CCD10C776B,
+				F173AF1AE3026CA4F6ACD0E9,
+				0EE52B05703A12258D4C8A97,
+				6D672F5DFF42B3D42626764F,
+				490C010A24FB305B14DCA49C,
+				9B55F970876A4D92D8C60865,
+				3D416094511EC8C24762F3BC,
+				23CD70454C43FF5A38124543,
+				288F395EA91143C33260C32B,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DCBD2043250F9208B279AC5B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				51D09E4B82A964C51801537B,
+				02CBC7513C6B8D3C5C5C4A73,
+				8974EF609ED4D4B03DE5B6F6,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		548EAC648E1A2987BB6E3364 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 77D651F1C4F9B0629B716E23 /* SteerTunnel */;
+			targetProxy = 420B803EE7973996DBC8E0E6 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		ADE2D27B33AAE2443AF4E7BD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = LAZVVSZ5H6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Build/SteerNECore",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.15.8;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+					"-lbsm",
+					"-lpmenergy",
+					"-lpmsample",
+					"-lresolv",
+					"-framework",
+					"AppKit",
+					"-framework",
+					"ApplicationServices",
+					"-framework",
+					"CFNetwork",
+					"-framework",
+					"CoreFoundation",
+					"-framework",
+					"CoreGraphics",
+					"-framework",
+					"CoreServices",
+					"-framework",
+					"CoreText",
+					"-framework",
+					"CryptoTokenKit",
+					"-framework",
+					"Foundation",
+					"-framework",
+					"IOKit",
+					"-framework",
+					"LocalAuthentication",
+					"-framework",
+					"Network",
+					"-framework",
+					"NetworkExtension",
+					"-framework",
+					"OpenDirectory",
+					"-framework",
+					"Security",
+					"-framework",
+					"SystemConfiguration",
+					"-framework",
+					"UniformTypeIdentifiers",
+				);
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Build/SteerNECore";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		21CF17F2C1DF6BE954910DC8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = LAZVVSZ5H6;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LIBRARY_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Build/SteerNECore",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.15.8;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lc++",
+					"-lbsm",
+					"-lpmenergy",
+					"-lpmsample",
+					"-lresolv",
+					"-framework",
+					"AppKit",
+					"-framework",
+					"ApplicationServices",
+					"-framework",
+					"CFNetwork",
+					"-framework",
+					"CoreFoundation",
+					"-framework",
+					"CoreGraphics",
+					"-framework",
+					"CoreServices",
+					"-framework",
+					"CoreText",
+					"-framework",
+					"CryptoTokenKit",
+					"-framework",
+					"Foundation",
+					"-framework",
+					"IOKit",
+					"-framework",
+					"LocalAuthentication",
+					"-framework",
+					"Network",
+					"-framework",
+					"NetworkExtension",
+					"-framework",
+					"OpenDirectory",
+					"-framework",
+					"Security",
+					"-framework",
+					"SystemConfiguration",
+					"-framework",
+					"UniformTypeIdentifiers",
+				);
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Build/SteerNECore";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		BCDDAA12772034CFC83D2262 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SteerApp/SteerApp.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = SteerApp/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bovmelo.steer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		DC8AAA8AA0F6E93A8D04F25E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SteerApp/SteerApp.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = SteerApp/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bovmelo.steer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		6036338C69589EF82C15DCFE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SteerTunnel/SteerTunnel.entitlements;
+				INFOPLIST_FILE = SteerTunnel/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.bovmelo.steer.packet-tunnel";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		94D76F68D8323DE5776A21F5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SteerTunnel/SteerTunnel.entitlements;
+				INFOPLIST_FILE = SteerTunnel/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.bovmelo.steer.packet-tunnel";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2FEC979FC7F852B1F1A312BA /* Build configuration list for PBXProject "Steer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				ADE2D27B33AAE2443AF4E7BD /* Debug */,
+				21CF17F2C1DF6BE954910DC8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		65E3B205BA5F1312AC94317D /* Build configuration list for PBXNativeTarget "Steer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BCDDAA12772034CFC83D2262 /* Debug */,
+				DC8AAA8AA0F6E93A8D04F25E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A354BA3E9A9933406EDF9CC0 /* Build configuration list for PBXNativeTarget "SteerTunnel" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6036338C69589EF82C15DCFE /* Debug */,
+				94D76F68D8323DE5776A21F5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2245FE0BDB33203A21127068 /* Project object */;
+}

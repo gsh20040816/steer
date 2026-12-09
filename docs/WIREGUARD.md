@@ -1,6 +1,6 @@
 # WireGuard（macOS）
 
-从 0.11.1 起，macOS 版 Steer 可以直接用 sing-box 的 WireGuard endpoint 建立双向隧道，不需要官方 WireGuard App，也不需要 Network Extension。目前只有 macOS 支持完整的隧道管理和 Endpoint 地址刷新；Linux 和 OpenWrt 遇到启用的隧道会直接报「平台不支持」。
+macOS 版 Steer 从 0.11.1 起支持直接用 sing-box 的用户态 WireGuard endpoint 建立双向连接（无需安装官方 WireGuard App）；本分支起运行在 `NEPacketTunnelProvider` 隧道扩展进程内，复用同一块系统 `utun` 网卡。目前只有 macOS 支持完整的隧道管理和 Endpoint 地址刷新；Linux 和 OpenWrt 遇到启用的隧道会直接报「平台不支持」。
 
 ## 使用
 
@@ -35,11 +35,11 @@
 
 Endpoint 可以写域名。每条隧道可以选择跟随引导 DNS，或者优先 IPv4/IPv6、只用 IPv4/IPv6。Endpoint 域名固定用引导 DNS 解析，不会用必须经过隧道才能访问的 DNS，所以引导 DNS 要在隧道没连上时也能用。
 
-- macOS 的看护进程启动约 10 秒后检查一次，之后每 60 秒检查一次 Endpoint 地址。查询走 Steer 的 DNS 入口，并且不使用 DNS 缓存。
+- `SteerTunnel.appex` 启动约 10 秒后检查一次，之后每 60 秒直接通过引导 DNS（不使用缓存）检查一次 Endpoint 域名地址。
 - 如果 DNS 返回的地址里还包含当前在用的地址，就继续用，避免多地址的顺序变化导致反复重连。解析失败时保留原地址，下一轮再试。
-- 解析出的地址写在单独的运行配置里，用户配置和生成的配置里仍然是域名。
-- 地址变化时通过 SIGHUP 让 sing-box 重新加载。**这会重建核心，现有连接可能会断。** 第一次启动没有缓存时，固定下解析地址也可能触发一次重载。
-- 最近一次的地址会缓存下来供下次启动使用，启动后再重新查 DNS。缓存的地址不代表握手成功过。
+- 解析出的地址写在 App Group `run/wireguard-endpoints.json` 缓存里，用户配置和生成的配置里仍然是域名。
+- 地址变化时，外层 VPN `utun` 会话不断开，扩展进程内会重建内嵌 `sing-box` 实例（**重建核心会使现有活动连接中断**；首次启动尚无地址缓存时，启动约 10 秒后固定解析地址也会触发一次核心重建。仅在新实例启动成功后才提交地址缓存；若启动失败则自动恢复原实例并在下一轮重试）。
+- 最近一次成功的地址会缓存下来供下次启动使用，启动后再重新查 DNS。缓存的地址不代表握手成功过。
 
 WireGuard 页显示的是 Endpoint 的解析结果和错误，不代表握手成功或服务可用。目前没有单个 Peer 的无中断更新、握手统计，也不会在探测失败后自动换用其他地址。
 
@@ -64,5 +64,3 @@ WireGuard 不改变现有的系统 DNS 接管方式，也不保证：透明处�
 cd go
 STEER_WG_SING_BOX=/absolute/path/to/sing-box go test ./internal/wireguard -run TestNativeWireGuardRemoteAccess -count=1 -v
 ```
-
-macOS DMG 发布前也会跑这个测试。

@@ -1970,7 +1970,7 @@ final class AppModel: ObservableObject {
     private var terminationReply: ((Bool) -> Void)?
 
     init(backend: BackendClient? = nil) {
-        self.backend = backend ?? HelperBackendClient()
+        self.backend = backend ?? NEBackendClient()
     }
 
     var draftEnabled: Bool {

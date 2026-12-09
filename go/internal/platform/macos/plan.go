@@ -31,9 +31,11 @@ var routeExcludeIPv6 = []string{
 }
 
 type Plan struct {
-	WireGuardRoutes []string  `json:"wireguard_routes,omitempty"`
-	SchemaVersion   int       `json:"schema_version"`
-	Resources       Resources `json:"resources"`
+	WireGuardRoutes      []string  `json:"wireguard_routes,omitempty"`
+	WireGuardDefaultIPv4 bool      `json:"wireguard_default_ipv4,omitempty"`
+	WireGuardDefaultIPv6 bool      `json:"wireguard_default_ipv6,omitempty"`
+	SchemaVersion        int       `json:"schema_version"`
+	Resources            Resources `json:"resources"`
 }
 
 type Resources struct {
@@ -42,20 +44,34 @@ type Resources struct {
 
 func NewPlan(intent model.Intent) Plan {
 	var prefixes []string
+	var defaultV4, defaultV6 bool
 	seen := map[string]bool{}
 	for _, t := range intent.WireGuardTunnels {
 		if t.Enabled {
 			for _, p := range t.AllowedPrefixes() {
-				if p != "0.0.0.0/0" && p != "::/0" && !seen[p] {
-					prefixes = append(prefixes, p)
-					seen[p] = true
+				switch p {
+				case "0.0.0.0/0":
+					defaultV4 = true
+				case "::/0":
+					defaultV6 = true
+				default:
+					if !seen[p] {
+						prefixes = append(prefixes, p)
+						seen[p] = true
+					}
 				}
 			}
 		}
 	}
-	return Plan{WireGuardRoutes: prefixes, SchemaVersion: 3, Resources: Resources{
-		TunAddresses: []string{"198.18.0.1/30", "fdfe:dcba:9876::1/126"},
-	}}
+	return Plan{
+		WireGuardRoutes:      prefixes,
+		WireGuardDefaultIPv4: defaultV4,
+		WireGuardDefaultIPv6: defaultV6,
+		SchemaVersion:        3,
+		Resources: Resources{
+			TunAddresses: []string{"198.18.0.1/30", "fdfe:dcba:9876::1/126"},
+		},
+	}
 }
 
 // CompilerTarget is the supported no-Apple-Developer runtime path. sing-box

@@ -40,6 +40,7 @@ same(
     (".github/workflows/ci.yml", r"^\s*SING_BOX_VERSION: (\S+)"),
     (".github/workflows/geodata.yml", r"^\s*SING_BOX_VERSION: (\S+)"),
     (".github/workflows/release.yml", r"^\s*SING_BOX_VERSION: (\S+)"),
+    ("go/go.mod", r"^\s*github\.com/sagernet/sing-box\s+v(\S+)"),
 )
 same(
     "geoview commit",
@@ -48,9 +49,13 @@ same(
 )
 
 same(
-    "OpenWrt package version",
+    "Steer version",
     ("steer/Makefile", r"^PKG_VERSION:=(\S+)"),
     ("luci-app-steer/Makefile", r"^PKG_VERSION:=(\S+)"),
+    ("go/internal/necore/types.go", r'^var SteerVersion\s*=\s*"([^"]+)"'),
+    ("macos/scripts/build-ne-core.sh", r'MARKETING_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("macos/scripts/package-ne-dmg.sh", r'STEER_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("macos/scripts/generate-xcodeproj.py", r'^DEFAULT_VERSION\s*=\s*"([^"]+)"'),
 )
 same(
     "OpenWrt package release",

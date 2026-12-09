@@ -25,7 +25,11 @@ import (
 type TestReport = probe.Report
 
 func ProbeOverview(ctx context.Context, configPath, stateDirectory, runDirectory, kind string, client *http.Client) (TestReport, error) {
-	value, err := readProbeIntent(configPath, stateDirectory)
+	return ProbeOverviewWithGeoData(ctx, configPath, stateDirectory, runDirectory, DefaultGeoDataDirectory, kind, client)
+}
+
+func ProbeOverviewWithGeoData(ctx context.Context, configPath, stateDirectory, runDirectory, geoDataDirectory, kind string, client *http.Client) (TestReport, error) {
+	value, err := readProbeIntentWithGeoData(configPath, stateDirectory, geoDataDirectory)
 	if err != nil {
 		return TestReport{}, fmt.Errorf("load saved macOS configuration for probe: %w", err)
 	}
@@ -200,11 +204,15 @@ func waitTemporaryProbeReady(ctx context.Context, port int) error {
 }
 
 func readProbeIntent(configPath, stateDirectory string) (model.Intent, error) {
+	return readProbeIntentWithGeoData(configPath, stateDirectory, DefaultGeoDataDirectory)
+}
+
+func readProbeIntentWithGeoData(configPath, stateDirectory, geoDataDirectory string) (model.Intent, error) {
 	value, _, err := SavedStore(configPath, stateDirectory).LoadSaved()
 	if err != nil {
 		return model.Intent{}, err
 	}
-	validation := Validate(value)
+	validation := ValidateWithGeoDataDirectory(value, geoDataDirectory)
 	if !validation.OK {
 		return model.Intent{}, ValidationError{Validation: validation}
 	}
