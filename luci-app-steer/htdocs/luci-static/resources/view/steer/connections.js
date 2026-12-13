@@ -73,6 +73,10 @@ return view.extend({
 			const label = lp.name || _('Unnamed');
 			tagNames['steer-local-' + lp['.name']] = label;
 		});
+		(uci.sections('steer', 'rule_set') || []).forEach((rs) => {
+			const label = rs.name || _('Unnamed');
+			tagNames['steer-ruleset-' + rs['.name']] = label;
+		});
 		(uci.sections('steer', 'dns_profile') || []).forEach((d) => {
 			dnsNames[d['.name']] = d.name || _('Unnamed');
 		});
@@ -101,7 +105,7 @@ return view.extend({
 			if (member) return nodeNames[member[2]] || member[2];
 			const udp = /^steer-route-(.+)-udp$/.exec(t);
 			if (udp) return `${routeNames[udp[1]] || udp[1]} (UDP)`;
-			return t.replace(/^steer-(?:route|node|wg|local|dns)-/, '');
+			return t.replace(/^steer-(?:route|node|wg|local|dns|ruleset)-/, '');
 		};
 		const prettyChain = (chains) => (chains || []).map(prettyTag).join(' → ');
 		const prettyRule = (rule, payload) => {
@@ -111,7 +115,7 @@ return view.extend({
 			if (s === 'final') return _('Default rule');
 			s = s.replace(/rule_set=/g, '');
 			s = s.replace(/steer-geosite-/g, 'geosite:').replace(/steer-geoip-/g, 'geoip:');
-			s = s.replace(/\bsteer-(?:route|node|wg|local|dns)-[A-Za-z0-9_.-]+/g, (m) => prettyTag(m));
+			s = s.replace(/\bsteer-(?:route|node|wg|local|dns|ruleset)-[A-Za-z0-9_.-]+/g, (m) => prettyTag(m));
 			return s || '—';
 		};
 

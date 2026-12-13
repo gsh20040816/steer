@@ -127,6 +127,12 @@ func diffIntents(oldVal, newVal model.Intent) []DiffChange {
 		diffWireGuard, false,
 	)...)
 	changes = append(changes, diffCollection(
+		"rule_sets", oldVal.RuleSets, newVal.RuleSets,
+		func(rs model.RuleSet) string { return rs.ID },
+		func(rs model.RuleSet) string { return firstNonEmpty(rs.Name, rs.ID) },
+		diffRuleSet, false,
+	)...)
+	changes = append(changes, diffCollection(
 		"rules", oldVal.Rules, newVal.Rules,
 		func(r model.Rule) string { return r.ID },
 		func(r model.Rule) string { return firstNonEmpty(r.Name, r.ID) },
@@ -286,6 +292,9 @@ func diffSubscription(a, b model.Subscription) []string {
 	if a.URL != b.URL {
 		fields = append(fields, "url")
 	}
+	if a.Mode != b.Mode {
+		fields = append(fields, "mode")
+	}
 	if a.UpdateInterval != b.UpdateInterval {
 		fields = append(fields, "update_interval")
 	}
@@ -306,7 +315,7 @@ func diffRoute(a, b model.Route) []string {
 	if a.Tunnel != b.Tunnel {
 		fields = append(fields, "tunnel")
 	}
-	if !slices.Equal(a.PrimaryNodes(), b.PrimaryNodes()) {
+	if !slices.Equal(a.PrimaryNodes(), b.PrimaryNodes()) || a.Selection != b.Selection {
 		fields = append(fields, "nodes")
 	}
 	if !slices.Equal(a.UDPNodePool(), b.UDPNodePool()) {
@@ -387,6 +396,29 @@ func diffWireGuard(a, b model.WireGuardTunnel) []string {
 	return fields
 }
 
+func diffRuleSet(a, b model.RuleSet) []string {
+	var fields []string
+	if a.Enabled != b.Enabled {
+		fields = append(fields, "enabled")
+	}
+	if a.Name != b.Name {
+		fields = append(fields, "name")
+	}
+	if a.Format != b.Format {
+		fields = append(fields, "format")
+	}
+	if a.URL != b.URL {
+		fields = append(fields, "url")
+	}
+	if a.Detour != b.Detour {
+		fields = append(fields, "detour")
+	}
+	if a.UpdateInterval != b.UpdateInterval {
+		fields = append(fields, "update_interval")
+	}
+	return fields
+}
+
 func diffRule(a, b model.Rule) []string {
 	var fields []string
 	if a.Enabled != b.Enabled {
@@ -403,6 +435,7 @@ func diffRule(a, b model.Rule) []string {
 	}
 	if a.AllowedIPs != b.AllowedIPs ||
 		!slices.Equal(a.Inbound, b.Inbound) ||
+		!slices.Equal(a.RuleSet, b.RuleSet) ||
 		!slices.Equal(a.DomainMatch, b.DomainMatch) ||
 		!slices.Equal(a.IPMatch, b.IPMatch) ||
 		!slices.Equal(a.SourceIPCIDR, b.SourceIPCIDR) ||

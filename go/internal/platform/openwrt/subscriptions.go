@@ -2,7 +2,9 @@
 package openwrt
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -31,13 +33,15 @@ func LoadConfig(configPath string) (model.Intent, error) {
 	return DecodeBytes(config)
 }
 
-// LoadSaved returns the complete Saved Intent: the UCI configuration plus the
-// stored nodes of every configured subscription.
+// LoadSaved returns the complete Saved Intent: the UCI configuration (with any
+// orphaned policy-subscription objects pruned) plus the stored nodes of every
+// configured subscription.
 func LoadSaved(configPath, nodeDirectory string) (model.Intent, error) {
 	config, err := LoadConfig(configPath)
 	if err != nil {
 		return model.Intent{}, err
 	}
+	config, _ = subscription.PruneOrphanPolicyObjects(config)
 	return subscription.Attach(config, subscription.NodeStore{Directory: nodeDirectory})
 }
 
@@ -50,13 +54,46 @@ func ReadSubscriptionStatus(configPath, stateDirectory, nodeDirectory string) ([
 }
 
 // UpdateConfiguredSubscriptions writes only the node store and the status
-// snapshots. UCI is never changed, so a refresh triggers no procd reload.
+// snapshots for node-only subscriptions (leaving UCI untouched). For
+// mode=="policy" subscriptions, synced policy sections are atomically written
+// to UCI after validation succeeds.
 func UpdateConfiguredSubscriptions(ctx context.Context, client *http.Client, configPath, stateDirectory, nodeDirectory, id string) ([]SubscriptionSnapshot, error) {
+	return UpdateConfiguredSubscriptionsWithGeoData(ctx, client, configPath, stateDirectory, nodeDirectory, "", id)
+}
+
+func UpdateConfiguredSubscriptionsWithGeoData(ctx context.Context, client *http.Client, configPath, stateDirectory, nodeDirectory, geoDataDirectory, id string) ([]SubscriptionSnapshot, error) {
+	initialContent, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("read UCI configuration: %w", err)
+	}
 	saved, err := LoadSaved(configPath, nodeDirectory)
 	if err != nil {
 		return nil, err
 	}
-	return subscription.Update(ctx, client, saved, subscription.NodeStore{Directory: nodeDirectory}, stateDirectory, id, Validate)
+	validateFn := Validate
+	if strings.TrimSpace(geoDataDirectory) != "" {
+		validateFn = func(v model.Intent) model.Validation {
+			return ValidateWithGeoDataDirectory(v, geoDataDirectory)
+		}
+	}
+	return subscription.UpdateWithOptions(ctx, client, saved, subscription.NodeStore{Directory: nodeDirectory}, stateDirectory, id, validateFn, subscription.UpdateOptions{
+		AllowWireGuard: false,
+		AvailableGeo:   subscription.AvailableGeoFromDirectory(geoDataDirectory),
+		SaveConfig: func(cfg model.Intent) error {
+			currentContent, readErr := os.ReadFile(configPath)
+			if readErr != nil {
+				return fmt.Errorf("read UCI configuration: %w", readErr)
+			}
+			if !bytes.Equal(currentContent, initialContent) {
+				return errors.New("UCI configuration changed concurrently during subscription refresh")
+			}
+			encoded, encErr := EncodeUCI(cfg)
+			if encErr != nil {
+				return encErr
+			}
+			return atomicWrite(configPath, encoded)
+		},
+	})
 }
 
 func CleanSubscriptionNode(configPath, nodeDirectory, id, nodeID string) error {
@@ -83,9 +120,34 @@ func ListSubscriptionNodes(configPath, nodeDirectory, id string) (subscription.N
 	return subscription.ListNodes(saved, id)
 }
 
-// RemoveOrphanNodes drops store files of subscriptions deleted from UCI. LuCI
-// writes UCI directly, so a successful Apply is where OpenWrt notices.
+// PruneOrphanPolicyObjectsInUCI removes policy-synced sections from UCI when
+// their owning policy subscription was deleted or switched back to nodes mode.
+// If no orphaned policy sections exist, the UCI file is left untouched.
+func PruneOrphanPolicyObjectsInUCI(configPath string) (bool, error) {
+	config, err := LoadConfig(configPath)
+	if err != nil {
+		return false, err
+	}
+	pruned, changed := subscription.PruneOrphanPolicyObjects(config)
+	if !changed {
+		return false, nil
+	}
+	encoded, err := EncodeUCI(pruned)
+	if err != nil {
+		return false, fmt.Errorf("encode pruned UCI configuration: %w", err)
+	}
+	if err := atomicWrite(configPath, encoded); err != nil {
+		return false, fmt.Errorf("write pruned UCI configuration: %w", err)
+	}
+	return true, nil
+}
+
+// RemoveOrphanNodes prunes orphaned policy sections from UCI and drops store
+// files of subscriptions deleted from UCI.
 func RemoveOrphanNodes(configPath, nodeDirectory string) error {
+	if _, err := PruneOrphanPolicyObjectsInUCI(configPath); err != nil {
+		return err
+	}
 	config, err := LoadConfig(configPath)
 	if err != nil {
 		return err

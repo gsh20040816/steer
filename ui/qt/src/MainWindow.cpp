@@ -553,9 +553,38 @@ QWidget* MainWindow::buildNodesPage() {
     auto* subsLayout = new QVBoxLayout(subsWrap);
     subsLayout->setContentsMargins(0, 6, 0, 4);
     subsLayout->setSpacing(4);
-    subsLayout->addWidget(makeSectionLabel(QStringLiteral("订阅源"), subsWrap));
-    m_subsTable = makeTable({QStringLiteral("订阅名称"), QStringLiteral("主机"), QStringLiteral("更新周期"), QStringLiteral("启用")}, subsWrap, 1);
+    auto* subsHdr = new QHBoxLayout();
+    subsHdr->addWidget(makeSectionLabel(QStringLiteral("订阅源"), subsWrap), 1);
+    auto* subAddBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("添加订阅"), subsWrap);
+    m_subEditBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("编辑"), subsWrap);
+    m_subRefreshBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("更新订阅"), subsWrap);
+    m_subDeleteBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("删除"), subsWrap);
+    subsHdr->addWidget(subAddBtn);
+    subsHdr->addWidget(m_subEditBtn);
+    subsHdr->addWidget(m_subRefreshBtn);
+    subsHdr->addWidget(m_subDeleteBtn);
+    subsLayout->addLayout(subsHdr);
+    m_subsTable = makeTable({QStringLiteral("订阅名称"), QStringLiteral("模式"), QStringLiteral("主机"), QStringLiteral("更新周期"), QStringLiteral("启用")}, subsWrap, 2);
     subsLayout->addWidget(m_subsTable, 1);
+
+    connect(m_subsTable, &QTableWidget::currentCellChanged, this, [this](int, int, int, int) {
+        updateSubscriptionActionButtons();
+    });
+    connect(m_subsTable, &QTableWidget::cellDoubleClicked, this, [this](int, int) {
+        const QString id = selectedRowId(m_subsTable);
+        if (!id.isEmpty()) openSubscriptionDialog(id);
+    });
+    connect(subAddBtn, &QPushButton::clicked, this, [this]() { openSubscriptionDialog(QString()); });
+    connect(m_subEditBtn, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedRowId(m_subsTable);
+        if (!id.isEmpty()) openSubscriptionDialog(id);
+    });
+    connect(m_subRefreshBtn, &QPushButton::clicked, this, &MainWindow::refreshSelectedSubscription);
+    connect(m_subDeleteBtn, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedRowId(m_subsTable);
+        if (!id.isEmpty()) deleteSubscription(id);
+    });
+    updateSubscriptionActionButtons();
 
     auto* nodesWrap = new QWidget(subNodeSplit);
     auto* nodesLayout = new QVBoxLayout(nodesWrap);
@@ -740,7 +769,54 @@ QWidget* MainWindow::buildRulesPage() {
 
     tabs->addTab(rulesTab, QStringLiteral("分流规则"));
 
-    // Tab 2: Kernel 0x2024 Bypass
+    // Tab 2: Remote Rule-Sets
+    auto* rsTab = new QWidget(tabs);
+    auto* rsl = new QHBoxLayout(rsTab);
+    rsl->setContentsMargins(0, 8, 0, 0);
+    rsl->setSpacing(10);
+    m_ruleSetsTable = makeTable(
+        {QStringLiteral("规则集名称"), QStringLiteral("格式"), QStringLiteral("地址"), QStringLiteral("前置路由"), QStringLiteral("更新周期"), QStringLiteral("状态")},
+        rsTab, 2);
+    m_ruleSetsTable->setToolTip(QStringLiteral("双击可编辑远程 sing-box 规则集 (.srs 二进制或 .json 源码)"));
+    connect(m_ruleSetsTable, &QTableWidget::currentCellChanged, this, [this](int, int, int, int) {
+        updateRuleSetActionButtons();
+    });
+    connect(m_ruleSetsTable, &QTableWidget::cellDoubleClicked, this, [this](int, int) {
+        const QString id = selectedRowId(m_ruleSetsTable);
+        if (!id.isEmpty()) openRuleSetDialog(id);
+    });
+    rsl->addWidget(m_ruleSetsTable, 1);
+
+    auto* rsBtnCol = new QVBoxLayout();
+    rsBtnCol->setSpacing(6);
+    auto* rsAddBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("添加规则集"), rsTab);
+    m_rsEditBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-edit")), QStringLiteral("编辑"), rsTab);
+    m_rsToggleBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-pause")), QStringLiteral("启用 / 停用"), rsTab);
+    m_rsDeleteBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("删除"), rsTab);
+    rsBtnCol->addWidget(rsAddBtn);
+    rsBtnCol->addWidget(m_rsEditBtn);
+    rsBtnCol->addWidget(m_rsToggleBtn);
+    rsBtnCol->addWidget(m_rsDeleteBtn);
+    rsBtnCol->addStretch(1);
+    rsl->addLayout(rsBtnCol);
+
+    connect(rsAddBtn, &QPushButton::clicked, this, [this]() { openRuleSetDialog(QString()); });
+    connect(m_rsEditBtn, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedRowId(m_ruleSetsTable);
+        if (!id.isEmpty()) openRuleSetDialog(id);
+    });
+    connect(m_rsToggleBtn, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedRowId(m_ruleSetsTable);
+        if (!id.isEmpty()) toggleRuleSetEnabled(id);
+    });
+    connect(m_rsDeleteBtn, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedRowId(m_ruleSetsTable);
+        if (!id.isEmpty()) deleteRuleSet(id);
+    });
+    updateRuleSetActionButtons();
+    tabs->addTab(rsTab, QStringLiteral("远程规则集"));
+
+    // Tab 3: Kernel 0x2024 Bypass
     auto* bypassTab = new QWidget(tabs);
     auto* bl = new QVBoxLayout(bypassTab);
     bl->setContentsMargins(0, 8, 0, 0);
@@ -1322,6 +1398,7 @@ void MainWindow::refreshState() {
         }
         self->m_daemonConnected = true;
         self->updateStatusUI(resp);
+        self->refreshSubscriptionNodes();
     });
 }
 
@@ -1484,11 +1561,15 @@ QString MainWindow::generateUniqueId(const QString& prefix) const {
     if (!mainId.isEmpty()) used.insert(mainId);
     const QString bootId = m_draftIntent.value("bootstrap").toObject().value("id").toString();
     if (!bootId.isEmpty()) used.insert(bootId);
-    for (const char* key : {"nodes", "subscriptions", "routes", "dns_profiles", "local_proxies", "rules", "wireguard_tunnels"}) {
+    for (const char* key : {"nodes", "subscriptions", "routes", "dns_profiles", "local_proxies", "rule_sets", "rules", "wireguard_tunnels"}) {
         for (const auto& v : m_draftIntent.value(QLatin1String(key)).toArray()) {
             const QString id = v.toObject().value("id").toString();
             if (!id.isEmpty()) used.insert(id);
         }
+    }
+    for (const auto& v : m_subscriptionNodes) {
+        const QString id = v.toObject().value("id").toString();
+        if (!id.isEmpty()) used.insert(id);
     }
     QString cleanPrefix = prefix.toLower();
     if (cleanPrefix.isEmpty() || !cleanPrefix.at(0).isLetter() || cleanPrefix.at(0).unicode() > 127) {
@@ -1551,7 +1632,8 @@ void MainWindow::syncIntentToViews() {
     m_bypassPortRanges->setText(joinJsonArray(bypass.value("port_ranges").toArray()));
     m_bypassProxyOverride->setText(joinJsonArray(bypass.value("proxy_override_ips").toArray()));
 
-    const QHash<QString, QString> nodeNames = buildIdNameMap(m_draftIntent.value("nodes").toArray());
+    const QJsonArray allNodes = combinedNodesArray();
+    const QHash<QString, QString> nodeNames = buildIdNameMap(allNodes);
     const QHash<QString, QString> subNames = buildIdNameMap(m_draftIntent.value("subscriptions").toArray());
     const QHash<QString, QString> wgNames = buildIdNameMap(m_draftIntent.value("wireguard_tunnels").toArray());
     QHash<QString, QString> routeNames;
@@ -1639,17 +1721,32 @@ void MainWindow::syncIntentToViews() {
     updateRouteActionButtons();
 
     const auto subs = m_draftIntent.value("subscriptions").toArray();
-    m_subsTable->setRowCount(subs.size());
-    for (int i = 0; i < subs.size(); ++i) {
-        const auto s = subs[i].toObject();
-        const QUrl subUrl(s.value("url").toString());
-        m_subsTable->setItem(i, 0, new QTableWidgetItem(nonEmpty(s.value("name").toString(), s.value("id").toString())));
-        m_subsTable->setItem(i, 1, new QTableWidgetItem(subUrl.host().isEmpty() ? s.value("url").toString() : subUrl.host()));
-        m_subsTable->setItem(i, 2, new QTableWidgetItem(nonEmpty(s.value("update_interval").toString(), QStringLiteral("6h"))));
-        m_subsTable->setItem(i, 3, new QTableWidgetItem(s.value("enabled").toBool() ? QStringLiteral("启用") : QStringLiteral("停用")));
+    const QString prevSubId = selectedRowId(m_subsTable);
+    int restoreSubRow = -1;
+    {
+        QSignalBlocker blocker(m_subsTable);
+        m_subsTable->setRowCount(subs.size());
+        for (int i = 0; i < subs.size(); ++i) {
+            const auto s = subs[i].toObject();
+            const QString id = s.value("id").toString();
+            if (!prevSubId.isEmpty() && id == prevSubId) restoreSubRow = i;
+            const QUrl subUrl(s.value("url").toString());
+            const QString mode = s.value("mode").toString() == QLatin1String("policy")
+                ? QStringLiteral("完整分流策略")
+                : QStringLiteral("仅节点");
+            auto* nameItem = new QTableWidgetItem(nonEmpty(s.value("name").toString(), id));
+            nameItem->setData(Qt::UserRole, id);
+            m_subsTable->setItem(i, 0, nameItem);
+            m_subsTable->setItem(i, 1, new QTableWidgetItem(mode));
+            m_subsTable->setItem(i, 2, new QTableWidgetItem(subUrl.host().isEmpty() ? s.value("url").toString() : subUrl.host()));
+            m_subsTable->setItem(i, 3, new QTableWidgetItem(nonEmpty(s.value("update_interval").toString(), QStringLiteral("6h"))));
+            m_subsTable->setItem(i, 4, new QTableWidgetItem(s.value("enabled").toBool() ? QStringLiteral("启用") : QStringLiteral("停用")));
+        }
     }
+    if (restoreSubRow >= 0) m_subsTable->setCurrentCell(restoreSubRow, 0);
+    updateSubscriptionActionButtons();
 
-    const auto nodes = m_draftIntent.value("nodes").toArray();
+    const auto nodes = allNodes;
     m_nodesTable->setRowCount(nodes.size());
     for (int i = 0; i < nodes.size(); ++i) {
         const auto n = nodes[i].toObject();
@@ -1758,13 +1855,42 @@ void MainWindow::syncIntentToViews() {
         if (m_rawJsonStatusLabel) m_rawJsonStatusLabel->clear();
     }
 
+    // Remote Rule-Sets table
+    if (m_ruleSetsTable) {
+        const auto ruleSets = m_draftIntent.value("rule_sets").toArray();
+        const QString prevRsId = selectedRowId(m_ruleSetsTable);
+        int restoreRsRow = -1;
+        QSignalBlocker rsBlocker(m_ruleSetsTable);
+        m_ruleSetsTable->setRowCount(ruleSets.size());
+        for (int i = 0; i < ruleSets.size(); ++i) {
+            const auto rs = ruleSets[i].toObject();
+            const QString id = rs.value("id").toString();
+            if (!prevRsId.isEmpty() && id == prevRsId) restoreRsRow = i;
+            const QString fmt = rs.value("format").toString() == QLatin1String("source")
+                ? QStringLiteral("源码 (.json)")
+                : QStringLiteral("二进制 (.srs)");
+            const QString detourId = rs.value("detour").toString();
+            const QString detourLabel = detourId.isEmpty() ? QStringLiteral("直连") : routeNames.value(detourId, detourId);
+            auto* nameItem = new QTableWidgetItem(nonEmpty(rs.value("name").toString(), id));
+            nameItem->setData(Qt::UserRole, id);
+            m_ruleSetsTable->setItem(i, 0, nameItem);
+            m_ruleSetsTable->setItem(i, 1, new QTableWidgetItem(fmt));
+            m_ruleSetsTable->setItem(i, 2, new QTableWidgetItem(rs.value("url").toString()));
+            m_ruleSetsTable->setItem(i, 3, new QTableWidgetItem(detourLabel));
+            m_ruleSetsTable->setItem(i, 4, new QTableWidgetItem(nonEmpty(rs.value("update_interval").toString(), QStringLiteral("24h"))));
+            m_ruleSetsTable->setItem(i, 5, new QTableWidgetItem(rs.value("enabled").toBool(true) ? QStringLiteral("启用") : QStringLiteral("停用")));
+        }
+        if (restoreRsRow >= 0) m_ruleSetsTable->setCurrentCell(restoreRsRow, 0);
+        updateRuleSetActionButtons();
+    }
+
     rebuildRulesTable();
     m_syncing = false;
 }
 
 void MainWindow::syncOverviewRoutesTable() {
     if (!m_overviewRoutesTable) return;
-    const QHash<QString, QString> nodeNames = buildIdNameMap(m_draftIntent.value("nodes").toArray());
+    const QHash<QString, QString> nodeNames = buildIdNameMap(combinedNodesArray());
     const QHash<QString, QString> wgNames = buildIdNameMap(m_draftIntent.value("wireguard_tunnels").toArray());
     auto resolveNode = [&](const QString& id) { return nodeNames.value(id, wgNames.value(id, id)); };
 
@@ -2051,7 +2177,7 @@ void MainWindow::syncMainSettingsFromUI() {
 }
 
 void MainWindow::rebuildRulesTable() {
-    QHash<QString, QString> routeNames, dnsNames, localProxyNames;
+    QHash<QString, QString> routeNames, dnsNames, localProxyNames, ruleSetNames;
     for (const auto& v : m_draftIntent.value("routes").toArray()) {
         const auto o = v.toObject();
         routeNames.insert(o.value("id").toString(), routeDisplayName(o));
@@ -2065,6 +2191,11 @@ void MainWindow::rebuildRulesTable() {
         const auto o = v.toObject();
         const QString id = o.value("id").toString();
         localProxyNames.insert(id, nonEmpty(o.value("name").toString(), id));
+    }
+    for (const auto& v : m_draftIntent.value("rule_sets").toArray()) {
+        const auto o = v.toObject();
+        const QString id = o.value("id").toString();
+        ruleSetNames.insert(id, nonEmpty(o.value("name").toString(), id));
     }
 
     const QString prevRuleId = selectedRowId(m_rulesTable);
@@ -2093,6 +2224,15 @@ void MainWindow::rebuildRulesTable() {
                 inboundNames.append(localProxyNames.value(lid, lid));
             }
             matches.append(QStringLiteral("入站: ") + inboundNames.join(QStringLiteral(", ")));
+        }
+        const auto rsArr = r.value("rule_set").toArray();
+        if (!rsArr.isEmpty()) {
+            QStringList rsLabels;
+            for (const auto& rsv : rsArr) {
+                const QString rsid = rsv.toString();
+                rsLabels.append(ruleSetNames.value(rsid, rsid));
+            }
+            matches.append(QStringLiteral("规则集: ") + rsLabels.join(QStringLiteral(", ")));
         }
         const auto dm = joinJsonArray(r.value("domain_match").toArray());
         if (!dm.isEmpty()) matches.append(QStringLiteral("域名: ") + dm);
@@ -2166,7 +2306,7 @@ void MainWindow::rebuildRulesTable() {
 
 void MainWindow::rebuildConnectionsTable() {
     QHash<QString, QString> tagNames, nodeNames, routeNames, wgNames, localProxyNames, dnsNames;
-    for (const auto& v : m_draftIntent.value("nodes").toArray()) {
+    for (const auto& v : combinedNodesArray()) {
         const auto o = v.toObject();
         const QString id = o.value("id").toString();
         const QString name = nonEmpty(o.value("name").toString(), id);
@@ -2186,6 +2326,12 @@ void MainWindow::rebuildConnectionsTable() {
         const QString name = nonEmpty(o.value("name").toString(), id);
         localProxyNames.insert(id, name);
         tagNames.insert(QStringLiteral("steer-local-") + id, name);
+    }
+    for (const auto& v : m_draftIntent.value("rule_sets").toArray()) {
+        const auto o = v.toObject();
+        const QString id = o.value("id").toString();
+        const QString name = nonEmpty(o.value("name").toString(), id);
+        tagNames.insert(QStringLiteral("steer-ruleset-") + id, name);
     }
     for (const auto& v : m_draftIntent.value("dns_profiles").toArray()) {
         const auto o = v.toObject();
@@ -2262,11 +2408,12 @@ void MainWindow::rebuildConnectionsTable() {
         t.remove(QStringLiteral("steer-node-"));
         t.remove(QStringLiteral("steer-wg-"));
         t.remove(QStringLiteral("steer-local-"));
+        t.remove(QStringLiteral("steer-ruleset-"));
         return t;
     };
 
     static const QRegularExpression routeArrowRe(QStringLiteral("\\s*=>\\s*route\\([^)]*\\)"));
-    static const QRegularExpression embeddedTagRe(QStringLiteral("\\bsteer-(?:route|node|wg|local|dns)-[A-Za-z0-9_.-]+"));
+    static const QRegularExpression embeddedTagRe(QStringLiteral("\\bsteer-(?:route|node|wg|local|dns|ruleset)-[A-Za-z0-9_.-]+"));
 
     const QString prevSelectedId = m_selectedConnId;
     const QString filter = m_connSearch ? m_connSearch->text().trimmed().toLower() : QString();
@@ -2459,7 +2606,7 @@ void MainWindow::openRouteDialog(int routeIndex) {
 
     QHash<QString, QJsonObject> nodeMap;
     QStringList allNodeIds;
-    for (const auto& nv : m_draftIntent.value("nodes").toArray()) {
+    for (const auto& nv : combinedNodesArray()) {
         const auto n = nv.toObject();
         const QString nid = n.value("id").toString();
         if (nid.isEmpty()) continue;
@@ -2795,6 +2942,12 @@ void MainWindow::deleteRoute(int routeIndex) {
             refs.append(QStringLiteral("前置路由「%1」").arg(routeDisplayName(other)));
         }
     }
+    for (const auto& rsv : m_draftIntent.value("rule_sets").toArray()) {
+        const auto rs = rsv.toObject();
+        if (rs.value("detour").toString() == rid) {
+            refs.append(QStringLiteral("远程规则集「%1」").arg(nonEmpty(rs.value("name").toString(), rs.value("id").toString())));
+        }
+    }
     if (!refs.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("无法删除路由"),
                              QStringLiteral("以下配置正在引用此路由，请先修改引用后再删除：\n%1").arg(refs.join('\n')));
@@ -2879,6 +3032,8 @@ void MainWindow::openRuleDialog(const QString& ruleId) {
     QCheckBox* allowedIpsCheck = nullptr;
     QList<QCheckBox*> inboundChecks;
     QStringList unknownInbounds;
+    QList<QCheckBox*> ruleSetChecks;
+    QStringList unknownRuleSets;
     QLineEdit* domainEdit = nullptr;
     QLineEdit* ipEdit = nullptr;
     QLineEdit* srcIpEdit = nullptr;
@@ -2918,6 +3073,35 @@ void MainWindow::openRuleDialog(const QString& ruleId) {
                 if (cb->property("proxy_id").toString() == lid) { matched = true; break; }
             }
             if (!matched) unknownInbounds.append(lid);
+        }
+
+        const QStringList selectedRuleSets = jsonStringList(rule.value("rule_set").toArray());
+        const auto rss = m_draftIntent.value("rule_sets").toArray();
+        if (!rss.isEmpty()) {
+            auto* rsWrap = new QWidget(&dlg);
+            auto* rsGrid = new QGridLayout(rsWrap);
+            rsGrid->setContentsMargins(0, 0, 0, 0);
+            int col = 0, row = 0;
+            for (const auto& rsv : rss) {
+                const auto rs = rsv.toObject();
+                const QString rsid = rs.value("id").toString();
+                QString rsLabel = nonEmpty(rs.value("name").toString(), rsid);
+                if (!rs.value("enabled").toBool(true)) rsLabel += QStringLiteral(" (停用)");
+                auto* cb = new QCheckBox(rsLabel, rsWrap);
+                cb->setProperty("ruleset_id", rsid);
+                cb->setChecked(selectedRuleSets.contains(rsid));
+                ruleSetChecks.append(cb);
+                rsGrid->addWidget(cb, row, col);
+                if (++col >= 2) { col = 0; ++row; }
+            }
+            form->addRow(QStringLiteral("远程规则集："), rsWrap);
+        }
+        for (const auto& rsid : selectedRuleSets) {
+            bool matched = false;
+            for (auto* cb : ruleSetChecks) {
+                if (cb->property("ruleset_id").toString() == rsid) { matched = true; break; }
+            }
+            if (!matched) unknownRuleSets.append(rsid);
         }
 
         domainEdit = new QLineEdit(joinJsonArray(rule.value("domain_match").toArray()), &dlg);
@@ -2982,6 +3166,13 @@ void MainWindow::openRuleDialog(const QString& ruleId) {
         }
         if (inbounds.isEmpty()) rule.remove("inbound");
         else rule.insert("inbound", QJsonArray::fromStringList(inbounds));
+
+        QStringList pickedRuleSets = unknownRuleSets;
+        for (auto* cb : ruleSetChecks) {
+            if (cb->isChecked()) pickedRuleSets.append(cb->property("ruleset_id").toString());
+        }
+        if (pickedRuleSets.isEmpty()) rule.remove("rule_set");
+        else rule.insert("rule_set", QJsonArray::fromStringList(pickedRuleSets));
 
         auto setOrRemoveStringArray = [&](const char* key, const QString& rawText) {
             const QStringList list = splitCSV(rawText);
@@ -3405,6 +3596,7 @@ QString diffSectionLabel(const QString& section) {
     if (section == QLatin1String("dns_profiles")) return QStringLiteral("DNS 配置");
     if (section == QLatin1String("local_proxies")) return QStringLiteral("本地入口");
     if (section == QLatin1String("wireguard_tunnels")) return QStringLiteral("WireGuard");
+    if (section == QLatin1String("rule_sets")) return QStringLiteral("远程规则集");
     if (section == QLatin1String("rules")) return QStringLiteral("分流规则");
     return section;
 }
@@ -3552,4 +3744,393 @@ void MainWindow::testActiveRouteDelays() {
     };
     for (const QString& g : groups) m_client->testGroupDelay(g, handleResult);
     for (const QString& t : targets) m_client->testProxyDelay(t, handleResult);
+}
+
+// --- Subscriptions & Remote Rule-Sets CRUD ---
+
+QJsonArray MainWindow::combinedNodesArray() const {
+    QJsonArray out = m_draftIntent.value("nodes").toArray();
+    QSet<QString> configuredSubs;
+    for (const auto& sv : m_draftIntent.value("subscriptions").toArray()) {
+        const QString sid = sv.toObject().value("id").toString();
+        if (!sid.isEmpty()) configuredSubs.insert(sid);
+    }
+    for (const auto& nv : m_subscriptionNodes) {
+        const auto obj = nv.toObject();
+        if (configuredSubs.contains(obj.value("source_subscription").toString())) {
+            out.append(obj);
+        }
+    }
+    return out;
+}
+
+void MainWindow::refreshSubscriptionNodes() {
+    if (!m_client) return;
+    QPointer<MainWindow> self(this);
+    m_client->fetchSubscriptionNodes([self](const QJsonObject& resp, const QString& err) {
+        if (!self || !err.isEmpty() || !resp.value("ok").toBool()) return;
+        QJsonArray flat;
+        for (const auto& gv : resp.value("payload").toObject().value("subscriptions").toArray()) {
+            for (const auto& nv : gv.toObject().value("nodes").toArray()) {
+                QJsonObject n = nv.toObject();
+                n.remove("manual_copy");
+                flat.append(n);
+            }
+        }
+        self->m_subscriptionNodes = flat;
+        self->syncIntentToViews();
+    });
+}
+
+void MainWindow::updateSubscriptionActionButtons() {
+    if (!m_subEditBtn) return;
+    const bool hasSel = !selectedRowId(m_subsTable).isEmpty();
+    m_subEditBtn->setEnabled(hasSel);
+    m_subRefreshBtn->setEnabled(hasSel);
+    m_subDeleteBtn->setEnabled(hasSel);
+}
+
+void MainWindow::prunePolicyObjectsInDraft(const QString& subId) {
+    if (subId.isEmpty()) return;
+    QSet<QString> removedRoutes, removedDns;
+    auto filterCollection = [&](const char* key, bool preserveDirectBlock, QSet<QString>* removedOut) {
+        QJsonArray out;
+        for (const auto& v : m_draftIntent.value(QLatin1String(key)).toArray()) {
+            QJsonObject o = v.toObject();
+            if (o.value("source_subscription").toString() == subId) {
+                if (preserveDirectBlock) {
+                    const QString kind = o.value("kind").toString();
+                    if (kind == QLatin1String("direct") || kind == QLatin1String("block")) {
+                        o.remove("source_subscription");
+                        out.append(o);
+                        continue;
+                    }
+                }
+                if (removedOut) {
+                    const QString id = o.value("id").toString();
+                    if (!id.isEmpty()) removedOut->insert(id);
+                }
+                continue;
+            }
+            out.append(o);
+        }
+        m_draftIntent.insert(QLatin1String(key), out);
+    };
+    filterCollection("wireguard_tunnels", false, nullptr);
+    filterCollection("rule_sets", false, nullptr);
+    filterCollection("routes", true, &removedRoutes);
+    filterCollection("dns_profiles", false, &removedDns);
+
+    bool defaultNeedsFallbackDns = false;
+    for (const auto& rv : m_draftIntent.value("rules").toArray()) {
+        const auto r = rv.toObject();
+        if (r.value("default").toBool() && removedDns.contains(r.value("dns_profile").toString())) {
+            defaultNeedsFallbackDns = true;
+            break;
+        }
+    }
+    if (defaultNeedsFallbackDns && firstEnabledDnsProfileId().isEmpty()) {
+        QString bootServer = m_draftIntent.value("bootstrap").toObject().value("server").toString();
+        if (bootServer.isEmpty()) bootServer = QStringLiteral("1.1.1.1");
+        QJsonArray nextDns = m_draftIntent.value("dns_profiles").toArray();
+        nextDns.append(QJsonObject{
+            {"id", generateUniqueId(QStringLiteral("dns"))},
+            {"enabled", true},
+            {"name", QStringLiteral("Default DNS")},
+            {"protocol", QStringLiteral("udp")},
+            {"server", bootServer},
+            {"server_port", 53},
+        });
+        m_draftIntent.insert("dns_profiles", nextDns);
+    }
+
+    const QString directRouteId = firstEnabledRouteId(false);
+    const QString fallbackDnsId = firstEnabledDnsProfileId();
+
+    QJsonArray nextRules;
+    for (const auto& rv : m_draftIntent.value("rules").toArray()) {
+        QJsonObject r = rv.toObject();
+        if (r.value("default").toBool()) {
+            if (r.value("source_subscription").toString() == subId) {
+                r.remove("source_subscription");
+            }
+            if (removedRoutes.contains(r.value("route").toString()) && !directRouteId.isEmpty()) {
+                r.insert("route", directRouteId);
+            }
+            if (removedDns.contains(r.value("dns_profile").toString()) && !fallbackDnsId.isEmpty()) {
+                r.insert("dns_profile", fallbackDnsId);
+            }
+            nextRules.append(r);
+            continue;
+        }
+        if (r.value("source_subscription").toString() == subId) continue;
+        nextRules.append(r);
+    }
+    m_draftIntent.insert("rules", nextRules);
+}
+
+void MainWindow::openSubscriptionDialog(const QString& subId) {
+    QJsonArray list = m_draftIntent.value("subscriptions").toArray();
+    const int idx = findIndexById(list, subId);
+    const bool isAdd = (idx < 0);
+    QJsonObject sub = isAdd
+        ? QJsonObject{{"enabled", true}, {"update_interval", QStringLiteral("6h")}}
+        : list[idx].toObject();
+    const QString prevMode = sub.value("mode").toString();
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(isAdd ? QStringLiteral("添加订阅")
+                             : QStringLiteral("编辑订阅 — %1").arg(nonEmpty(sub.value("name").toString(), subId)));
+    dlg.setMinimumWidth(460);
+    auto* form = new QFormLayout(&dlg);
+
+    auto* nameEdit = new QLineEdit(sub.value("name").toString(), &dlg);
+    auto* enabledCheck = new QCheckBox(QStringLiteral("启用此订阅"), &dlg);
+    enabledCheck->setChecked(sub.value("enabled").toBool(true));
+
+    auto* modeCombo = new QComboBox(&dlg);
+    modeCombo->addItem(QStringLiteral("仅节点"), QStringLiteral("nodes"));
+    modeCombo->addItem(QStringLiteral("完整分流策略（节点 + 规则）"), QStringLiteral("policy"));
+    if (prevMode == QLatin1String("policy")) modeCombo->setCurrentIndex(1);
+
+    auto* urlEdit = new QLineEdit(sub.value("url").toString(), &dlg);
+    urlEdit->setPlaceholderText(QStringLiteral("https://example.com/subscription 或 nekobox-full.json"));
+
+    auto* intervalEdit = new QLineEdit(sub.value("update_interval").toString(QStringLiteral("6h")), &dlg);
+    intervalEdit->setPlaceholderText(QStringLiteral("如 6h、12h、24h（留空仅手动更新）"));
+
+    form->addRow(QStringLiteral("订阅名称："), nameEdit);
+    form->addRow(QStringLiteral("状态："), enabledCheck);
+    form->addRow(QStringLiteral("订阅模式："), modeCombo);
+    form->addRow(QStringLiteral("订阅地址："), urlEdit);
+    form->addRow(QStringLiteral("更新周期："), intervalEdit);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, [&]() {
+        const QUrl u(urlEdit->text().trimmed());
+        if (!u.isValid() || (u.scheme() != QLatin1String("http") && u.scheme() != QLatin1String("https")) || u.host().isEmpty()) {
+            QMessageBox::warning(&dlg, QStringLiteral("地址无效"), QStringLiteral("请输入完整的 HTTP 或 HTTPS 订阅地址。"));
+            return;
+        }
+        dlg.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    if (isAdd) {
+        sub.insert("id", generateUniqueId(QStringLiteral("subscription")));
+    }
+    const QString name = nameEdit->text().trimmed();
+    if (name.isEmpty()) sub.remove("name");
+    else sub.insert("name", name);
+    sub.insert("enabled", enabledCheck->isChecked());
+    sub.insert("url", urlEdit->text().trimmed());
+    const QString nextMode = modeCombo->currentData().toString();
+    if (nextMode == QLatin1String("policy")) sub.insert("mode", QStringLiteral("policy"));
+    else sub.remove("mode");
+    const QString interval = intervalEdit->text().trimmed();
+    if (interval.isEmpty()) sub.remove("update_interval");
+    else sub.insert("update_interval", interval);
+
+    if (isAdd) list.append(sub);
+    else list[idx] = sub;
+    m_draftIntent.insert("subscriptions", list);
+    if (!isAdd && prevMode == QLatin1String("policy") && nextMode != QLatin1String("policy")) {
+        prunePolicyObjectsInDraft(subId);
+    }
+    markDirty();
+    syncIntentToViews();
+}
+
+void MainWindow::refreshSelectedSubscription() {
+    const QString subId = selectedRowId(m_subsTable);
+    if (subId.isEmpty() || !m_client) return;
+    if (m_dirty) {
+        QMessageBox::information(this, QStringLiteral("请先保存更改"),
+                                 QStringLiteral("当前有未应用的配置更改，请先点击「校验并应用」或「放弃更改」后再更新订阅。"));
+        return;
+    }
+    if (m_subRefreshBtn) m_subRefreshBtn->setEnabled(false);
+    statusBar()->showMessage(QStringLiteral("正在拉取并同步订阅..."));
+    QPointer<MainWindow> self(this);
+    m_client->updateSubscription(subId, [self, subId](const QJsonObject& resp, const QString& err) {
+        if (!self) return;
+        self->updateSubscriptionActionButtons();
+        if (!err.isEmpty() || !resp.value("ok").toBool()) {
+            const QString msg = err.isEmpty() ? resp.value("error").toString() : err;
+            QMessageBox::warning(self, QStringLiteral("更新订阅失败"), msg);
+            self->statusBar()->showMessage(QStringLiteral("订阅更新失败"), 5000);
+            return;
+        }
+        self->statusBar()->showMessage(QStringLiteral("订阅已更新；如同步了新策略或节点，点击「启用」或重新应用即可生效"), 5000);
+        self->refreshState();
+    });
+}
+
+void MainWindow::deleteSubscription(const QString& subId) {
+    QJsonArray list = m_draftIntent.value("subscriptions").toArray();
+    const int idx = findIndexById(list, subId);
+    if (idx < 0) return;
+
+    QSet<QString> ownedNodes;
+    for (const auto& nv : m_subscriptionNodes) {
+        const auto no = nv.toObject();
+        if (no.value("source_subscription").toString() == subId) {
+            ownedNodes.insert(no.value("id").toString());
+        }
+    }
+    QStringList refs;
+    for (const auto& rv : m_draftIntent.value("routes").toArray()) {
+        const auto route = rv.toObject();
+        if (route.value("source_subscription").toString() == subId) continue;
+        for (const QString& nid : routePrimaryNodeIds(route) + routeUdpNodeIds(route)) {
+            if (ownedNodes.contains(nid)) {
+                refs.append(QStringLiteral("路由「%1」").arg(routeDisplayName(route)));
+                break;
+            }
+        }
+    }
+    if (!refs.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("无法删除订阅"),
+                             QStringLiteral("以下手动路由正在引用该订阅的节点，请先修改引用后再删除：\n%1").arg(refs.join('\n')));
+        return;
+    }
+
+    list.removeAt(idx);
+    m_draftIntent.insert("subscriptions", list);
+    prunePolicyObjectsInDraft(subId);
+    markDirty();
+    syncIntentToViews();
+}
+
+void MainWindow::updateRuleSetActionButtons() {
+    if (!m_rsEditBtn) return;
+    const bool hasSel = !selectedRowId(m_ruleSetsTable).isEmpty();
+    m_rsEditBtn->setEnabled(hasSel);
+    m_rsToggleBtn->setEnabled(hasSel);
+    m_rsDeleteBtn->setEnabled(hasSel);
+}
+
+void MainWindow::openRuleSetDialog(const QString& ruleSetId) {
+    QJsonArray list = m_draftIntent.value("rule_sets").toArray();
+    const int idx = findIndexById(list, ruleSetId);
+    const bool isAdd = (idx < 0);
+    QJsonObject rs = isAdd
+        ? QJsonObject{{"enabled", true}, {"format", QStringLiteral("binary")}, {"update_interval", QStringLiteral("24h")}}
+        : list[idx].toObject();
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(isAdd ? QStringLiteral("添加远程规则集")
+                             : QStringLiteral("编辑远程规则集 — %1").arg(nonEmpty(rs.value("name").toString(), ruleSetId)));
+    dlg.setMinimumWidth(460);
+    auto* form = new QFormLayout(&dlg);
+
+    auto* nameEdit = new QLineEdit(rs.value("name").toString(), &dlg);
+    auto* enabledCheck = new QCheckBox(QStringLiteral("启用此远程规则集"), &dlg);
+    enabledCheck->setChecked(rs.value("enabled").toBool(true));
+
+    auto* formatCombo = new QComboBox(&dlg);
+    formatCombo->addItem(QStringLiteral("二进制 (.srs)"), QStringLiteral("binary"));
+    formatCombo->addItem(QStringLiteral("源码 (.json)"), QStringLiteral("source"));
+    if (rs.value("format").toString() == QLatin1String("source")) formatCombo->setCurrentIndex(1);
+
+    auto* urlEdit = new QLineEdit(rs.value("url").toString(), &dlg);
+    urlEdit->setPlaceholderText(QStringLiteral("https://example.com/rules.srs 或 rules.json"));
+
+    auto* detourCombo = new QComboBox(&dlg);
+    detourCombo->addItem(QStringLiteral("直连"), QString());
+    for (const auto& rv : m_draftIntent.value("routes").toArray()) {
+        const auto r = rv.toObject();
+        const QString kind = r.value("kind").toString();
+        if (kind == QLatin1String("block") || kind == QLatin1String("direct")) continue;
+        QString label = routeDisplayName(r);
+        if (!r.value("enabled").toBool()) label += QStringLiteral(" (停用)");
+        detourCombo->addItem(label, r.value("id").toString());
+    }
+    if (const int dIdx = detourCombo->findData(rs.value("detour").toString()); dIdx >= 0) {
+        detourCombo->setCurrentIndex(dIdx);
+    }
+
+    auto* intervalEdit = new QLineEdit(rs.value("update_interval").toString(QStringLiteral("24h")), &dlg);
+    intervalEdit->setPlaceholderText(QStringLiteral("如 12h、24h"));
+
+    form->addRow(QStringLiteral("规则集名称："), nameEdit);
+    form->addRow(QStringLiteral("状态："), enabledCheck);
+    form->addRow(QStringLiteral("格式："), formatCombo);
+    form->addRow(QStringLiteral("规则集地址："), urlEdit);
+    form->addRow(QStringLiteral("下载路由："), detourCombo);
+    form->addRow(QStringLiteral("更新周期："), intervalEdit);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, [&]() {
+        const QUrl u(urlEdit->text().trimmed());
+        if (!u.isValid() || (u.scheme() != QLatin1String("http") && u.scheme() != QLatin1String("https")) || u.host().isEmpty() || u.hasFragment()) {
+            QMessageBox::warning(&dlg, QStringLiteral("地址无效"), QStringLiteral("请输入不带 # 片段的完整 HTTP 或 HTTPS 地址。"));
+            return;
+        }
+        dlg.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    if (isAdd) {
+        rs.insert("id", generateUniqueId(QStringLiteral("ruleset")));
+    }
+    const QString name = nameEdit->text().trimmed();
+    if (name.isEmpty()) rs.remove("name");
+    else rs.insert("name", name);
+    rs.insert("enabled", enabledCheck->isChecked());
+    rs.insert("format", formatCombo->currentData().toString());
+    rs.insert("url", urlEdit->text().trimmed());
+    const QString detour = detourCombo->currentData().toString();
+    if (detour.isEmpty()) rs.remove("detour");
+    else rs.insert("detour", detour);
+    const QString interval = intervalEdit->text().trimmed();
+    if (interval.isEmpty()) rs.remove("update_interval");
+    else rs.insert("update_interval", interval);
+
+    if (isAdd) list.append(rs);
+    else list[idx] = rs;
+    m_draftIntent.insert("rule_sets", list);
+    markDirty();
+    syncIntentToViews();
+}
+
+void MainWindow::toggleRuleSetEnabled(const QString& ruleSetId) {
+    QJsonArray list = m_draftIntent.value("rule_sets").toArray();
+    const int idx = findIndexById(list, ruleSetId);
+    if (idx < 0) return;
+    QJsonObject rs = list[idx].toObject();
+    rs.insert("enabled", !rs.value("enabled").toBool(true));
+    list[idx] = rs;
+    m_draftIntent.insert("rule_sets", list);
+    markDirty();
+    syncIntentToViews();
+}
+
+void MainWindow::deleteRuleSet(const QString& ruleSetId) {
+    QStringList refs;
+    for (const auto& rv : m_draftIntent.value("rules").toArray()) {
+        const auto rule = rv.toObject();
+        if (jsonStringList(rule.value("rule_set").toArray()).contains(ruleSetId)) {
+            refs.append(QStringLiteral("规则「%1」").arg(nonEmpty(rule.value("name").toString(), rule.value("id").toString())));
+        }
+    }
+    if (!refs.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("无法删除远程规则集"),
+                             QStringLiteral("以下规则正在引用此远程规则集，请先修改引用后再删除：\n%1").arg(refs.join('\n')));
+        return;
+    }
+
+    QJsonArray list = m_draftIntent.value("rule_sets").toArray();
+    const int idx = findIndexById(list, ruleSetId);
+    if (idx < 0) return;
+    list.removeAt(idx);
+    m_draftIntent.insert("rule_sets", list);
+    markDirty();
+    syncIntentToViews();
 }

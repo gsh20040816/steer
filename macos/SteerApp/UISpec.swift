@@ -303,6 +303,8 @@ struct UIContract: Decodable {
     let schemaVersion: Int
     let canonicalSchema: Int
     let subscriptionUpdateIntervalDefault: String
+    let subscriptionModes: [UIChoice]
+    let ruleSetFormats: [UIChoice]
     let idPolicy: UIIDPolicy
     let creationDefaults: [String: [String: JSONValue]]
     let creationRequiredFields: [String: [String]]
@@ -336,6 +338,8 @@ struct UIContract: Decodable {
         case schemaVersion = "schema_version"
         case canonicalSchema = "canonical_schema"
         case subscriptionUpdateIntervalDefault = "subscription_update_interval_default"
+        case subscriptionModes = "subscription_modes"
+        case ruleSetFormats = "rule_set_formats"
         case idPolicy = "id_policy"
         case creationDefaults = "creation_defaults"
         case creationRequiredFields = "creation_required_fields"
@@ -550,7 +554,9 @@ enum SteerUISpec {
 
     static func ruleDNSContinues(_ object: [String: JSONValue]) -> Bool {
         let populated = contract.ruleMatchFields.filter { object[$0]?.boolValue == true || !(object[$0]?.arrayValue ?? []).isEmpty }
-        return !populated.contains("domain_match") && populated.contains(where: contract.ruleConnectionOnlyFields.contains)
+        return !populated.contains("domain_match")
+            && !populated.contains("rule_set")
+            && populated.contains(where: contract.ruleConnectionOnlyFields.contains)
     }
 
     /// References into one object of the complete Intent. Subscription nodes
@@ -585,8 +591,9 @@ enum SteerUISpec {
                       node["source_subscription"]?.stringValue == targetID else { return nil }
                 return node["id"]?.stringValue
             })
-            return (root["routes"]?.arrayValue ?? []).compactMap { value in
+            var subRefs: [UIObjectReference] = (root["routes"]?.arrayValue ?? []).compactMap { value in
                 guard let route = value.objectValue,
+                      route["source_subscription"]?.stringValue != targetID,
                       let field = matchedRouteField(route, matching: owned.contains),
                       let id = route["id"]?.stringValue else { return nil }
                 return UIObjectReference(
@@ -594,6 +601,43 @@ enum SteerUISpec {
                     sourceLabel: route["name"]?.stringValue ?? id, field: field
                 )
             }
+            let ownedObjectsByCollection: [String: Set<String>] = Dictionary(uniqueKeysWithValues: [
+                "routes", "rule_sets", "dns_profiles", "wireguard_tunnels",
+            ].map { collection in
+                let ids = Set((root[collection]?.arrayValue ?? []).compactMap { value -> String? in
+                    guard let obj = value.objectValue,
+                          obj["source_subscription"]?.stringValue == targetID else { return nil }
+                    return obj["id"]?.stringValue
+                })
+                return (collection, ids)
+            })
+            for relation in contract.collectionReferences {
+                guard let ownedTargets = ownedObjectsByCollection[relation.targetCollection],
+                      !ownedTargets.isEmpty else { continue }
+                for value in root[relation.sourceCollection]?.arrayValue ?? [] {
+                    guard let source = value.objectValue,
+                          source["source_subscription"]?.stringValue != targetID,
+                          !(relation.sourceCollection == "rules" && source["default"]?.boolValue == true),
+                          let id = source["id"]?.stringValue else { continue }
+                    let matched: Bool
+                    if relation.multiple {
+                        matched = (source[relation.field]?.arrayValue ?? []).contains {
+                            $0.stringValue.map(ownedTargets.contains) == true
+                        }
+                    } else {
+                        matched = source[relation.field]?.stringValue.map(ownedTargets.contains) == true
+                    }
+                    guard matched else { continue }
+                    subRefs.append(UIObjectReference(
+                        sourceCollection: relation.sourceCollection,
+                        sourceObjectType: relation.sourceObjectType,
+                        sourceID: id,
+                        sourceLabel: source["name"]?.stringValue ?? id,
+                        field: relation.field
+                    ))
+                }
+            }
+            return subRefs
         }
 
         var references: [UIObjectReference] = []

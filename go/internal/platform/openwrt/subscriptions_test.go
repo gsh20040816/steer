@@ -396,3 +396,89 @@ config subscription 'public'
 	option url '` + subscriptionURL + `'
 `
 }
+
+func TestOpenWrtPolicySubscriptionSyncAndUCIRoundTrip(t *testing.T) {
+	policyDoc := `{
+  "dns": {
+    "servers": [
+      {"tag": "dns_remote", "type": "https", "server": "1.1.1.1", "server_port": 443, "detour": "Proxy"}
+    ],
+    "final": "dns_remote"
+  },
+  "outbounds": [
+    {"type": "selector", "tag": "Proxy", "outbounds": ["node_a"]},
+    {"type": "socks", "tag": "node_a", "server": "proxy.example.com", "server_port": 1080},
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {
+    "rule_set": [
+      {"type": "remote", "tag": "ads", "format": "binary", "url": "https://rules.example.com/ads.srs", "update_interval": "12h"}
+    ],
+    "rules": [
+      {"rule_set": ["ads"], "action": "reject"},
+      {"domain_suffix": ["corp.example.com"], "outbound": "direct"}
+    ],
+    "final": "Proxy"
+  }
+}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(policyDoc))
+	}))
+	defer server.Close()
+
+	cfg := validSubscriptionConfig(server.URL) + "\toption mode 'policy'\n"
+	paths := writeSubscriptionFixture(t, cfg)
+
+	snapshots, err := UpdateConfiguredSubscriptions(context.Background(), server.Client(), paths.config, paths.state, paths.nodes, "public")
+	if err != nil {
+		t.Fatalf("policy UpdateConfiguredSubscriptions failed: %v", err)
+	}
+	if len(snapshots) != 1 {
+		t.Fatalf("expected 1 snapshot, got %d", len(snapshots))
+	}
+	saved, err := LoadSaved(paths.config, paths.nodes)
+	if err != nil {
+		t.Fatalf("LoadSaved after policy UCI write failed: %v", err)
+	}
+	if val := Validate(saved); !val.OK {
+		t.Fatalf("saved OpenWrt policy intent failed validation: %#v", val.Errors)
+	}
+	if len(saved.RuleSets) != 1 || saved.RuleSets[0].Format != "binary" {
+		t.Fatalf("expected 1 synced rule_set in UCI, got %#v", saved.RuleSets)
+	}
+	if len(saved.Rules) != 3 {
+		t.Fatalf("expected 3 rules (2 synced + 1 default), got %#v", saved.Rules)
+	}
+
+	// Simulate deleting the policy subscription directly from UCI (or switching
+	// mode back to nodes): LoadSaved and RemoveOrphanNodes must prune the
+	// orphaned policy sections cleanly before validation.
+	rawUCI, err := os.ReadFile(paths.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editedUCI := strings.Replace(string(rawUCI), "\toption mode 'policy'\n", "\toption mode 'nodes'\n", 1)
+	if err := os.WriteFile(paths.config, []byte(editedUCI), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadSaved(paths.config, paths.nodes)
+	if err != nil {
+		t.Fatalf("LoadSaved after UCI mode switch to nodes failed: %v", err)
+	}
+	if val := Validate(reloaded); !val.OK {
+		t.Fatalf("expected pruned OpenWrt intent to validate cleanly, got %#v", val.Errors)
+	}
+	if len(reloaded.RuleSets) != 0 {
+		t.Fatalf("expected orphaned policy rule_sets to be pruned, got %#v", reloaded.RuleSets)
+	}
+	if err := RemoveOrphanNodes(paths.config, paths.nodes); err != nil {
+		t.Fatalf("RemoveOrphanNodes failed: %v", err)
+	}
+	persistedAfterPrune, err := LoadConfig(paths.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persistedAfterPrune.RuleSets) != 0 {
+		t.Fatalf("expected UCI file on disk to have pruned rule_sets, got %#v", persistedAfterPrune.RuleSets)
+	}
+}

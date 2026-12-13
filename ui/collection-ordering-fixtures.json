@@ -6,6 +6,7 @@
     "routes",
     "dns_profiles",
     "local_proxies",
+    "rule_sets",
     "rules",
     "subscriptions"
   ],
@@ -67,6 +68,15 @@
       "move_id": "rule_b",
       "offset": -1,
       "expected_ids": ["rule_b", "rule_a", "default"]
+    },
+    {
+      "name": "rule sets use stable IDs",
+      "collection": "rule_sets",
+      "objects": [{ "id": "rs_a" }, { "id": "rs_b" }],
+      "visible_ids": ["rs_a", "rs_b"],
+      "move_id": "rs_b",
+      "offset": -1,
+      "expected_ids": ["rs_b", "rs_a"]
     },
     {
       "name": "subscriptions use stable IDs",

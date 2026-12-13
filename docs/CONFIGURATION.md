@@ -128,7 +128,24 @@ config dns_profile 'secure_dns'
 
 ICMP echo 按共享的三层规则处理，规则顺序和直连、WireGuard、拒绝都照常生效；命中普通代理路由的改走直连。Linux/OpenWrt 上来源地址可路由的交给内核转发，来源是本机 TUN 地址的由 sing-box 直连出口发出；macOS 全部经 TUN 转发。
 
-## 规则
+## 远程规则集与规则
+
+除了内置的 `geosite:` / `geoip:` 与手写域名/IP 条件，还可以订阅 sing-box 远程规则集（`.srs` 二进制或 `.json` 源码），在多条分流规则里复用：
+
+```uci
+config rule_set 'openai'
+	option enabled '1'
+	option name 'OpenAI'
+	option format 'binary'
+	option url 'https://example.com/ruleset/geosite-openai.srs'
+	option detour 'exit'
+	option update_interval '24h'
+```
+
+- `format`：支持 `binary`（`.srs`）和 `source`（`.json`）。
+- `url`：必须是有效的 HTTP 或 HTTPS URL（不能含 `#` 片段）。
+- `detour`：可选，指定下载与后台刷新该规则集时使用的路由（不能指向 `block` 拒绝路由；留空默认走直连）。
+- `update_interval`：可选，后台定时刷新间隔（如 `24h`）。
 
 规则严格按配置里的顺序匹配，命中第一条就停。最后必须有且只有一条启用的默认规则，默认规则后面不能再有启用的普通规则。
 
@@ -137,6 +154,7 @@ config rule 'service'
 	option name 'Example service'
 	option dns_profile 'secure_dns'
 	option route 'exit'
+	list rule_set 'openai'
 	list domain_match 'domain:example.com'
 	list domain_match 'geosite:category-example'
 	list network 'tcp'
@@ -150,13 +168,14 @@ config rule 'default'
 
 可用的条件：
 
+- `rule_set`：已启用的远程规则集 ID；
 - `inbound`：本地 SOCKS、HTTP 或 Mixed 入口的 ID；
 - `domain_match`：关键字，或 `full:`、`domain:`、`regexp:`、`geosite:` 开头；
 - `ip_match`：CIDR 或 `geoip:`；
 - `source_ip_cidr`、`source_mac_address`；
 - `network`、`protocol`、`port`、`port_range`（`start:end` 格式）。
 
-同一个字段的多个值是「或」，不同字段之间是「且」。目标 IP、网络、协议和端口只影响流量走哪条路由，不影响选哪个 DNS 配置。
+同一个字段的多个值是「或」，不同字段之间是「且」。`domain_match` 与 `rule_set` 同时参与路由和 DNS 规则投影；目标 IP、网络、协议和端口只影响流量走哪条路由，不影响选哪个 DNS 配置。
 
 `geosite:` 和 `geoip:` 必须是安装包 manifest 里确实存在的分类，`geosite:steam@cn` 这种带属性的写法也按完整名称检查。Apply 在停掉当前配置之前，先检查需要的 Geo 文件是否存在，缺文件就直接报错。sing-box 启动时用本地文件，之后每 24 小时在后台检查 `https://gsh20040816.github.io/steer/geodata/latest/`。远端更新失败不影响已有数据，错误只记在 sing-box 日志里。
 
@@ -173,13 +192,24 @@ config local_proxy 'local'
 
 ## 订阅
 
-订阅只管节点。配置里只写订阅本身：
+订阅支持两种模式（`mode`）：
+
+- `nodes`（默认，可省略）：**仅节点模式**。只同步代理节点到节点存储，不改动现有的路由、DNS 与分流规则。
+- `policy`：**完整分流策略模式**。支持订阅完整的 sing-box 策略配置（如 `submelo` 生成的 `nekobox-full.json`），在把节点写入节点存储的同时，自动同步远程规则集（`rule_sets`）、路由与多节点选优组（`routes`）、DNS 配置（`dns_profiles`）、托管 WireGuard 隧道（在支持 WireGuard 的平台如 macOS 上自动同步，在不支持的平台上自动跳过相关隧道与仅依赖它的规则）以及顺序分流规则与默认出口。
 
 ```uci
 config subscription 'public'
 	option enabled '1'
 	option name 'Public'
+	option mode 'nodes'
 	option url 'https://example.com/subscription'
+	option update_interval '6h'
+
+config subscription 'full_policy'
+	option enabled '1'
+	option name 'Full Policy'
+	option mode 'policy'
+	option url 'https://example.com/singbox-full.json'
 	option update_interval '6h'
 ```
 
@@ -234,7 +264,8 @@ macOS    ~/Library/Group Containers/group.com.bovmelo.steer/Library/Application 
 - 无效的节点跳过并计数。一个有效节点都没有时，这次更新算失败，保留上次的节点。
 - 节点 ID 在多次更新之间保持不变，本地设置的启用状态也保留。
 - 上游消失、又没有被路由引用的节点，这次更新直接删掉。被路由引用的保留下来，标为 `pinned_stale` 并给出警告，提醒尽快换掉引用。换掉之后，等下次更新自动删除，或者手动 `clean`。`clean` 不会顺带改路由。
-- 订阅更新只写节点存储和状态，不改配置，不会自动 Apply。被路由引用的节点内容不会被更新改变，所以更新也不会改变正在运行的配置。三端都会提示新增、现有、过期、跳过的数量，并说明正在运行的配置没变。
+- `mode` 为 `nodes`（或不写）时：订阅更新只写节点存储和状态，不改配置文件，不会自动 Apply。被路由引用的节点内容不会被更新改变，所以更新也不会改变正在运行的配置。
+- `mode` 为 `policy` 时：代理节点同样只写入节点存储（绝不写入配置文件），同步生成的非节点策略对象带 `source_subscription` 标记并在通过平台校验后原子写回配置文件；仍保留用户自己添加的手动路由、远程规则集和分流规则。删除该策略订阅或切回 `nodes` 模式时，归属它的策略对象会自动清理，默认规则若指向被清理对象也会自动回退到可用的直连/手动配置。订阅更新同样不会自动重启正在运行的核心，需点击「应用」或执行 `steer apply` 生效。
 
 **状态字段**
 

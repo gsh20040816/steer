@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -47,29 +48,37 @@ func AutomaticUpdateDue(updateInterval string, fetchedAt, now time.Time) (bool, 
 
 const maxSubscriptionBytes = 16 << 20
 
-func Fetch(ctx context.Context, client *http.Client, configured model.Subscription) (ParseResult, error) {
+func FetchRaw(ctx context.Context, client *http.Client, configured model.Subscription) ([]byte, error) {
 	parsedURL, parseErr := url.Parse(configured.URL)
 	if parseErr != nil || (!strings.EqualFold(parsedURL.Scheme, "http") && !strings.EqualFold(parsedURL.Scheme, "https")) || parsedURL.Host == "" {
-		return ParseResult{}, fmt.Errorf("subscription URL must be an absolute HTTP or HTTPS URL")
+		return nil, fmt.Errorf("subscription URL must be an absolute HTTP or HTTPS URL")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, configured.URL, nil)
 	if err != nil {
-		return ParseResult{}, fmt.Errorf("create subscription request: %w", err)
+		return nil, fmt.Errorf("create subscription request: %w", err)
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return ParseResult{}, fmt.Errorf("download subscription: %w", err)
+		return nil, fmt.Errorf("download subscription: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return ParseResult{}, fmt.Errorf("subscription returned HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("subscription returned HTTP %d", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxSubscriptionBytes+1))
 	if err != nil {
-		return ParseResult{}, fmt.Errorf("read subscription: %w", err)
+		return nil, fmt.Errorf("read subscription: %w", err)
 	}
 	if len(body) > maxSubscriptionBytes {
-		return ParseResult{}, fmt.Errorf("subscription exceeds the 16 MiB size limit")
+		return nil, fmt.Errorf("subscription exceeds the 16 MiB size limit")
+	}
+	return body, nil
+}
+
+func Fetch(ctx context.Context, client *http.Client, configured model.Subscription) (ParseResult, error) {
+	body, err := FetchRaw(ctx, client, configured)
+	if err != nil {
+		return ParseResult{}, err
 	}
 	parsed := ParseList(string(body))
 	if len(parsed.Nodes) == 0 {
@@ -86,11 +95,30 @@ func Fetch(ctx context.Context, client *http.Client, configured model.Subscripti
 // written and nothing is applied. One failing subscription does not hold back
 // the others; their failures are joined into the returned error.
 func Update(ctx context.Context, client *http.Client, saved model.Intent, store NodeStore, stateDirectory, id string, validate func(model.Intent) model.Validation) ([]Snapshot, error) {
+	return UpdateWithOptions(ctx, client, saved, store, stateDirectory, id, validate, UpdateOptions{})
+}
+
+// UpdateWithOptions refreshes node-only and full policy subscriptions. For
+// mode=="" or mode=="nodes" subscriptions, opts.SaveConfig is never called and
+// the Saved configuration file remains untouched. For mode=="policy"
+// subscriptions, synced routes, remote rule-sets, DNS profiles, WireGuard
+// tunnels (when AllowWireGuard is true), and rules are validated atomically and
+// persisted through opts.SaveConfig.
+func UpdateWithOptions(
+	ctx context.Context,
+	client *http.Client,
+	saved model.Intent,
+	store NodeStore,
+	stateDirectory, id string,
+	validate func(model.Intent) model.Validation,
+	opts UpdateOptions,
+) ([]Snapshot, error) {
 	scheduleTime := time.Now()
 	var result []Snapshot
 	var failures []error
 	merged := map[string][]model.Node{}
 	candidate := saved
+	policyChanged := false
 	for _, configured := range saved.Subscriptions {
 		if !configured.Enabled || (id != "" && configured.ID != id) {
 			continue
@@ -112,6 +140,32 @@ func Update(ctx context.Context, client *http.Client, saved model.Intent, store 
 				continue
 			}
 		}
+
+		old := SubscriptionNodes(saved, configured.ID)
+		if configured.Mode == "policy" {
+			rawBody, err := FetchRaw(ctx, client, configured)
+			if err != nil {
+				if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, err, time.Now())); saveErr != nil {
+					err = saveErr
+				}
+				failures = append(failures, NewUpdateError(configured.ID, err))
+				continue
+			}
+			synced, syncErr := applyPolicySubscription(candidate, configured, string(rawBody), old, opts)
+			if syncErr != nil {
+				if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, syncErr, time.Now())); saveErr != nil {
+					syncErr = saveErr
+				}
+				failures = append(failures, NewUpdateError(configured.ID, syncErr))
+				continue
+			}
+			candidate = synced.Candidate
+			merged[configured.ID] = synced.MergedNodes
+			policyChanged = true
+			result = append(result, SuccessfulSnapshot(configured, previous, old, synced.MergedNodes, synced.ParseResult, time.Now()))
+			continue
+		}
+
 		fetched, err := Fetch(ctx, client, configured)
 		if err != nil {
 			if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, err, time.Now())); saveErr != nil {
@@ -120,8 +174,7 @@ func Update(ctx context.Context, client *http.Client, saved model.Intent, store 
 			failures = append(failures, NewUpdateError(configured.ID, err))
 			continue
 		}
-		old := SubscriptionNodes(saved, configured.ID)
-		merged[configured.ID] = Merge(configured.ID, old, fetched.Nodes, saved.Routes)
+		merged[configured.ID] = Merge(configured.ID, old, fetched.Nodes, candidate.Routes)
 		candidate.Nodes = Replace(candidate.Nodes, configured.ID, merged[configured.ID])
 		result = append(result, SuccessfulSnapshot(configured, previous, old, merged[configured.ID], fetched, time.Now()))
 	}
@@ -133,10 +186,50 @@ func Update(ctx context.Context, client *http.Client, saved model.Intent, store 
 			issue := validation.Errors[0]
 			return nil, fmt.Errorf("subscription update produced invalid candidate: %s %q option %q: %s", issue.ObjectType, issue.ObjectID, issue.Option, issue.Message)
 		}
+		type nodeStoreBackup struct {
+			id      string
+			existed bool
+			content []byte
+		}
+		backups := make([]nodeStoreBackup, 0, len(result))
 		for _, snapshot := range result {
+			p := store.Path(snapshot.SubscriptionID)
+			raw, readErr := os.ReadFile(p)
+			if readErr == nil {
+				backups = append(backups, nodeStoreBackup{id: snapshot.SubscriptionID, existed: true, content: raw})
+			} else if os.IsNotExist(readErr) {
+				backups = append(backups, nodeStoreBackup{id: snapshot.SubscriptionID, existed: false})
+			} else if store.Directory != "" {
+				return nil, fmt.Errorf("read existing subscription nodes %q: %w", snapshot.SubscriptionID, readErr)
+			}
+		}
+		rollbackNodeStore := func(limit int) {
+			if store.Directory == "" {
+				return
+			}
+			for i := 0; i < limit && i < len(backups); i++ {
+				b := backups[i]
+				p := store.Path(b.id)
+				if b.existed {
+					_ = writeFileAtomic(p, b.content)
+				} else {
+					_ = os.Remove(p)
+				}
+			}
+		}
+		for i, snapshot := range result {
 			if err := store.Save(snapshot.SubscriptionID, merged[snapshot.SubscriptionID]); err != nil {
+				rollbackNodeStore(i)
 				return nil, err
 			}
+		}
+		if policyChanged && opts.SaveConfig != nil {
+			if err := opts.SaveConfig(StripSubscriptionNodes(candidate)); err != nil {
+				rollbackNodeStore(len(backups))
+				return nil, err
+			}
+		}
+		for _, snapshot := range result {
 			if err := SaveSnapshot(stateDirectory, snapshot); err != nil {
 				return nil, err
 			}
@@ -155,8 +248,15 @@ func Merge(subscriptionID string, old, fresh []model.Node, routes []model.Route)
 	}
 	referencedNodeIDs := make(map[string]bool, len(routes))
 	for _, route := range routes {
-		if route.Node != "" {
-			referencedNodeIDs[route.Node] = true
+		for _, nodeID := range route.PrimaryNodes() {
+			if nodeID != "" {
+				referencedNodeIDs[nodeID] = true
+			}
+		}
+		for _, nodeID := range route.UDPNodePool() {
+			if nodeID != "" {
+				referencedNodeIDs[nodeID] = true
+			}
 		}
 	}
 	seen := make(map[string]bool, len(fresh))

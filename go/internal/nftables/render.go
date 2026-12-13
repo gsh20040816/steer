@@ -269,7 +269,7 @@ func CollectDirectRules(value model.Intent) []DirectRule {
 		if !exists || route.Kind != "direct" {
 			break
 		}
-		if rule.AllowedIPs || len(rule.Inbound) > 0 || len(rule.DomainMatch) > 0 || len(rule.Protocol) > 0 {
+		if rule.AllowedIPs || len(rule.Inbound) > 0 || len(rule.RuleSet) > 0 || len(rule.DomainMatch) > 0 || len(rule.Protocol) > 0 {
 			continue
 		}
 		hasGeoIP := false

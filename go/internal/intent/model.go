@@ -7,6 +7,7 @@ const SchemaVersion = 10
 
 type Intent struct {
 	WireGuardTunnels []WireGuardTunnel `json:"wireguard_tunnels,omitempty"`
+	RuleSets         []RuleSet         `json:"rule_sets,omitempty"`
 	Main             Main              `json:"main"`
 	Bootstrap        Bootstrap         `json:"bootstrap"`
 	Nodes            []Node            `json:"nodes"`
@@ -142,20 +143,34 @@ type Subscription struct {
 	Enabled        bool   `json:"enabled"`
 	Name           string `json:"name,omitempty"`
 	URL            string `json:"url"`
+	Mode           string `json:"mode,omitempty"`
 	UpdateInterval string `json:"update_interval,omitempty"`
 }
 
+type RuleSet struct {
+	ID                 string `json:"id"`
+	Enabled            bool   `json:"enabled"`
+	Name               string `json:"name,omitempty"`
+	Format             string `json:"format"`
+	URL                string `json:"url"`
+	Detour             string `json:"detour,omitempty"`
+	UpdateInterval     string `json:"update_interval,omitempty"`
+	SourceSubscription string `json:"source_subscription,omitempty"`
+}
+
 type Route struct {
-	ID       string   `json:"id"`
-	Enabled  bool     `json:"enabled"`
-	Name     string   `json:"name,omitempty"`
-	Kind     string   `json:"kind"`
-	Tunnel   string   `json:"tunnel,omitempty"`
-	Node     string   `json:"node,omitempty"`
-	Nodes    []string `json:"nodes,omitempty"`
-	UDPNode  string   `json:"udp_node,omitempty"`
-	UDPNodes []string `json:"udp_nodes,omitempty"`
-	Detour   string   `json:"detour,omitempty"`
+	ID                 string   `json:"id"`
+	Enabled            bool     `json:"enabled"`
+	Name               string   `json:"name,omitempty"`
+	Kind               string   `json:"kind"`
+	Tunnel             string   `json:"tunnel,omitempty"`
+	Node               string   `json:"node,omitempty"`
+	Nodes              []string `json:"nodes,omitempty"`
+	UDPNode            string   `json:"udp_node,omitempty"`
+	UDPNodes           []string `json:"udp_nodes,omitempty"`
+	Selection          string   `json:"selection,omitempty"`
+	Detour             string   `json:"detour,omitempty"`
+	SourceSubscription string   `json:"source_subscription,omitempty"`
 }
 
 // PrimaryNodes returns the ordered list of primary nodes configured for a
@@ -183,16 +198,17 @@ func (r Route) UDPNodePool() []string {
 }
 
 type DNSProfile struct {
-	ID             string `json:"id"`
-	Enabled        bool   `json:"enabled"`
-	Name           string `json:"name,omitempty"`
-	Protocol       string `json:"protocol"`
-	Server         string `json:"server"`
-	ServerPort     int    `json:"server_port"`
-	DomainStrategy string `json:"domain_strategy,omitempty"`
-	TLSServerName  string `json:"tls_server_name,omitempty"`
-	Path           string `json:"path,omitempty"`
-	Insecure       bool   `json:"insecure,omitempty"`
+	ID                 string `json:"id"`
+	Enabled            bool   `json:"enabled"`
+	Name               string `json:"name,omitempty"`
+	Protocol           string `json:"protocol"`
+	Server             string `json:"server"`
+	ServerPort         int    `json:"server_port"`
+	DomainStrategy     string `json:"domain_strategy,omitempty"`
+	TLSServerName      string `json:"tls_server_name,omitempty"`
+	Path               string `json:"path,omitempty"`
+	Insecure           bool   `json:"insecure,omitempty"`
+	SourceSubscription string `json:"source_subscription,omitempty"`
 }
 
 type LocalProxy struct {
@@ -207,22 +223,24 @@ type LocalProxy struct {
 }
 
 type Rule struct {
-	ID               string   `json:"id"`
-	Enabled          bool     `json:"enabled"`
-	AllowedIPs       bool     `json:"allowed_ips,omitempty"`
-	Default          bool     `json:"default"`
-	Name             string   `json:"name,omitempty"`
-	DNSProfile       string   `json:"dns_profile"`
-	Route            string   `json:"route"`
-	Inbound          []string `json:"inbound,omitempty"`
-	DomainMatch      []string `json:"domain_match,omitempty"`
-	IPMatch          []string `json:"ip_match,omitempty"`
-	SourceIPCIDR     []string `json:"source_ip_cidr,omitempty"`
-	SourceMACAddress []string `json:"source_mac_address,omitempty"`
-	Network          []string `json:"network,omitempty"`
-	Protocol         []string `json:"protocol,omitempty"`
-	Port             []int    `json:"port,omitempty"`
-	PortRange        []string `json:"port_range,omitempty"`
+	ID                 string   `json:"id"`
+	Enabled            bool     `json:"enabled"`
+	AllowedIPs         bool     `json:"allowed_ips,omitempty"`
+	Default            bool     `json:"default"`
+	Name               string   `json:"name,omitempty"`
+	DNSProfile         string   `json:"dns_profile"`
+	Route              string   `json:"route"`
+	Inbound            []string `json:"inbound,omitempty"`
+	RuleSet            []string `json:"rule_set,omitempty"`
+	DomainMatch        []string `json:"domain_match,omitempty"`
+	IPMatch            []string `json:"ip_match,omitempty"`
+	SourceIPCIDR       []string `json:"source_ip_cidr,omitempty"`
+	SourceMACAddress   []string `json:"source_mac_address,omitempty"`
+	Network            []string `json:"network,omitempty"`
+	Protocol           []string `json:"protocol,omitempty"`
+	Port               []int    `json:"port,omitempty"`
+	PortRange          []string `json:"port_range,omitempty"`
+	SourceSubscription string   `json:"source_subscription,omitempty"`
 }
 
 type Issue struct {

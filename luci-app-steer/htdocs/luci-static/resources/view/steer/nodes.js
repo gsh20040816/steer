@@ -685,6 +685,10 @@ function subscriptionNodeActionLabel(action) {
 }
 
 function updateNoticeText(status) {
+	if (status?.mode == 'policy') {
+		return _('Policy subscription synced: %d node(s), %d route(s), %d rule-set(s), %d rule(s). Apply Saved configuration to activate changes.').format(
+			status?.current || 0, status?.route_count || 0, status?.rule_set_count || 0, status?.rule_count || 0);
+	}
 	return _('Subscription nodes updated. The running configuration was not changed. Removed unreferenced nodes were deleted automatically; nodes still used by Routes were kept and should be unreferenced soon. Added %d, current %d, unavailable %d, skipped %d.').format(
 		status?.added || 0, status?.current || 0, (status?.stale || []).length, status?.skipped || 0);
 }
@@ -1290,6 +1294,11 @@ const nodesView = view.extend({
 		const subSec = m.section(form.GridSection, 'subscription', _('Subscriptions'));
 		steer.configureNamedSection(subSec, steer.creationDefaults('subscriptions'));
 		steer.configureOrdering(subSec, 'subscriptions');
+		const rawSubRemove = subSec.handleRemove;
+		subSec.handleRemove = function(sectionId, ev) {
+			steer.pruneSubscriptionPolicyObjects(sectionId);
+			return rawSubRemove.call(this, sectionId, ev);
+		};
 		steer.configureRemovalGuard(subSec,
 			(sectionId) => steer.collectionReferences('subscriptions', sectionId, currentSubNodes),
 			_('Subscription cannot be removed'));
@@ -1313,6 +1322,27 @@ const nodesView = view.extend({
 			try { return new URL(raw).host || raw; } catch (_) { return raw; }
 		};
 
+		o = subSec.option(form.ListValue, 'mode', _('Subscription mode'));
+		(uiSpec.subscription_modes || []).forEach((item) => o.value(item.value, steer.uiSpecLabel(item.label)));
+		o.default = 'nodes';
+		o.rmempty = true;
+		o.textvalue = function(sid) {
+			const mode = uci.get('steer', sid, 'mode') || 'nodes';
+			const choice = (uiSpec.subscription_modes || []).find((item) => item.value == mode);
+			return choice ? steer.uiSpecLabel(choice.label) : mode;
+		};
+		o.write = function(sectionId, value) {
+			const prev = uci.get('steer', sectionId, 'mode') || 'nodes';
+			if (!value || value == 'nodes') {
+				uci.unset('steer', sectionId, 'mode');
+				if (prev == 'policy')
+					steer.pruneSubscriptionPolicyObjects(sectionId);
+			}
+			else {
+				uci.set('steer', sectionId, 'mode', value);
+			}
+		};
+
 		o = subSec.option(form.Value, 'update_interval', _('Update Interval'));
 		o.default = uiSpec.subscription_update_interval_default;
 		o.placeholder = uiSpec.subscription_update_interval_default;
@@ -1327,10 +1357,15 @@ const nodesView = view.extend({
 		o.write = function() {};
 		o.remove = function() {};
 		o.onclick = function(_ev, sectionId) {
+			const isPolicy = uci.get('steer', sectionId, 'mode') == 'policy';
 			return L.resolveDefault(callSubUpdate(sectionId), {}).then((res) => {
 				if (res?.ok) {
 					const status = (res.subscriptions || []).find((item) => item.id == sectionId) || {};
 					ui.addNotification(null, E('p', {}, updateNoticeText(status)), (status.stale || []).length ? 'warning' : 'info');
+					if (isPolicy || status.mode == 'policy') {
+						window.setTimeout(() => window.location.reload(), 600);
+						return;
+					}
 					return refreshSubNodesPanel();
 				}
 				ui.addNotification(null, E('p', {}, steer.subscriptionErrorText(res)), 'danger');

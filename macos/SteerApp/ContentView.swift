@@ -350,6 +350,14 @@ private struct SubTabToolbarPicker: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+        case .rules:
+            Picker("规则与旁路", selection: $navigation.rulesSubTab) {
+                ForEach(RulesSubTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
         case .connections:
             Picker("连接与日志", selection: $navigation.connectionsSubTab) {
                 ForEach(ConnectionsSubTab.allCases) { tab in
@@ -366,7 +374,7 @@ private struct SubTabToolbarPicker: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-        case .overview, .rules:
+        case .overview:
             EmptyView()
         }
     }
@@ -486,7 +494,7 @@ struct PageView: View {
             case .nodes:
                 NodesAndRoutesPage(model: model, navigation: navigation)
             case .rules:
-                DraftCollectionView(model: model, descriptor: .rules)
+                RulesAndRuleSetsPage(model: model, navigation: navigation)
             case .connections:
                 ConnectionsAndLogsPage(model: model, navigation: navigation)
             case .settings:
@@ -551,6 +559,22 @@ private struct NodesAndRoutesPage: View {
         .onChange(of: navigation.nodesSubTab) { newTab in
             if newTab == .nodes {
                 model.refreshSubscriptionNodes()
+            }
+        }
+    }
+}
+
+private struct RulesAndRuleSetsPage: View {
+    let model: AppModel
+    @ObservedObject var navigation: AppNavigationState
+
+    var body: some View {
+        LazyTabHost(activeTab: navigation.rulesSubTab, allTabs: RulesSubTab.allCases) { tab in
+            switch tab {
+            case .rules:
+                DraftCollectionView(model: model, descriptor: .rules)
+            case .ruleSets:
+                DraftCollectionView(model: model, descriptor: .ruleSets)
             }
         }
     }
@@ -914,7 +938,7 @@ struct OverviewView: View {
     }
 
     private func warningGroupScope(_ group: ValidationWarningGroup) -> String {
-        ["node": "节点", "route": "路由", "dns_profile": "DNS", "local_proxy": "本地代理", "rule": "规则"][group.objectType] ?? "配置项"
+        ["node": "节点", "route": "路由", "dns_profile": "DNS", "local_proxy": "本地代理", "rule_set": "远程规则集", "rule": "规则"][group.objectType] ?? "配置项"
     }
 }
 
@@ -967,6 +991,7 @@ struct DraftCollectionDescriptor {
     static let wireguard = Self(key:"wireguard_tunnels",title:"WireGuard 隧道",emptyMessage:"尚未添加隧道",addLabel:"添加隧道",symbol:"lock.shield")
     static let routes = Self(key: "routes", title: "路由", emptyMessage: "尚未添加路由", addLabel: "添加路由", symbol: "arrow.triangle.branch")
     static let dns = Self(key: "dns_profiles", title: "DNS Profile", emptyMessage: "尚未添加 DNS Profile", addLabel: "添加 Profile", symbol: "network")
+    static let ruleSets = Self(key: "rule_sets", title: "远程规则集", emptyMessage: "尚未添加远程规则集", addLabel: "添加规则集", symbol: "tray.and.arrow.down")
     static let rules = Self(key: "rules", title: "顺序规则", emptyMessage: "尚未添加规则", addLabel: "添加规则", symbol: "list.number")
     static let subscriptions = Self(key: "subscriptions", title: "订阅", emptyMessage: "尚未添加订阅", addLabel: "添加订阅", symbol: "arrow.down.circle")
     static let proxies = Self(key: "local_proxies", title: "本地代理", emptyMessage: "尚未添加本地代理", addLabel: "添加入口", symbol: "rectangle.connected.to.line.below")
@@ -1107,6 +1132,7 @@ struct DraftCollectionView: View {
     @State private var wireGuardImportPresented = false
     @State private var nodeExportTarget: DraftItem?
     @State private var selectedNodeGroup = "_manual"
+    @State private var didUserSelectNodeGroup = false
     @State private var nodeSortMode = "default"
     @State private var nodeSortWorstFirst = false
     @State private var draggedItemID: DraftItem.ID?
@@ -1137,7 +1163,13 @@ struct DraftCollectionView: View {
         return groups
     }
     private func activeNodeGroup(in groups: [NodeCollectionGroup]) -> String {
-        groups.contains(where: { $0.id == selectedNodeGroup }) ? selectedNodeGroup : "_manual"
+        if !didUserSelectNodeGroup,
+           selectedNodeGroup == "_manual",
+           groups.first(where: { $0.id == "_manual" })?.count == 0,
+           let firstNonEmpty = groups.first(where: { $0.id != "_manual" && $0.count > 0 }) {
+            return firstNonEmpty.id
+        }
+        return groups.contains(where: { $0.id == selectedNodeGroup }) ? selectedNodeGroup : "_manual"
     }
     private func configuredItems(from allItems: [DraftItem], activeGroup: String) -> [DraftItem] {
         if descriptor.key == "nodes" {
@@ -1183,7 +1215,10 @@ struct DraftCollectionView: View {
                 if descriptor.key == "nodes" {
                     Picker("节点分组", selection: Binding(
                         get: { currentActiveGroup },
-                        set: { selectedNodeGroup = $0 }
+                        set: {
+                            didUserSelectNodeGroup = true
+                            selectedNodeGroup = $0
+                        }
                     )) {
                         ForEach(currentGroups) { group in
                             Text("\(group.label) · \(group.count)").tag(group.id)
@@ -1207,6 +1242,7 @@ struct DraftCollectionView: View {
                 }
                 if descriptor.key == "nodes" {
                     Button {
+                        didUserSelectNodeGroup = true
                         selectedNodeGroup = "_manual"
                         nodeImportPresented = true
                     } label: {
@@ -1723,7 +1759,10 @@ struct DraftCollectionView: View {
     }
 
     private func addItem() {
-        if descriptor.key == "nodes" { selectedNodeGroup = "_manual" }
+        if descriptor.key == "nodes" {
+            didUserSelectNodeGroup = true
+            selectedNodeGroup = "_manual"
+        }
         guard let object = model.newDraftItemObject(for: descriptor.key) else { return }
         editorTarget = DraftEditorTarget(
             key: descriptor.key, index: nil, title: descriptor.addLabel,
@@ -1804,6 +1843,7 @@ struct DraftCollectionView: View {
         }
         actionError = ""
         blockedReferences = []
+        didUserSelectNodeGroup = true
         selectedNodeGroup = "_manual"
         selection = copied.id
         edit(copied)
@@ -1841,13 +1881,16 @@ struct DraftCollectionView: View {
     private func openValidationFocus() {
         let objectType = [
             "wireguard_tunnels":"wireguard_tunnel", "nodes": "node", "routes": "route", "dns_profiles": "dns_profile",
-            "local_proxies": "local_proxy", "rules": "rule", "subscriptions": "subscription",
+            "local_proxies": "local_proxy", "rule_sets": "rule_set", "rules": "rule", "subscriptions": "subscription",
         ][descriptor.key]
         guard let objectType,
               let issue = model.takeValidationFocus(objectType: objectType),
               let objectID = issue.objectID,
               let item = allItems.first(where: { $0.identifier == objectID }) else { return }
-        if descriptor.key == "nodes" { selectedNodeGroup = item.sourceSubscription ?? "_manual" }
+        if descriptor.key == "nodes" {
+            didUserSelectNodeGroup = true
+            selectedNodeGroup = item.sourceSubscription ?? "_manual"
+        }
         selection = item.id
         guard !item.subscriptionOwned,
               let object = model.draftItemObject(for: descriptor.key, at: item.index) else {
@@ -1871,6 +1914,14 @@ struct DraftCollectionView: View {
     private func kindLabel(_ item: DraftItem) -> String {
         if descriptor.key == "routes", item.kind.caseInsensitiveCompare("block") == .orderedSame {
             return "REJECT"
+        }
+        if descriptor.key == "rule_sets" {
+            if item.kind.caseInsensitiveCompare("binary") == .orderedSame { return "SRS" }
+            if item.kind.caseInsensitiveCompare("source") == .orderedSame { return "JSON" }
+        }
+        if descriptor.key == "subscriptions" {
+            if item.kind.caseInsensitiveCompare("policy") == .orderedSame { return "完整策略" }
+            return "仅节点"
         }
         return item.kind.isEmpty ? "—" : item.kind.uppercased()
     }
@@ -2106,7 +2157,9 @@ struct DraftCollectionView: View {
         guard descriptor.key == "subscriptions", let status = model.subscriptionStatus(item.identifier) else {
             return item.detail.isEmpty ? "—" : item.detail
         }
-        var parts = ["\(status.current) 个节点", status.stateLabel]
+        var parts = ["\(status.current) 个节点"]
+        if let policy = status.policySummary { parts.append(policy) }
+        parts.append(status.stateLabel)
         if !status.stale.isEmpty { parts.append("\(status.stale.count) 失效") }
         if let failure = status.lastFailure { parts.append("失败：\(failure.summary)") }
         return parts.joined(separator: " · ")
@@ -2304,6 +2357,13 @@ struct DiagnosticsView: View {
         case "INVALID_PORT": return "端口号必须在 1 到 65535 之间"
         case "INVALID_PROBE_URL": return "探测地址必须是有效的 HTTPS URL，且不能包含凭据或 # 片段"
         case "INVALID_SUBSCRIPTION_URL": return "订阅地址必须是有效的 HTTP 或 HTTPS URL"
+        case "INVALID_SUBSCRIPTION_MODE": return "订阅模式无效（仅支持仅节点或完整分流策略）"
+        case "INVALID_RULESET_FORMAT": return "远程规则集格式无效（仅支持 binary 或 source）"
+        case "INVALID_RULESET_URL": return "远程规则集地址必须是有效的 HTTP 或 HTTPS URL"
+        case "INVALID_RULESET_DETOUR": return "远程规则集的下载路由不能选择拒绝（Reject）出口"
+        case "DANGLING_RULESET": return "所选远程规则集不存在"
+        case "DISABLED_RULESET": return "所选远程规则集已停用"
+        case "DUPLICATE_RULESET": return "同一条规则中重复选择了相同的远程规则集"
         case "INVALID_DOMAIN_MATCH": return "域名匹配表达式格式无效"
         case "INVALID_IP_CIDR": return "IP 或 CIDR 格式无效"
         case "INVALID_GEO_CATEGORY": return "Geo 规则分类不存在或格式无效"
@@ -2503,7 +2563,7 @@ private extension ValidationIssue {
         switch objectType {
         case "steer", "bootstrap", "dns_profile", "local_proxy": return .settings
         case "node", "wireguard_tunnel", "route", "subscription": return .nodes
-        case "rule": return .rules
+        case "rule", "rule_set": return .rules
         default: return nil
         }
     }

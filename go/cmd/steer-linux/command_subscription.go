@@ -23,6 +23,7 @@ func runSubscription(args []string) error {
 	flags := flag.NewFlagSet("subscription", flag.ContinueOnError)
 	configPath := flags.String("config", "/etc/steer/config.json", "canonical JSON configuration file")
 	stateDirectory := flags.String("state-dir", "/var/lib/steer", "subscription snapshot and node store directory")
+	seedDirectory := flags.String("seed-dir", "/usr/share/steer/geodata-seed", "package-owned Geo seed directory")
 	runDirectory := flags.String("run-dir", "/run/steer", "shared operation lock directory")
 	id := flags.String("id", "", "subscription ID")
 	nodeID := flags.String("node", "", "subscription node ID")
@@ -83,7 +84,7 @@ func runSubscription(args []string) error {
 		}
 	default:
 		err := withOperationLock(*runDirectory, func() error {
-			_, err := linuxplatform.UpdateConfiguredSubscriptions(context.Background(), &http.Client{Timeout: 30 * time.Second}, *configPath, *stateDirectory, *id)
+			_, err := linuxplatform.UpdateConfiguredSubscriptionsWithGeoData(context.Background(), &http.Client{Timeout: 30 * time.Second}, *configPath, *stateDirectory, *seedDirectory, *id)
 			return err
 		})
 		if err != nil {

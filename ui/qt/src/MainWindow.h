@@ -92,6 +92,20 @@ private:
     void toggleLocalProxyEnabled(const QString& proxyId);
     void deleteLocalProxy(const QString& proxyId);
     void updateLocalProxyActionButtons();
+
+    void openSubscriptionDialog(const QString& subId);
+    void refreshSelectedSubscription();
+    void deleteSubscription(const QString& subId);
+    void updateSubscriptionActionButtons();
+    void refreshSubscriptionNodes();
+    void prunePolicyObjectsInDraft(const QString& subId);
+    QJsonArray combinedNodesArray() const;
+
+    void openRuleSetDialog(const QString& ruleSetId);
+    void toggleRuleSetEnabled(const QString& ruleSetId);
+    void deleteRuleSet(const QString& ruleSetId);
+    void updateRuleSetActionButtons();
+
     void openDiffDialog();
     void testActiveRouteDelays();
     void refreshPendingDiff();
@@ -118,6 +132,7 @@ private:
     QHash<QString, int> m_memberDelays;
     QJsonObject m_pendingDiff;
     QJsonArray m_connections;
+    QJsonArray m_subscriptionNodes;
     quint64 m_prevDownBytes = 0;
     quint64 m_prevUpBytes = 0;
     bool m_hasPrevBytes = false;
@@ -153,6 +168,9 @@ private:
     QPushButton* m_routeToggleBtn = nullptr;
     QPushButton* m_routeDeleteBtn = nullptr;
     QTableWidget* m_subsTable = nullptr;
+    QPushButton* m_subEditBtn = nullptr;
+    QPushButton* m_subRefreshBtn = nullptr;
+    QPushButton* m_subDeleteBtn = nullptr;
     QTableWidget* m_nodesTable = nullptr;
     QTableWidget* m_wgTable = nullptr;
 
@@ -167,6 +185,10 @@ private:
     QPushButton* m_ruleUpBtn = nullptr;
     QPushButton* m_ruleDownBtn = nullptr;
     QPushButton* m_ruleDeleteBtn = nullptr;
+    QTableWidget* m_ruleSetsTable = nullptr;
+    QPushButton* m_rsEditBtn = nullptr;
+    QPushButton* m_rsToggleBtn = nullptr;
+    QPushButton* m_rsDeleteBtn = nullptr;
     QCheckBox* m_bypassGeoIP = nullptr;
     QLineEdit* m_bypassIfaces = nullptr;
     QLineEdit* m_bypassSrcCIDRs = nullptr;

@@ -175,6 +175,44 @@ final class AppModelRulePolicyTests: XCTestCase {
         XCTAssertEqual(model.draftItemEnabled(in: "rules", identifiedBy: "default"), true)
     }
 
+    func testRemoteRuleSetSummaryDNSBoundaryAndTagFormatting() throws {
+        let model = makeModel()
+        let ruleSetObj = SteerUISpec.creationObject(
+            for: "rule_sets",
+            id: "ruleset-openai",
+            overrides: [
+                "name": .string("OpenAI"),
+                "url": .string("https://example.com/openai.srs"),
+                "detour": .string("proxy"),
+            ]
+        )
+        XCTAssertEqual(ruleSetObj["format"]?.stringValue, "binary")
+        XCTAssertEqual(ruleSetObj["update_interval"]?.stringValue, "24h")
+        XCTAssertTrue(model.appendDraftItem(to: "rule_sets", object: ruleSetObj))
+
+        let aiRule: [String: JSONValue] = [
+            "id": .string("rule-ai"),
+            "enabled": .bool(true),
+            "name": .string("AI Traffic"),
+            "default": .bool(false),
+            "dns_profile": .string("dns"),
+            "route": .string("proxy"),
+            "rule_set": .array([.string("ruleset-openai")]),
+            "network": .array([.string("tcp")]),
+        ]
+        XCTAssertTrue(model.appendDraftItem(to: "rules", object: aiRule))
+
+        XCTAssertEqual(SteerUISpec.ruleSummaryTokens(aiRule), ["rule_set:1", "network:tcp"])
+        XCTAssertFalse(SteerUISpec.ruleDNSContinues(aiRule), "rule_set participates in DNS projection")
+
+        XCTAssertEqual(model.displayName(forCompilerTag: "steer-ruleset-ruleset-openai"), "OpenAI")
+        XCTAssertEqual(
+            model.formatRuleDisplay(rule: "rule_set=steer-ruleset-ruleset-openai", payload: "=> route(steer-route-proxy)"),
+            "OpenAI"
+        )
+        XCTAssertNotNil(model.deletionBlockReason(for: "rule_sets", at: 0))
+    }
+
     private func makeModel() -> AppModel {
         let model = AppModel()
         model.rawJSON = #"""

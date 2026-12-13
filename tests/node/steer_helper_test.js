@@ -165,6 +165,23 @@ function loadHelper(runtime) {
 		save: () => { runtime.sequence.push('save-candidate'); return Promise.resolve(); },
 		unload: (config) => { runtime.unloadedConfigs.push(config); },
 		load: (config) => { runtime.loadedConfigs.push(config); return Promise.resolve(); },
+		add: (config, type, section) => {
+			if (config != 'steer' || !runtime.mutableUci) return section;
+			const obj = { '.type': type, '.name': section };
+			(runtime.uciSectionsByType[type] ||= []).push(obj);
+			runtime.uciSections[section] = obj;
+			return section;
+		},
+		remove: (config, section) => {
+			if (config != 'steer' || !runtime.mutableUci) return;
+			delete runtime.uciSections[section];
+			for (const type of Object.keys(runtime.uciSectionsByType || {}))
+				runtime.uciSectionsByType[type] = runtime.uciSectionsByType[type].filter((s) => s['.name'] != section);
+		},
+		unset: (config, section, option) => {
+			if (config != 'steer' || !runtime.mutableUci) return;
+			if (runtime.uciSections[section]) delete runtime.uciSections[section][option];
+		},
 		get: (config, section, option) => {
 			if (config != 'steer') return null;
 			if (section == 'main' && option == 'enabled') return runtime.enabled;
@@ -177,7 +194,10 @@ function loadHelper(runtime) {
 				runtime.lifecycleState.desired.enabled = value == '1';
 				runtime.lifecycleState.pending = true;
 				runtime.sequence.push('set-enabled');
+				return;
 			}
+			if (config == 'steer' && runtime.mutableUci && runtime.uciSections?.[section])
+				runtime.uciSections[section][option] = value;
 		}
 	};
 	const window = {
@@ -777,6 +797,35 @@ async function main() {
 		{ method: 'route_speedtest', args: [ 'route_a', true ] },
 		{ method: 'node_speedtest', args: [ 'node_a', false ] }
 	], 'LuCI helper forwards every diagnostic argument unchanged');
+
+	runtime.mutableUci = true;
+	const directSec = { '.type': 'route', '.name': 'direct', kind: 'direct', enabled: '1' };
+	const polRouteSec = { '.type': 'route', '.name': 'pol_rt', kind: 'single', enabled: '1', source_subscription: 'pol_sub' };
+	const disabledManualDns = { '.type': 'dns_profile', '.name': 'manual_off_dns', enabled: '0', protocol: 'udp', server: '9.9.9.9', server_port: '53' };
+	const polDnsSec = { '.type': 'dns_profile', '.name': 'pol_dns', enabled: '1', protocol: 'udp', server: '8.8.8.8', server_port: '53', source_subscription: 'pol_sub' };
+	const defaultRuleSec = { '.type': 'rule', '.name': 'default_rule', default: '1', enabled: '1', route: 'pol_rt', dns_profile: 'pol_dns', source_subscription: 'pol_sub' };
+	runtime.uciSectionsByType = {
+		route: [ directSec, polRouteSec ],
+		dns_profile: [ disabledManualDns, polDnsSec ],
+		rule_set: [],
+		rule: [ defaultRuleSec ]
+	};
+	runtime.uciSections = {
+		bootstrap: { server: '223.5.5.5' },
+		direct: directSec,
+		pol_rt: polRouteSec,
+		manual_off_dns: disabledManualDns,
+		pol_dns: polDnsSec,
+		default_rule: defaultRuleSec
+	};
+	helper.pruneSubscriptionPolicyObjects('pol_sub');
+	assert.notEqual(defaultRuleSec.dns_profile, 'manual_off_dns',
+		'LuCI policy removal never assigns a disabled manual DNS profile to the Default rule');
+	assert.equal(runtime.uciSections[defaultRuleSec.dns_profile]?.enabled, '1',
+		'LuCI policy removal synthesizes an enabled fallback DNS profile when remaining profiles are disabled');
+	assert.equal(defaultRuleSec.route, 'direct');
+	delete runtime.mutableUci;
+	delete runtime.uciSectionsByType;
 
 	console.log('Steer LuCI helper regression tests passed.');
 }

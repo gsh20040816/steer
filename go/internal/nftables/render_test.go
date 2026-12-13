@@ -93,6 +93,7 @@ func TestCollectAndRenderLeadingDirectRulesAndBypassPortRanges(t *testing.T) {
 		},
 		Rules: []model.Rule{
 			{ID: "priv_dns", Enabled: true, Route: "direct", DomainMatch: []string{"domain:lan"}},
+			{ID: "remote_rs_direct", Enabled: true, Route: "direct", RuleSet: []string{"rs_direct"}, Network: []string{"tcp"}, Port: []int{443}},
 			{ID: "mac_only", Enabled: true, Route: "direct", SourceMACAddress: []string{"02:00:00:00:00:10"}},
 			{ID: "ssh_direct", Enabled: true, Route: "direct", IPMatch: []string{"69.63.205.9/32", "2605:52c0:1::1/128"}, Network: []string{"tcp"}, Port: []int{22, 26765}},
 			{ID: "fh4", Enabled: true, Route: "direct", SourceMACAddress: []string{"34:5A:60:C7:66:B8"}, Network: []string{"udp"}, Port: []int{3075}, PortRange: []string{"30000:31000"}},

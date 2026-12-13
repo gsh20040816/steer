@@ -39,7 +39,7 @@ const callSessionAccess = rpc.declare({
 });
 const collectionBySectionType = {
 	node: 'nodes', route: 'routes', dns_profile: 'dns_profiles', local_proxy: 'local_proxies',
-	rule: 'rules', subscription: 'subscriptions'
+	rule_set: 'rule_sets', rule: 'rules', subscription: 'subscriptions'
 };
 
 function uciCreationDefaults(collection, overrides) {
@@ -78,11 +78,14 @@ const validationMessages = {
 	DANGLING_DNS_PROFILE: _('The referenced DNS Profile does not exist.'),
 	DANGLING_ROUTE: _('The referenced Route does not exist.'),
 	DANGLING_LOCAL_PROXY: _('The referenced Local Proxy does not exist.'),
+	DANGLING_RULESET: _('The referenced remote rule-set does not exist.'),
 	DISABLED_NODE: _('The referenced Node is disabled.'),
 	DISABLED_DETOUR: _('The referenced detour Route is disabled.'),
 	DISABLED_DNS_PROFILE: _('The referenced DNS Profile is disabled.'),
 	DISABLED_ROUTE: _('The referenced Route is disabled.'),
 	DISABLED_LOCAL_PROXY: _('The referenced Local Proxy is disabled.'),
+	DISABLED_RULESET: _('The referenced remote rule-set is disabled.'),
+	DUPLICATE_RULE_RULESET: _('Rule contains duplicate remote rule-set references.'),
 	ROUTE_DETOUR_CYCLE: _('The Route detour chain contains a cycle.'),
 	PORT_COLLISION: _('The listener conflicts with another configured listener.'),
 	INVALID_LISTEN_ADDRESS: _('Listen address must be an IP address, not a hostname.'),
@@ -111,6 +114,7 @@ const issueObjectLabels = {
 	route: _('Route'),
 	dns_profile: _('DNS profile'),
 	local_proxy: _('Local proxy'),
+	rule_set: _('Remote rule-set'),
 	rule: _('Rule'),
 	subscription: _('Subscription')
 };
@@ -123,6 +127,10 @@ const issueOptionLabels = {
 	detour: _('Detour Route'),
 	tunnel: _('WireGuard Tunnel'),
 	inbound: _('Local proxy entry'),
+	rule_set: _('Remote rule-sets'),
+	mode: _('Subscription mode'),
+	format: _('Rule-set format'),
+	url: _('URL'),
 	node: _('Node'),
 	nodes: _('Candidate Nodes'),
 	udp_node: _('UDP Node'),
@@ -282,6 +290,7 @@ function validateInput(formatName, value) {
 	return {
 		probe_url: _('Enter an absolute HTTPS URL without credentials or a fragment.'),
 		subscription_url: _('Enter an absolute HTTP or HTTPS URL.'),
+		ruleset_url: _('Enter an absolute HTTP or HTTPS URL without a fragment.'),
 		positive_duration: _('Enter a positive duration such as 30m, 6h, or 250ms.'),
 		dns_http_path: _('The DNS HTTP path must start with /.')
 	}[formatName] || _('The field value is invalid.');
@@ -302,7 +311,7 @@ function issueDestination(issue) {
 	return {
 		bootstrap: 'settings', dns_profile: 'settings', local_proxy: 'settings',
 		node: 'nodes', route: 'nodes', subscription: 'nodes',
-		rule: 'rules'
+		rule_set: 'rules', rule: 'rules'
 	}[issue?.object_type];
 }
 
@@ -340,12 +349,15 @@ function routeNodeReferenceOption(route, matcher) {
 function collectionReferences(targetCollection, targetId, subscriptionNodes) {
 	if (targetCollection == 'subscriptions') {
 		/* Subscription nodes live in the node store, not in UCI. The guard
-		 * uses the subscription_nodes read result for ownership. */
+		 * uses the subscription_nodes read result for ownership. Routes owned
+		 * by the same policy subscription are removed together with it and
+		 * do not block deletion. */
 		const owned = Object.fromEntries((subscriptionNodes?.subscriptions || [])
 			.filter((subscription) => subscription.id == targetId)
 			.flatMap((subscription) => subscription.nodes || [])
 			.map((node) => [ node.id, true ]));
 		return uci.sections('steer', 'route').flatMap((route) => {
+			if (route.source_subscription == targetId) return [];
 			const option = routeNodeReferenceOption(route, (id) => !!owned[id]);
 			return option ? [ {
 				objectType: 'route', id: route['.name'], label: sectionDisplayLabel('route', route), option
@@ -606,6 +618,7 @@ return baseclass.extend({
 			dns_profiles: _('DNS Profiles'),
 			local_proxies: _('Local Proxies'),
 			wireguard_tunnels: _('WireGuard'),
+			rule_sets: _('Remote Rule-Sets'),
 			rules: _('Rules')
 		}[section] || section);
 		const actionLabel = (action) => ({
@@ -701,6 +714,54 @@ return baseclass.extend({
 	creationDefaults: function(collection, overrides) { return uciCreationDefaults(collection, overrides); },
 	disambiguateReferences: function(references) { return disambiguateReferences(references); },
 	nextSectionID: function(collection) { return nextSectionID(collection); },
+
+	pruneSubscriptionPolicyObjects: function(subscriptionId) {
+		if (!subscriptionId) return;
+		const removedRoutes = new Set();
+		const removedDNS = new Set();
+		[ 'rule', 'rule_set', 'route', 'dns_profile' ].forEach((type) => {
+			(uci.sections('steer', type) || []).forEach((sec) => {
+				const sid = sec['.name'];
+				if (sec.source_subscription != subscriptionId) return;
+				if (type == 'rule' && sec.default == '1') {
+					uci.unset('steer', sid, 'source_subscription');
+					return;
+				}
+				if (type == 'route' && (sec.kind == 'direct' || sec.kind == 'block')) {
+					uci.unset('steer', sid, 'source_subscription');
+					return;
+				}
+				if (type == 'route' && sid) removedRoutes.add(sid);
+				if (type == 'dns_profile' && sid) removedDNS.add(sid);
+				uci.remove('steer', sid);
+			});
+		});
+		const remainingRoutes = uci.sections('steer', 'route') || [];
+		const remainingDNS = uci.sections('steer', 'dns_profile') || [];
+		const directRoute = remainingRoutes.find((r) => r.kind == 'direct' && r.enabled != '0')
+			|| remainingRoutes.find((r) => r.enabled != '0');
+		let fallbackDNS = remainingDNS.find((d) => d.enabled != '0');
+		const defaultNeedsFallbackDNS = (uci.sections('steer', 'rule') || []).some(
+			(rule) => rule.default == '1' && removedDNS.has(rule.dns_profile)
+		);
+		if (!fallbackDNS && defaultNeedsFallbackDNS) {
+			const newDnsId = nextSectionID('dns_profiles');
+			uci.add('steer', 'dns_profile', newDnsId);
+			uci.set('steer', newDnsId, 'enabled', '1');
+			uci.set('steer', newDnsId, 'protocol', 'udp');
+			uci.set('steer', newDnsId, 'server', uci.get('steer', 'bootstrap', 'server') || '1.1.1.1');
+			uci.set('steer', newDnsId, 'server_port', '53');
+			fallbackDNS = uci.get('steer', newDnsId);
+		}
+		(uci.sections('steer', 'rule') || []).forEach((rule) => {
+			if (rule.default != '1') return;
+			const sid = rule['.name'];
+			if (directRoute && removedRoutes.has(rule.route))
+				uci.set('steer', sid, 'route', directRoute['.name']);
+			if (fallbackDNS && removedDNS.has(rule.dns_profile))
+				uci.set('steer', sid, 'dns_profile', fallbackDNS['.name']);
+		});
+	},
 
 	configureNamedSection: function(section, defaults, beforeSectionId) {
 		const handleAdd = section.handleAdd;

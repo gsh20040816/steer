@@ -4,6 +4,7 @@ package compiler
 
 import (
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -82,6 +83,7 @@ func CollectUnderlay(intent model.Intent) Underlay {
 
 	routes := indexRoutes(intent.Routes)
 	profiles := indexDNSProfiles(intent.DNSProfiles)
+	ruleSets := indexRuleSets(intent.RuleSets)
 	for _, rule := range intent.Rules {
 		if !rule.Enabled {
 			continue
@@ -89,6 +91,19 @@ func CollectUnderlay(intent model.Intent) Underlay {
 		if routes[rule.Route].Kind == "direct" {
 			if profile, ok := profiles[rule.DNSProfile]; ok && profile.Enabled {
 				addHost(profile.Server, false)
+			}
+		}
+		if !rule.Default {
+			for _, rsID := range rule.RuleSet {
+				rs, ok := ruleSets[rsID]
+				if !ok || !rs.Enabled {
+					continue
+				}
+				if rs.Detour == "" || routes[rs.Detour].Kind == "direct" {
+					if parsed, err := url.Parse(rs.URL); err == nil {
+						addHost(parsed.Hostname(), false)
+					}
+				}
 			}
 		}
 	}

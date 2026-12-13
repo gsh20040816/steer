@@ -111,6 +111,7 @@ func (store IntentStore) Load() (model.Intent, string, error) {
 // Save writes only the configuration after validating it with the stored
 // subscription nodes attached.
 func (store IntentStore) Save(config model.Intent, expectedRevision string) (string, error) {
+	config, _ = subscription.PruneOrphanPolicyObjects(config)
 	value, err := store.Complete(config)
 	if err != nil {
 		return "", err

@@ -235,12 +235,14 @@ function matchSummaryTokens(sectionId) {
 
 function matchDNSContinues(sectionId) {
 	const populated = uiSpec.rule_match_fields.filter((field) => asList(uci.get('steer', sectionId, field)).length > 0);
-	return !populated.includes('domain_match') && populated.some((field) => uiSpec.rule_connection_only_fields.includes(field));
+	return !populated.includes('domain_match') && !populated.includes('rule_set') &&
+		populated.some((field) => uiSpec.rule_connection_only_fields.includes(field));
 }
 
 function matchSummary(sectionId) {
 	let parts = [];
 	const inbounds = asList(uci.get('steer', sectionId, 'inbound'));
+	const ruleSets = asList(uci.get('steer', sectionId, 'rule_set')).length;
 	const domains = asList(uci.get('steer', sectionId, 'domain_match')).length;
 	const clients = asList(uci.get('steer', sectionId, 'source_ip_cidr')).length;
 	const macs = asList(uci.get('steer', sectionId, 'source_mac_address')).length;
@@ -251,6 +253,8 @@ function matchSummary(sectionId) {
 	const portRanges = asList(uci.get('steer', sectionId, 'port_range')).length;
 	if (inbounds.length)
 		parts.push(_('%d inbounds').format(inbounds.length));
+	if (ruleSets)
+		parts.push(_('%d remote rule-sets').format(ruleSets));
 	if (domains)
 		parts.push(_('%d domain patterns').format(domains));
 	if (clients)
@@ -286,6 +290,7 @@ return view.extend({
 		const dnsProfiles = uci.sections('steer', 'dns_profile');
 		const routes = uci.sections('steer', 'route');
 		const localProxies = uci.sections('steer', 'local_proxy');
+		const ruleSets = uci.sections('steer', 'rule_set');
 		const nodeNames = {};
 		(uci.sections('steer', 'node') || []).forEach((n) => { nodeNames[n['.name']] = n.name || _('Unnamed'); });
 		(subNodesResp?.subscriptions || []).forEach((sub) => {
@@ -297,6 +302,15 @@ return view.extend({
 		const dnsReferences = collectReferences(dnsProfiles, rules, 'dns_profile', null, nodeNames, _('Missing DNS profile'));
 		const routeReferences = collectReferences(routes, rules, 'route', routeReferenceLabel, nodeNames, _('Missing route'));
 		const inboundReferences = collectReferences(localProxies, rules, 'inbound', null, nodeNames, _('Missing local proxy'));
+		const ruleSetReferences = collectReferences(ruleSets, rules, 'rule_set', null, nodeNames, _('Missing remote rule-set'));
+		const ruleSetDetourReferences = collectReferences(
+			routes.filter((r) => r.kind != 'block'),
+			ruleSets,
+			'detour',
+			routeReferenceLabel,
+			nodeNames,
+			_('Missing route')
+		);
 
 		m = new form.Map('steer', '');
 
@@ -324,6 +338,53 @@ return view.extend({
 		o.validate = validatePortRange;
 		o.rmempty = true;
 		o = bypass.option(form.DynamicList, 'proxy_override_ip', _('Proxy Override IPs'));
+		o.rmempty = true;
+
+		const rsSec = m.section(form.GridSection, 'rule_set', _('Remote Rule-Sets'),
+			_('Subscribe to remote sing-box rule-set URLs (.srs binary or .json source) for reuse across steering rules.'));
+		steer.configureNamedSection(rsSec, steer.creationDefaults('rule_sets'));
+		steer.configureOrdering(rsSec, 'rule_sets');
+		steer.configureRemovalGuard(rsSec, (sectionId) => steer.collectionReferences('rule_sets', sectionId),
+			_('Remote rule-set is still referenced'));
+		rsSec.addremove = true;
+		rsSec.nodescriptions = true;
+		rsSec.addbtntitle = _('Add remote rule-set');
+
+		o = rsSec.option(form.Flag, 'enabled', _('Enabled'));
+		o.default = '1';
+		o.editable = true;
+
+		o = rsSec.option(form.Value, 'name', _('Name'));
+		o.rmempty = true;
+		o.optional = true;
+
+		o = rsSec.option(form.ListValue, 'format', _('Rule-set format'));
+		(uiSpec.rule_set_formats || []).forEach((item) => o.value(item.value, steer.uiSpecLabel(item.label)));
+		o.default = 'binary';
+		o.rmempty = false;
+
+		o = rsSec.option(form.Value, 'url', _('Rule-set URL'));
+		o.rmempty = false;
+		o.placeholder = 'https://example.com/rules.srs';
+		o.validate = (_sectionId, value) => steer.validateInput('ruleset_url', value);
+		o.textvalue = function(sid) {
+			const raw = uci.get('steer', sid, 'url') || '';
+			try {
+				const parsed = new URL(raw);
+				return parsed.host + parsed.pathname;
+			}
+			catch (_) { return raw; }
+		};
+
+		o = rsSec.option(form.ListValue, 'detour', _('Detour Route'));
+		o.value('', _('Direct'));
+		addReferences(o, ruleSetDetourReferences);
+		o.rmempty = true;
+
+		o = rsSec.option(form.Value, 'update_interval', _('Update Interval'));
+		o.default = '24h';
+		o.placeholder = '24h';
+		o.validate = (_sectionId, value) => steer.validateInput('positive_duration', value);
 		o.rmempty = true;
 
 		s = m.section(form.GridSection, 'rule', _('Ordered steering rules'));
@@ -377,6 +438,13 @@ return view.extend({
 			o.modalonly = true;
 			addReferences(o, inboundReferences);
 			o.description = _('Optionally limit this rule to one or more user-created local proxy endpoints.');
+		}
+
+		if (ruleSetReferences.length) {
+			o = s.taboption('match', form.MultiValue, 'rule_set', _('Remote rule-sets'));
+			o.modalonly = true;
+			addReferences(o, ruleSetReferences);
+			o.description = _('Match traffic against one or more subscribed remote sing-box rule-sets.');
 		}
 
 		o = s.taboption('match', MatchEditor, 'domain_match', _('Domain match'));
@@ -443,7 +511,9 @@ return view.extend({
 		o.rmempty = false;
 		addReferences(o, routeReferences);
 
-		return m.render().then((formNode) => steer.focusSection(orderedSection, 'rule').then(() => {
+		return m.render().then((formNode) => steer.focusSection(orderedSection, 'rule')
+			.then((focused) => focused || steer.focusSection(rsSec, 'rule_set'))
+			.then(() => {
 			formNode?.querySelector?.('#cbi-steer-main')?.classList?.add('steer-named-grid');
 			return E('div', { 'class': 'steer-page steer-form-page' }, [
 				E('div', { 'class': 'steer-header' }, [

@@ -123,3 +123,15 @@ void SteerClient::applyDocument(const QString& document, const QString& expected
 void SteerClient::runProbe(const QString& kind, Callback cb) {
     request({{"operation", "probe"}, {"kind", kind}}, std::move(cb));
 }
+
+void SteerClient::fetchSubscriptionNodes(Callback cb) {
+    request({{"operation", "subscription-nodes"}}, std::move(cb));
+}
+
+void SteerClient::updateSubscription(const QString& id, Callback cb) {
+    QJsonObject req{{"operation", "subscription-update"}};
+    if (!id.trimmed().isEmpty()) {
+        req.insert("id", id.trimmed());
+    }
+    request(req, std::move(cb));
+}

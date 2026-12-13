@@ -1571,3 +1571,69 @@ msgstr "变更详情"
 
 msgid "changes"
 msgstr "处变更"
+
+msgid "%d remote rule-sets"
+msgstr "%d 个远程规则集"
+
+msgid "Add remote rule-set"
+msgstr "添加远程规则集"
+
+msgid "Binary (.srs)"
+msgstr "二进制 (.srs)"
+
+msgid "Enter an absolute HTTP or HTTPS URL without a fragment."
+msgstr "请输入不带片段（#）的完整 HTTP 或 HTTPS 地址。"
+
+msgid "Full policy (nodes + rules)"
+msgstr "完整分流策略（节点 + 规则）"
+
+msgid "Match traffic against one or more subscribed remote sing-box rule-sets."
+msgstr "匹配一个或多个订阅的远程 sing-box 规则集。"
+
+msgid "Missing remote rule-set"
+msgstr "缺失远程规则集"
+
+msgid "Nodes only"
+msgstr "仅节点"
+
+msgid "Policy subscription synced: %d node(s), %d route(s), %d rule-set(s), %d rule(s). Apply Saved configuration to activate changes."
+msgstr "策略订阅已同步：%d 个节点、%d 条路由、%d 个规则集、%d 条分流规则。点击「应用已保存配置」即可生效。"
+
+msgid "Remote Rule-Sets"
+msgstr "远程规则集"
+
+msgid "Remote rule-set"
+msgstr "远程规则集"
+
+msgid "Remote rule-set is still referenced"
+msgstr "该远程规则集仍被规则引用"
+
+msgid "Remote rule-sets"
+msgstr "远程规则集"
+
+msgid "Rule contains duplicate remote rule-set references."
+msgstr "规则中包含重复的远程规则集引用。"
+
+msgid "Rule-set URL"
+msgstr "规则集地址"
+
+msgid "Rule-set format"
+msgstr "规则集格式"
+
+msgid "Source (.json)"
+msgstr "源码 (.json)"
+
+msgid "Subscribe to remote sing-box rule-set URLs (.srs binary or .json source) for reuse across steering rules."
+msgstr "订阅远程 sing-box 规则集地址（.srs 二进制或 .json 源码），供分流规则复用。"
+
+msgid "Subscription mode"
+msgstr "订阅模式"
+
+msgid "The referenced remote rule-set does not exist."
+msgstr "所引用的远程规则集不存在。"
+
+msgid "The referenced remote rule-set is disabled."
+msgstr "所引用的远程规则集已停用。"
+
+msgid "URL"
+msgstr "地址"

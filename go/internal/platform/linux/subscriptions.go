@@ -36,14 +36,44 @@ func ReadSubscriptionStatus(configPath, stateDirectory string) ([]SubscriptionSt
 }
 
 // UpdateConfiguredSubscriptions writes only the node store and the status
-// snapshots; config.json and its revision are never changed.
+// snapshots for node-only subscriptions (leaving config.json and its revision
+// untouched). For mode=="policy" subscriptions, synced policy objects are
+// atomically persisted to config.json after validation succeeds.
 func UpdateConfiguredSubscriptions(ctx context.Context, client *http.Client, configPath, stateDirectory, id string) ([]SubscriptionSnapshot, error) {
+	return UpdateConfiguredSubscriptionsWithGeoData(ctx, client, configPath, stateDirectory, "", id)
+}
+
+func UpdateConfiguredSubscriptionsWithGeoData(ctx context.Context, client *http.Client, configPath, stateDirectory, geoDataDirectory, id string) ([]SubscriptionSnapshot, error) {
 	store := SavedStore(configPath, stateDirectory)
-	saved, _, err := store.LoadSaved()
+	store.GeoDataDirectory = geoDataDirectory
+	saved, expectedRevision, err := store.LoadSaved()
 	if err != nil {
 		return nil, err
 	}
-	return subscription.Update(ctx, client, saved, store.nodes(), stateDirectory, id, Validate)
+	validateFn := Validate
+	if geoDataDirectory != "" {
+		validateFn = func(v model.Intent) model.Validation {
+			return ValidateWithGeoDataDirectory(v, geoDataDirectory)
+		}
+	}
+	return subscription.UpdateWithOptions(ctx, client, saved, store.nodes(), stateDirectory, id, validateFn, subscription.UpdateOptions{
+		AllowWireGuard: false,
+		AvailableGeo:   subscription.AvailableGeoFromDirectory(geoDataDirectory),
+		SaveConfig: func(cfg model.Intent) error {
+			_, currentRevision, loadErr := store.Load()
+			if loadErr != nil {
+				return loadErr
+			}
+			if currentRevision != expectedRevision {
+				return ErrRevisionConflict
+			}
+			var encoded bytes.Buffer
+			if encErr := model.EncodeJSON(&encoded, cfg); encErr != nil {
+				return encErr
+			}
+			return atomicWrite(store.normalizedPath(), encoded.Bytes())
+		},
+	})
 }
 
 func CleanSubscriptionNode(configPath, stateDirectory, id, nodeID string) error {

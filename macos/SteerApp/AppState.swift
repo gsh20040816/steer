@@ -34,6 +34,13 @@ enum NodesSubTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum RulesSubTab: String, CaseIterable, Identifiable {
+    case rules = "分流规则"
+    case ruleSets = "远程规则集"
+
+    var id: String { rawValue }
+}
+
 enum ConnectionsSubTab: String, CaseIterable, Identifiable {
     case live = "活跃连接"
     case diagnostics = "诊断与日志"
@@ -156,12 +163,14 @@ struct OverviewCounts: Decodable, Sendable {
     var routes = 0
     var dnsProfiles = 0
     var localProxies = 0
+    var ruleSets = 0
     var rules = 0
 
     enum CodingKeys: String, CodingKey {
         case nodes, subscriptions, routes, rules
         case dnsProfiles = "dns_profiles"
         case localProxies = "local_proxies"
+        case ruleSets = "rule_sets"
     }
 }
 
@@ -306,6 +315,7 @@ struct IntentDiffChange: Codable, Sendable, Equatable, Identifiable {
         case "dns_profiles": return "DNS 配置"
         case "local_proxies": return "本地入口"
         case "wireguard_tunnels": return "WireGuard"
+        case "rule_sets": return "远程规则集"
         case "rules": return "分流规则"
         default: return section
         }
@@ -340,6 +350,8 @@ struct IntentDiffChange: Codable, Sendable, Equatable, Identifiable {
             case "credentials": return "凭据"
             case "transport": return "传输层"
             case "tls": return "TLS"
+            case "mode": return "订阅模式"
+            case "format": return "规则集格式"
             case "url": return "订阅地址"
             case "update_interval": return "更新周期"
             case "kind": return "路由类型"
@@ -401,7 +413,7 @@ struct IntentDiffPayload: Codable, Sendable, Equatable {
         }
         let mode = willRestart ? "将重启核心" : (hotSwitchOnly ? "热切换（无需重启）" : "将应用变更")
         let grouped = Dictionary(grouping: changes, by: \.sectionLabel)
-        let orderedLabels = ["基础设置", "引导 DNS", "路由", "分流规则", "节点", "DNS 配置", "订阅", "本地入口", "WireGuard"]
+        let orderedLabels = ["基础设置", "引导 DNS", "路由", "分流规则", "远程规则集", "节点", "DNS 配置", "订阅", "本地入口", "WireGuard"]
         var parts: [String] = []
         for label in orderedLabels {
             guard let items = grouped[label], !items.isEmpty else { continue }
@@ -619,23 +631,30 @@ struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
     let name: String?
     let url: String
     let enabled: Bool
+    let mode: String
     let updateInterval: String?
     let neverFetched: Bool
     let lastSuccess: String?
     let lastFailure: SubscriptionFailure?
     let nodeCount: Int
+    let routeCount: Int
+    let ruleSetCount: Int
+    let ruleCount: Int
     let current: Int
     let added: Int
     let skipped: Int
     let stale: [SubscriptionStaleNode]
 
     enum CodingKeys: String, CodingKey {
-        case id, name, url, enabled, current, added, skipped, stale
+        case id, name, url, enabled, mode, current, added, skipped, stale
         case updateInterval = "update_interval"
         case neverFetched = "never_fetched"
         case lastSuccess = "last_success"
         case lastFailure = "last_failure"
         case nodeCount = "node_count"
+        case routeCount = "route_count"
+        case ruleSetCount = "rule_set_count"
+        case ruleCount = "rule_count"
     }
 
     init(from decoder: Decoder) throws {
@@ -644,15 +663,27 @@ struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
         name = try container.decodeIfPresent(String.self, forKey: .name)
         url = try container.decode(String.self, forKey: .url)
         enabled = try container.decode(Bool.self, forKey: .enabled)
+        let rawMode = try container.decodeIfPresent(String.self, forKey: .mode) ?? ""
+        mode = rawMode.isEmpty ? "nodes" : rawMode
         updateInterval = try container.decodeIfPresent(String.self, forKey: .updateInterval)
         neverFetched = try container.decodeIfPresent(Bool.self, forKey: .neverFetched) ?? true
         lastSuccess = try container.decodeIfPresent(String.self, forKey: .lastSuccess)
         lastFailure = try container.decodeIfPresent(SubscriptionFailure.self, forKey: .lastFailure)
         nodeCount = try container.decodeIfPresent(Int.self, forKey: .nodeCount) ?? 0
+        routeCount = try container.decodeIfPresent(Int.self, forKey: .routeCount) ?? 0
+        ruleSetCount = try container.decodeIfPresent(Int.self, forKey: .ruleSetCount) ?? 0
+        ruleCount = try container.decodeIfPresent(Int.self, forKey: .ruleCount) ?? 0
         current = try container.decodeIfPresent(Int.self, forKey: .current) ?? 0
         added = try container.decodeIfPresent(Int.self, forKey: .added) ?? 0
         skipped = try container.decodeIfPresent(Int.self, forKey: .skipped) ?? 0
         stale = try container.decodeIfPresent([SubscriptionStaleNode].self, forKey: .stale) ?? []
+    }
+
+    var isPolicyMode: Bool { mode == "policy" }
+
+    var policySummary: String? {
+        guard isPolicyMode else { return nil }
+        return "\(routeCount) 路由 · \(ruleSetCount) 规则集 · \(ruleCount) 规则"
     }
 
     var stateLabel: String {
@@ -865,7 +896,7 @@ indirect enum JSONValue: Codable, Sendable, Equatable {
 }
 
 enum RuleDraftPolicy {
-    static let matchKeys = ["allowed_ips",
+    static let matchKeys = ["allowed_ips", "rule_set",
         "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address",
         "network", "protocol", "port", "port_range",
     ]
@@ -965,6 +996,7 @@ enum RouteNodePool {
             object.removeValue(forKey: "nodes")
             object.removeValue(forKey: "udp_node")
             object.removeValue(forKey: "udp_nodes")
+            object.removeValue(forKey: "selection")
             object.removeValue(forKey: "detour")
             return
         }
@@ -1881,6 +1913,7 @@ struct HelperBackendClient: BackendClient {
 final class AppNavigationState: ObservableObject {
     @Published var selectedPage: AppPage = .overview
     @Published var nodesSubTab: NodesSubTab = .routes
+    @Published var rulesSubTab: RulesSubTab = .rules
     @Published var connectionsSubTab: ConnectionsSubTab = .live
     @Published var settingsSubTab: SettingsSubTab = .general
 }
@@ -1897,6 +1930,11 @@ final class AppModel: ObservableObject {
     var nodesSubTab: NodesSubTab {
         get { navigation.nodesSubTab }
         set { navigation.nodesSubTab = newValue }
+    }
+
+    var rulesSubTab: RulesSubTab {
+        get { navigation.rulesSubTab }
+        set { navigation.rulesSubTab = newValue }
     }
 
     var connectionsSubTab: ConnectionsSubTab {
@@ -2348,6 +2386,10 @@ final class AppModel: ObservableObject {
             settingsSubTab = .proxies
         case "rule":
             selectedPage = .rules
+            rulesSubTab = .rules
+        case "rule_set":
+            selectedPage = .rules
+            rulesSubTab = .ruleSets
         case "subscription":
             selectedPage = .nodes
             nodesSubTab = .subscriptions
@@ -2368,7 +2410,9 @@ final class AppModel: ObservableObject {
         case "wireguard":
             selectedPage = .nodes; nodesSubTab = .wireguard
         case "rules":
-            selectedPage = .rules
+            selectedPage = .rules; rulesSubTab = .rules
+        case "rule_sets":
+            selectedPage = .rules; rulesSubTab = .ruleSets
         case "dns":
             selectedPage = .settings; settingsSubTab = .dns
         case "proxies":
@@ -2491,6 +2535,8 @@ final class AppModel: ObservableObject {
             let kind = object["type"]?.stringValue
                 ?? object["kind"]?.stringValue
                 ?? object["protocol"]?.stringValue
+                ?? object["format"]?.stringValue
+                ?? (collection == "subscriptions" ? (object["mode"]?.stringValue ?? "nodes") : nil)
                 ?? (object["default"]?.boolValue == true ? "default" : "")
             if collection == "routes" {
                 if kind == "direct" { return "直连" }
@@ -2563,11 +2609,16 @@ final class AppModel: ObservableObject {
         if trimmed.hasPrefix("steer-geoip-") {
             return "geoip:" + trimmed.dropFirst("steer-geoip-".count)
         }
+        if trimmed.hasPrefix("steer-ruleset-") {
+            let id = String(trimmed.dropFirst("steer-ruleset-".count))
+            return lookupName(collection: "rule_sets", id: id) ?? "未命名规则集"
+        }
         if let found = lookupName(collection: "routes", id: trimmed)
             ?? lookupNodeName(id: trimmed)
             ?? lookupName(collection: "wireguard_tunnels", id: trimmed)
             ?? lookupName(collection: "local_proxies", id: trimmed)
             ?? lookupName(collection: "dns_profiles", id: trimmed)
+            ?? lookupName(collection: "rule_sets", id: trimmed)
             ?? lookupName(collection: "rules", id: trimmed) {
             return found
         }
@@ -2580,6 +2631,7 @@ final class AppModel: ObservableObject {
             ("wg-", "未命名隧道"),
             ("proxy-", "未命名本地代理"),
             ("dns-", "DNS"),
+            ("ruleset-", "远程规则集"),
             ("rule-", "自定义规则"),
             ("subscription-", "订阅"),
         ] where trimmed.hasPrefix(prefix) {
@@ -2607,8 +2659,8 @@ final class AppModel: ObservableObject {
             .replacingOccurrences(of: "steer-geosite-", with: "geosite:")
             .replacingOccurrences(of: "steer-geoip-", with: "geoip:")
 
-        // Replace embedded compiler tags (steer-route-*, steer-node-*, steer-wg-*, steer-local-*, steer-dns-*, etc.) and raw cfg* IDs
-        let pattern = #"steer-(?:route|node|wg|local|dns|tun|geodata)-[A-Za-z0-9_-]+|\bsteer-(?:dns|tun)\b|\bcfg(?:[0-9a-fA-F]{4,}|[-_][A-Za-z0-9_-]+)\b"#
+        // Replace embedded compiler tags (steer-route-*, steer-node-*, steer-wg-*, steer-local-*, steer-dns-*, steer-ruleset-*, etc.) and raw cfg* IDs
+        let pattern = #"steer-(?:route|node|wg|local|dns|ruleset|tun|geodata)-[A-Za-z0-9_-]+|\bsteer-(?:dns|tun)\b|\bcfg(?:[0-9a-fA-F]{4,}|[-_][A-Za-z0-9_-]+)\b"#
         if let regex = try? NSRegularExpression(pattern: pattern) {
             let ns = text as NSString
             let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
@@ -3207,6 +3259,15 @@ final class AppModel: ObservableObject {
             ?? "overview:\(kind)"
     }
 
+    private func isPolicySubscription(_ id: String) -> Bool {
+        if let root = parseDraft()?.objectValue,
+           let subs = root["subscriptions"]?.arrayValue,
+           let draftObj = subs.compactMap(\.objectValue).first(where: { $0["id"]?.stringValue == id }) {
+            if draftObj["mode"]?.stringValue == "policy" { return true }
+        }
+        return subscriptionStatus(id)?.isPolicyMode == true
+    }
+
     func updateSubscription(_ id: String) {
         let operationID = "update:\(id)"
         guard pendingDraftAction == nil else { return }
@@ -3214,8 +3275,13 @@ final class AppModel: ObservableObject {
             message = "已停用的订阅不能更新；请先启用并保存配置"
             return
         }
+        let policyMode = isPolicySubscription(id)
+        if policyMode && isDirty {
+            message = "同步完整策略订阅前，请先保存或丢弃工作副本中的未保存修改"
+            return
+        }
         guard activeSubscriptionOperationIDs.insert(operationID).inserted else { return }
-        message = "正在更新订阅…"
+        message = policyMode ? "正在同步完整分流策略订阅…" : "正在更新订阅…"
         Task {
             defer { activeSubscriptionOperationIDs.remove(operationID) }
             var failure: Error?
@@ -3225,13 +3291,29 @@ final class AppModel: ObservableObject {
                 failure = error
             }
             await refreshAfterSubscriptionStoreChange()
+            if policyMode && failure == nil && !isDirty {
+                if let snapshot = try? await backend.loadConfiguration(),
+                   snapshot.revision != savedRevision {
+                    replaceDraft(with: snapshot)
+                    if overviewLifecycle.saved.available {
+                        validation = overviewLifecycle.saved.validation
+                    }
+                    schedulePendingDiffRefresh()
+                }
+            }
             if let failure {
                 let summary = subscriptionStatus(id)?.lastFailure?.summary ?? subscriptionNodeFailureText(failure)
                 message = "订阅更新失败：\(summary)"
                 return
             }
-            let updateSummary = subscriptionStatus(id)?.inventorySummary ?? "节点库存已更新"
-            message = "订阅节点已更新，当前运行配置未改变；无引用的消失节点已自动删除，仍被路由使用的节点已自动保留并应尽快解除引用。\(updateSummary)"
+            let status = subscriptionStatus(id)
+            let updateSummary = status?.inventorySummary ?? "节点库存已更新"
+            if status?.isPolicyMode == true {
+                let policyDetail = status?.policySummary.map { "（\($0)）" } ?? ""
+                message = "完整分流策略已同步到已保存配置\(policyDetail)；点击「立即应用」或顶部开关即可生效。\(updateSummary)"
+            } else {
+                message = "订阅节点已更新，当前运行配置未改变；无引用的消失节点已自动删除，仍被路由使用的节点已自动保留并应尽快解除引用。\(updateSummary)"
+            }
         }
     }
 
@@ -3430,6 +3512,8 @@ final class AppModel: ObservableObject {
             let kind = object["type"]?.stringValue
                 ?? object["kind"]?.stringValue
                 ?? object["protocol"]?.stringValue
+                ?? object["format"]?.stringValue
+                ?? (key == "subscriptions" ? (object["mode"]?.stringValue ?? "nodes") : nil)
                 ?? (object["default"]?.boolValue == true ? "default" : "")
             let detail = draftItemDetail(key: key, object: object)
             return DraftItem(
@@ -3751,7 +3835,7 @@ final class AppModel: ObservableObject {
         for key in ["main", "bootstrap"] {
             if let id = source[key]?.objectValue?["id"]?.stringValue { used.insert(id) }
         }
-        for key in ["nodes", "subscriptions", "routes", "dns_profiles", "local_proxies", "rules", "wireguard_tunnels"] {
+        for key in ["nodes", "subscriptions", "routes", "dns_profiles", "local_proxies", "rule_sets", "rules", "wireguard_tunnels"] {
             for item in source[key]?.arrayValue ?? [] {
                 if let id = item.objectValue?["id"]?.stringValue { used.insert(id) }
             }
@@ -3771,6 +3855,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func replaceDraftItem(in key: String, at index: Int, object: [String: JSONValue]) -> Bool {
         var replaced = false
+        var prunedSubscriptionID: String?
         mutateCollection(key) { values in
             guard values.indices.contains(index), let existing = values[index].objectValue else { return }
             if key == "rules" {
@@ -3782,9 +3867,18 @@ final class AppModel: ObservableObject {
                     values[index] = .object(replacement)
                 }
             } else {
+                if key == "subscriptions",
+                   existing["mode"]?.stringValue == "policy",
+                   object["mode"]?.stringValue != "policy",
+                   let subID = existing["id"]?.stringValue, !subID.isEmpty {
+                    prunedSubscriptionID = subID
+                }
                 values[index] = .object(object)
             }
             replaced = true
+        }
+        if let prunedSubscriptionID {
+            prunePolicyObjectsFromDraft(subscriptionID: prunedSubscriptionID)
         }
         return replaced
     }
@@ -3921,12 +4015,135 @@ final class AppModel: ObservableObject {
             message = reason
             return
         }
-        // Deleting a subscription only removes it from the draft. Its stored
-        // nodes are not part of the draft; the backend deletes them after the
-        // next successful save.
+        var removedSubscriptionID: String?
+        // Deleting a subscription removes it (and any policy-synced objects it
+        // owns) from the draft. Its stored nodes are not part of the draft; the
+        // backend deletes them after the next successful save.
         mutateCollection(key) { values in
             guard values.indices.contains(index) else { return }
+            if key == "subscriptions" {
+                removedSubscriptionID = values[index].objectValue?["id"]?.stringValue
+            }
             values.remove(at: index)
+        }
+        if let removedSubscriptionID, !removedSubscriptionID.isEmpty {
+            prunePolicyObjectsFromDraft(subscriptionID: removedSubscriptionID)
+        }
+    }
+
+    private func prunePolicyObjectsFromDraft(subscriptionID: String) {
+        guard !subscriptionID.isEmpty, var root = parseDraft()?.objectValue else { return }
+        var changed = false
+        var removedRouteIDs = Set<String>()
+        var removedDNSIDs = Set<String>()
+
+        for collection in ["wireguard_tunnels", "rule_sets", "dns_profiles"] {
+            guard case let .array(items)? = root[collection] else { continue }
+            var filtered: [JSONValue] = []
+            for item in items {
+                if item.objectValue?["source_subscription"]?.stringValue == subscriptionID {
+                    if collection == "dns_profiles", let id = item.objectValue?["id"]?.stringValue, !id.isEmpty {
+                        removedDNSIDs.insert(id)
+                    }
+                    changed = true
+                } else {
+                    filtered.append(item)
+                }
+            }
+            if filtered.count != items.count {
+                root[collection] = .array(filtered)
+            }
+        }
+
+        if case let .array(routes)? = root["routes"] {
+            var updatedRoutes: [JSONValue] = []
+            for item in routes {
+                guard var obj = item.objectValue else {
+                    updatedRoutes.append(item)
+                    continue
+                }
+                let kind = obj["kind"]?.stringValue ?? ""
+                if obj["source_subscription"]?.stringValue == subscriptionID {
+                    if kind == "direct" || kind == "block" {
+                        obj.removeValue(forKey: "source_subscription")
+                        updatedRoutes.append(.object(obj))
+                    } else if let id = obj["id"]?.stringValue, !id.isEmpty {
+                        removedRouteIDs.insert(id)
+                    }
+                    changed = true
+                } else {
+                    updatedRoutes.append(item)
+                }
+            }
+            root["routes"] = .array(updatedRoutes)
+        }
+
+        let remainingRoutes = (root["routes"]?.arrayValue ?? []).compactMap(\.objectValue)
+        let fallbackRouteID = remainingRoutes.first(where: {
+            ($0["enabled"]?.boolValue ?? true) && $0["kind"]?.stringValue == "direct"
+        })?["id"]?.stringValue
+            ?? remainingRoutes.first(where: { $0["enabled"]?.boolValue ?? true })?["id"]?.stringValue
+            ?? ""
+
+        var remainingDNS = (root["dns_profiles"]?.arrayValue ?? []).compactMap(\.objectValue)
+        let defaultNeedsFallbackDNS = (root["rules"]?.arrayValue ?? []).contains {
+            guard let obj = $0.objectValue, obj["default"]?.boolValue == true,
+                  let dnsID = obj["dns_profile"]?.stringValue else { return false }
+            return removedDNSIDs.contains(dnsID)
+        }
+        if defaultNeedsFallbackDNS,
+           !remainingDNS.contains(where: { $0["enabled"]?.boolValue ?? true }) {
+            let bootServer = root["bootstrap"]?.objectValue?["server"]?.stringValue ?? "1.1.1.1"
+            let newDNSID = uniqueGeneratedID(for: "dns_profiles", in: root)
+            let fallbackObj: [String: JSONValue] = [
+                "id": .string(newDNSID),
+                "enabled": .bool(true),
+                "name": .string("Default DNS"),
+                "protocol": .string("udp"),
+                "server": .string(bootServer.isEmpty ? "1.1.1.1" : bootServer),
+                "server_port": .number(53),
+            ]
+            var dnsList = root["dns_profiles"]?.arrayValue ?? []
+            dnsList.append(.object(fallbackObj))
+            root["dns_profiles"] = .array(dnsList)
+            remainingDNS.append(fallbackObj)
+            changed = true
+        }
+        let fallbackDNSID = remainingDNS.first(where: { $0["enabled"]?.boolValue ?? true })?["id"]?.stringValue ?? ""
+
+        if case let .array(rules)? = root["rules"] {
+            var updatedRules: [JSONValue] = []
+            for item in rules {
+                guard var obj = item.objectValue else {
+                    updatedRules.append(item)
+                    continue
+                }
+                let isDefault = obj["default"]?.boolValue == true
+                if !isDefault && obj["source_subscription"]?.stringValue == subscriptionID {
+                    changed = true
+                    continue
+                }
+                if isDefault {
+                    if obj["source_subscription"]?.stringValue == subscriptionID {
+                        obj.removeValue(forKey: "source_subscription")
+                        changed = true
+                    }
+                    if let routeID = obj["route"]?.stringValue, removedRouteIDs.contains(routeID), !fallbackRouteID.isEmpty {
+                        obj["route"] = .string(fallbackRouteID)
+                        changed = true
+                    }
+                    if let dnsID = obj["dns_profile"]?.stringValue, removedDNSIDs.contains(dnsID), !fallbackDNSID.isEmpty {
+                        obj["dns_profile"] = .string(fallbackDNSID)
+                        changed = true
+                    }
+                }
+                updatedRules.append(.object(obj))
+            }
+            root["rules"] = .array(updatedRules)
+        }
+
+        if changed {
+            writeDraft(.object(root), context: "subscriptions")
         }
     }
 
@@ -4275,6 +4492,14 @@ final class AppModel: ObservableObject {
             let port = object["listen_port"]?.numberValue.map { String(Int($0)) } ?? ""
             return port.isEmpty ? listen : "\(listen):\(port)"
         }
+        if key == "rule_sets" {
+            let url = object["url"]?.stringValue ?? ""
+            let detour = object["detour"]?.stringValue ?? ""
+            if !detour.isEmpty {
+                return "\(url) · 经 \(referencedTitle(key: "routes", identifier: detour))"
+            }
+            return url
+        }
         if let url = object["url"]?.stringValue { return url }
         if key == "wireguard_tunnels" { return "\(object["peers"]?.arrayValue?.count ?? 0) Peers · \(object["access"]?.arrayValue?.count ?? 0) 个本机服务" }
         if key == "routes" {
@@ -4302,7 +4527,7 @@ final class AppModel: ObservableObject {
         }
         if key == "rules" {
             let labels = [
-                "allowed_ips":"出口 AllowedIPs", "inbound": "本地入口", "domain_match": "域名", "ip_match": "目标 IP",
+                "allowed_ips":"出口 AllowedIPs", "rule_set": "规则集", "inbound": "本地入口", "domain_match": "域名", "ip_match": "目标 IP",
                 "source_ip_cidr": "源 IP", "source_mac_address": "源 MAC",
                 "network": "网络", "protocol": "协议", "port": "端口", "port_range": "端口范围",
             ]
@@ -4365,6 +4590,7 @@ final class AppModel: ObservableObject {
         case "wireguard_tunnels": return "未命名隧道"
         case "dns_profiles": return "未命名 DNS Profile"
         case "local_proxies": return "未命名本地代理"
+        case "rule_sets": return "未命名规则集"
         case "rules": return "未命名规则"
         case "subscriptions": return "未命名订阅"
         default: return "未命名项目"

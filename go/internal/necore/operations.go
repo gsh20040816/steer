@@ -285,6 +285,7 @@ func handleValidate(paths EnvironmentPaths, doc string) OperationResponse {
 		}
 		return OperationResponse{OK: true, Validation: &val}
 	}
+	config, _ = subscription.PruneOrphanPolicyObjects(config)
 	value := config
 	if paths.StateDirectory != "" {
 		completed, compErr := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).Complete(config)
@@ -387,6 +388,14 @@ func handlePrepareSetEnabled(paths EnvironmentPaths, enabled bool) OperationResp
 }
 
 func persistAndMaybePrepare(paths EnvironmentPaths, config model.Intent, document []byte, prepare bool) OperationResponse {
+	if pruned, changed := subscription.PruneOrphanPolicyObjects(config); changed {
+		config = pruned
+		var encoded bytes.Buffer
+		if err := model.EncodeJSON(&encoded, config); err != nil {
+			return errResp(err.Error())
+		}
+		document = normalizeDocument(encoded.Bytes())
+	}
 	store := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory)
 	value, err := store.Complete(config)
 	var valErr macosplatform.ValidationError
@@ -547,6 +556,7 @@ func handleDiff(paths EnvironmentPaths, rawDoc string) OperationResponse {
 	if err != nil {
 		return errResp(err.Error())
 	}
+	cand, _ = subscription.PruneOrphanPolicyObjects(cand)
 	if completed, compErr := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).Complete(cand); compErr == nil {
 		cand = completed
 	}

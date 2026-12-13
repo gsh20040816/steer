@@ -81,8 +81,10 @@ func TestReferenceAndRuleStageContractsAreExplicit(t *testing.T) {
 		{TargetCollection: "nodes", SourceCollection: "routes", SourceObjectType: "route", Field: "node"},
 		{TargetCollection: "routes", SourceCollection: "rules", SourceObjectType: "rule", Field: "route"},
 		{TargetCollection: "routes", SourceCollection: "routes", SourceObjectType: "route", Field: "detour"},
+		{TargetCollection: "routes", SourceCollection: "rule_sets", SourceObjectType: "rule_set", Field: "detour"},
 		{TargetCollection: "dns_profiles", SourceCollection: "rules", SourceObjectType: "rule", Field: "dns_profile"},
 		{TargetCollection: "local_proxies", SourceCollection: "rules", SourceObjectType: "rule", Field: "inbound", Multiple: true},
+		{TargetCollection: "rule_sets", SourceCollection: "rules", SourceObjectType: "rule", Field: "rule_set", Multiple: true},
 	}
 	if !reflect.DeepEqual(contract.CollectionReferences, want) {
 		t.Fatalf("collection reference contract drifted: %#v", contract.CollectionReferences)

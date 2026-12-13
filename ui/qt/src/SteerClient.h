@@ -28,6 +28,8 @@ public:
     void setEnabled(bool enabled, Callback cb);
     void applyDocument(const QString& document, const QString& expectedRevision, Callback cb);
     void runProbe(const QString& kind, Callback cb);
+    void fetchSubscriptionNodes(Callback cb);
+    void updateSubscription(const QString& id, Callback cb);
 
 private:
     QString m_socketPath;

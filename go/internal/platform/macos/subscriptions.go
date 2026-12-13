@@ -25,8 +25,10 @@ func ReadSubscriptionStatus(configPath, stateDirectory string) ([]SubscriptionSt
 	return subscription.Statuses(saved, stateDirectory), nil
 }
 
-// UpdateConfiguredSubscriptions writes only the node store and the status
-// snapshots; config.json and its revision are never changed.
+// UpdateConfiguredSubscriptions refreshes subscription snapshots and node store
+// files. For node-only subscriptions config.json and its revision are never
+// changed; for policy subscriptions synced policy objects are persisted to
+// configPath atomically after validation.
 func UpdateConfiguredSubscriptions(ctx context.Context, client *http.Client, configPath, stateDirectory, id string) ([]SubscriptionSnapshot, error) {
 	return UpdateConfiguredSubscriptionsWithGeoData(ctx, client, configPath, stateDirectory, DefaultGeoDataDirectory, id)
 }
@@ -39,11 +41,32 @@ func validatorForGeoData(geoDataDirectory string) func(model.Intent) model.Valid
 
 func UpdateConfiguredSubscriptionsWithGeoData(ctx context.Context, client *http.Client, configPath, stateDirectory, geoDataDirectory, id string) ([]SubscriptionSnapshot, error) {
 	store := SavedStore(configPath, stateDirectory)
-	saved, _, err := store.LoadSaved()
+	saved, expectedRevision, err := store.LoadSaved()
 	if err != nil {
 		return nil, err
 	}
-	return subscription.Update(ctx, client, saved, store.nodes(), stateDirectory, id, validatorForGeoData(geoDataDirectory))
+	normalizedGeo := normalizeGeoDataDirectory(geoDataDirectory)
+	return subscription.UpdateWithOptions(ctx, client, saved, store.nodes(), stateDirectory, id, validatorForGeoData(normalizedGeo), subscription.UpdateOptions{
+		AllowWireGuard: true,
+		AvailableGeo:   subscription.AvailableGeoFromDirectory(normalizedGeo),
+		SaveConfig: func(cfg model.Intent) error {
+			_, currentRevision, loadErr := store.Load()
+			if loadErr != nil {
+				return loadErr
+			}
+			if currentRevision != expectedRevision {
+				return ErrRevisionConflict
+			}
+			var encoded bytes.Buffer
+			if err := model.EncodeJSON(&encoded, cfg); err != nil {
+				return err
+			}
+			if err := atomicWrite(configPath, encoded.Bytes()); err != nil {
+				return fmt.Errorf("write macOS canonical intent: %w", err)
+			}
+			return nil
+		},
+	})
 }
 
 func CleanSubscriptionNode(configPath, stateDirectory, id, nodeID string) error {

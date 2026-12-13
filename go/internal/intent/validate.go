@@ -141,6 +141,9 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 	for _, value := range intent.LocalProxies {
 		register("local_proxy", value.ID)
 	}
+	for _, value := range intent.RuleSets {
+		register("rule_set", value.ID)
+	}
 	for _, value := range intent.Rules {
 		register("rule", value.ID)
 	}
@@ -155,6 +158,9 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 		validateNode(node, err, warn)
 	}
 	for _, subscription := range intent.Subscriptions {
+		if subscription.Mode != "" && !oneOf(subscription.Mode, "nodes", "policy") {
+			err("INVALID_SUBSCRIPTION_MODE", "subscription", subscription.ID, "mode", "subscription mode must be nodes or policy")
+		}
 		if !subscription.Enabled {
 			continue
 		}
@@ -177,6 +183,9 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 			directRouteCount++
 		}
 		if route.Kind == "single" {
+			if route.Selection != "" && !oneOf(route.Selection, "manual", "auto") {
+				err("INVALID_ROUTE_SELECTION", "route", route.ID, "selection", "route selection must be manual or auto")
+			}
 			if route.Node != "" && len(route.Nodes) > 0 {
 				err("AMBIGUOUS_ROUTE_NODES", "route", route.ID, "nodes", "route cannot specify both node and nodes")
 			}
@@ -261,6 +270,9 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 			if route.Detour != "" {
 				err("UNEXPECTED_DETOUR", "route", route.ID, "detour", "only single routes accept a detour")
 			}
+			if route.Selection != "" {
+				err("UNEXPECTED_ROUTE_SELECTION", "route", route.ID, "selection", "only single routes accept selection")
+			}
 		}
 	}
 	validateRouteDetourCycles(routes, intent.Routes, err)
@@ -292,6 +304,14 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 		}
 		listeners = append(listeners, listener)
 	}
+	ruleSets := make(map[string]RuleSet, len(intent.RuleSets))
+	for _, rs := range intent.RuleSets {
+		ruleSets[rs.ID] = rs
+		if !rs.Enabled {
+			continue
+		}
+		validateRuleSet(rs, routes, err)
+	}
 
 	defaultCount, defaultSeen := 0, false
 	for _, rule := range intent.Rules {
@@ -305,7 +325,7 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 			defaultCount++
 			defaultSeen = true
 		}
-		validateRule(rule, routes, dnsProfiles, localProxies, err, warn)
+		validateRule(rule, routes, dnsProfiles, localProxies, ruleSets, err, warn)
 	}
 	if defaultCount != 1 {
 		err("DEFAULT_COUNT", "rule", "", "", "exactly one enabled Default rule is required")
@@ -398,6 +418,33 @@ func validateSubscription(value Subscription, err issueFn) {
 	}
 	if value.UpdateInterval != "" && !validDuration.MatchString(value.UpdateInterval) {
 		err("INVALID_UPDATE_INTERVAL", "subscription", value.ID, "update_interval", "update interval must be a positive duration such as 6h")
+	}
+}
+
+func validateRuleSet(value RuleSet, routes map[string]Route, err issueFn) {
+	if strings.IndexFunc(value.Name, unicode.IsControl) >= 0 {
+		err("CONTROL_CHARACTER", "rule_set", value.ID, "name", "rule_set name cannot contain control characters")
+	}
+	if !oneOf(value.Format, "binary", "source") {
+		err("INVALID_RULESET_FORMAT", "rule_set", value.ID, "format", "rule_set format must be binary or source")
+	}
+	parsed, parseErr := url.Parse(value.URL)
+	if parseErr != nil || (!strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https")) || parsed.Host == "" || parsed.Fragment != "" || strings.IndexFunc(value.URL, unicode.IsControl) >= 0 {
+		err("INVALID_RULESET_URL", "rule_set", value.ID, "url", "rule_set URL must be an absolute HTTP or HTTPS URL without fragment")
+	}
+	if value.UpdateInterval != "" && !validDuration.MatchString(value.UpdateInterval) {
+		err("INVALID_UPDATE_INTERVAL", "rule_set", value.ID, "update_interval", "update interval must be a positive duration such as 24h")
+	}
+	if value.Detour != "" {
+		detour, exists := routes[value.Detour]
+		switch {
+		case !exists:
+			err("DANGLING_DETOUR", "rule_set", value.ID, "detour", "referenced detour route does not exist")
+		case !detour.Enabled:
+			err("DISABLED_DETOUR", "rule_set", value.ID, "detour", "referenced detour route is disabled")
+		case detour.Kind == "block":
+			err("INVALID_DETOUR_KIND", "rule_set", value.ID, "detour", "rule_set detour route cannot be a block route")
+		}
 	}
 }
 
@@ -769,8 +816,8 @@ func DNSProjectionUnsupportedConditions(value Rule) []string {
 	return conditions
 }
 
-func validateRule(value Rule, routes map[string]Route, dnsProfiles map[string]DNSProfile, localProxies map[string]LocalProxy, err, warn issueFn) {
-	hasMatch := value.AllowedIPs || len(value.Inbound)+len(value.DomainMatch)+len(value.IPMatch)+len(value.SourceIPCIDR)+len(value.SourceMACAddress)+len(value.Network)+len(value.Protocol)+len(value.Port)+len(value.PortRange) > 0
+func validateRule(value Rule, routes map[string]Route, dnsProfiles map[string]DNSProfile, localProxies map[string]LocalProxy, ruleSets map[string]RuleSet, err, warn issueFn) {
+	hasMatch := value.AllowedIPs || len(value.Inbound)+len(value.RuleSet)+len(value.DomainMatch)+len(value.IPMatch)+len(value.SourceIPCIDR)+len(value.SourceMACAddress)+len(value.Network)+len(value.Protocol)+len(value.Port)+len(value.PortRange) > 0
 	if value.Default && hasMatch {
 		err("DEFAULT_HAS_MATCH", "rule", value.ID, "", "Default cannot have match conditions")
 	}
@@ -795,6 +842,20 @@ func validateRule(value Rule, routes map[string]Route, dnsProfiles map[string]DN
 			err("DANGLING_LOCAL_PROXY", "rule", value.ID, "inbound", "local proxy does not exist: "+inbound)
 		} else if !proxy.Enabled {
 			err("DISABLED_LOCAL_PROXY", "rule", value.ID, "inbound", "local proxy is disabled: "+inbound)
+		}
+	}
+	seenRuleSets := map[string]bool{}
+	for _, rsID := range value.RuleSet {
+		if seenRuleSets[rsID] {
+			err("DUPLICATE_RULE_RULESET", "rule", value.ID, "rule_set", "duplicate rule_set in rule: "+rsID)
+			continue
+		}
+		seenRuleSets[rsID] = true
+		rs, exists := ruleSets[rsID]
+		if !exists {
+			err("DANGLING_RULESET", "rule", value.ID, "rule_set", "referenced rule_set does not exist: "+rsID)
+		} else if !rs.Enabled {
+			err("DISABLED_RULESET", "rule", value.ID, "rule_set", "referenced rule_set is disabled: "+rsID)
 		}
 	}
 	if len(value.Inbound) > 0 && len(value.SourceMACAddress) > 0 {

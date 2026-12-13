@@ -10,16 +10,17 @@ import (
 // WireGuardTunnel owns one device and its cryptokey routing table. Access is
 // deliberately separate from ordinary outbound rules and defaults to deny.
 type WireGuardTunnel struct {
-	EndpointStrategy string            `json:"endpoint_strategy,omitempty"`
-	ID               string            `json:"id"`
-	Enabled          bool              `json:"enabled"`
-	Name             string            `json:"name,omitempty"`
-	Address          []string          `json:"address"`
-	PrivateKey       string            `json:"private_key"`
-	ListenPort       int               `json:"listen_port,omitempty"`
-	MTU              int               `json:"mtu,omitempty"`
-	Peers            []WireGuardPeer   `json:"peers"`
-	Access           []WireGuardAccess `json:"access,omitempty"`
+	EndpointStrategy   string            `json:"endpoint_strategy,omitempty"`
+	ID                 string            `json:"id"`
+	Enabled            bool              `json:"enabled"`
+	Name               string            `json:"name,omitempty"`
+	Address            []string          `json:"address"`
+	PrivateKey         string            `json:"private_key"`
+	ListenPort         int               `json:"listen_port,omitempty"`
+	MTU                int               `json:"mtu,omitempty"`
+	Peers              []WireGuardPeer   `json:"peers"`
+	Access             []WireGuardAccess `json:"access,omitempty"`
+	SourceSubscription string            `json:"source_subscription,omitempty"`
 }
 type WireGuardPeer struct {
 	PublicKey           string   `json:"public_key"`

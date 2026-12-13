@@ -16,6 +16,7 @@ type Counts struct {
 	Routes        int `json:"routes"`
 	DNSProfiles   int `json:"dns_profiles"`
 	LocalProxies  int `json:"local_proxies"`
+	RuleSets      int `json:"rule_sets"`
 	Rules         int `json:"rules"`
 }
 
@@ -35,7 +36,7 @@ func FromIntent(value model.Intent, validation model.Validation, options compile
 		Digest: compiled.IntentDigest, RuntimeDigest: compiled.RuntimeDigest,
 		Counts: Counts{
 			Nodes: len(value.Nodes), Subscriptions: len(value.Subscriptions), Routes: len(value.Routes),
-			DNSProfiles: len(value.DNSProfiles), LocalProxies: len(value.LocalProxies), Rules: len(value.Rules),
+			DNSProfiles: len(value.DNSProfiles), LocalProxies: len(value.LocalProxies), RuleSets: len(value.RuleSets), Rules: len(value.Rules),
 		},
 		Validation: validation,
 	}

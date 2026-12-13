@@ -137,6 +137,8 @@ struct DraftItemEditor: View {
                     } else {
                         RuleDraftForm(model: model, object: $object)
                     }
+                case "rule_sets":
+                    RuleSetDraftForm(model: model, object: $object)
                 case "subscriptions":
                     SubscriptionDraftForm(object: $object)
                 default:
@@ -1227,6 +1229,10 @@ private struct RuleDraftForm: View {
         let known = Set(model.draftItems(for: "local_proxies").map(\.identifier))
         return (object["inbound"]?.arrayValue ?? []).compactMap(\.stringValue).filter { !known.contains($0) }
     }
+    private var missingRuleSets: [String] {
+        let known = Set(model.draftItems(for: "rule_sets").map(\.identifier))
+        return (object["rule_set"]?.arrayValue ?? []).compactMap(\.stringValue).filter { !known.contains($0) }
+    }
 
     var body: some View {
         Section("规则") {
@@ -1243,6 +1249,20 @@ private struct RuleDraftForm: View {
                 Text("选择 WireGuard 出口；网段随隧道配置更新。全网段会接管后续流量。请清空手工 IP match。").font(.caption).foregroundStyle(.secondary)
                 Text(model.wireGuardAllowedIPs(routeID:draftString(object,"route")).joined(separator:"\n"))
                     .font(.caption.monospaced()).textSelection(.enabled)
+            }
+            if model.draftItems(for: "rule_sets").isEmpty {
+                LabeledContent("远程规则集", value: "尚未添加远程规则集")
+            } else {
+                DisclosureGroup("远程规则集（\(draftStringList(object, "rule_set").count) 已选）") {
+                    ForEach(model.draftItems(for: "rule_sets")) { item in
+                        Toggle(model.draftReferenceLabel(item, in: "rule_sets"), isOn: membershipBinding($object, "rule_set", item.identifier))
+                    }
+                }
+            }
+            ForEach(Array(missingRuleSets.enumerated()), id: \.element) { offset, identifier in
+                let suffix = missingRuleSets.count > 1 ? " #\(offset + 1)" : ""
+                Toggle("已失效的远程规则集\(suffix)（不存在）", isOn: membershipBinding($object, "rule_set", identifier))
+                    .foregroundStyle(.red)
             }
             MatchListEditor(
                 label: "域名匹配",
@@ -1305,15 +1325,107 @@ private struct RuleDraftForm: View {
     }
 }
 
+private struct RuleSetDraftForm: View {
+    @ObservedObject var model: AppModel
+    @Binding var object: [String: JSONValue]
+
+    private var selectedDetourID: String { draftString(object, "detour") }
+    private var selectedFormat: String {
+        let raw = draftString(object, "format")
+        return raw.isEmpty ? "binary" : raw
+    }
+    private var formatBinding: Binding<String> {
+        Binding(
+            get: { selectedFormat },
+            set: { value in
+                var copy = object
+                copy["format"] = .string(value)
+                object = copy
+            }
+        )
+    }
+
+    var body: some View {
+        let detourCandidates = model.draftItems(for: "routes").filter { $0.kind != "block" }
+        Section("远程规则集") {
+            Toggle("启用规则集", isOn: boolBinding($object, "enabled"))
+            TextField("名称", text: stringBinding($object, "name"), prompt: Text("如 geosite-openai / Ads"))
+            Picker("格式", selection: formatBinding) {
+                ForEach(SteerUISpec.contract.ruleSetFormats) { option in
+                    Text(option.displayLabel).tag(option.value)
+                }
+            }
+            TextField(
+                "规则集 URL",
+                text: stringBinding($object, "url", required: true),
+                prompt: Text("https://example.com/rules.srs")
+            )
+            Picker("下载路由", selection: stringBinding($object, "detour")) {
+                Text("跟随默认直连").tag("")
+                ForEach(detourCandidates) { route in
+                    Text(model.draftReferenceLabel(route, in: "routes")).tag(route.identifier)
+                }
+                if !selectedDetourID.isEmpty,
+                   !detourCandidates.contains(where: { $0.identifier == selectedDetourID }) {
+                    Text("原下载路由不可用")
+                        .foregroundStyle(.red)
+                        .tag(selectedDetourID)
+                }
+            }
+            TextField(
+                "更新间隔",
+                text: stringBinding($object, "update_interval"),
+                prompt: Text(SteerUISpec.contract.subscriptionUpdateIntervalDefault)
+            )
+            Text("支持 sing-box 二进制 (.srs) 与 JSON 源码 (.json) 远程规则集；在分流规则中勾选即可引用。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct SubscriptionDraftForm: View {
     @Binding var object: [String: JSONValue]
+
+    private var selectedMode: String {
+        let raw = draftString(object, "mode")
+        return raw.isEmpty ? "nodes" : raw
+    }
+    private var modeBinding: Binding<String> {
+        Binding(
+            get: { selectedMode },
+            set: { value in
+                var copy = object
+                if value.isEmpty || value == "nodes" {
+                    copy.removeValue(forKey: "mode")
+                } else {
+                    copy["mode"] = .string(value)
+                }
+                object = copy
+            }
+        )
+    }
 
     var body: some View {
         Section("订阅源") {
             Toggle("启用订阅", isOn: boolBinding($object, "enabled"))
             TextField("名称", text: stringBinding($object, "name"))
+            Picker("订阅模式", selection: modeBinding) {
+                ForEach(SteerUISpec.contract.subscriptionModes) { option in
+                    Text(option.displayLabel).tag(option.value)
+                }
+            }
             TextField("URL", text: stringBinding($object, "url", required: true), prompt: Text("https://example.com/subscription"))
             TextField("更新间隔", text: stringBinding($object, "update_interval"), prompt: Text(SteerUISpec.contract.subscriptionUpdateIntervalDefault))
+            if selectedMode == "policy" {
+                Text("完整分流策略模式支持 sing-box 完整配置（如 submelo nekobox-full.json）：点击“立即更新”会自动同步节点、远程规则集、路由组、WireGuard 隧道、DNS Profile 与顺序分流规则。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("仅节点模式只同步代理节点库存，不会改动现有的路由与分流规则。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -1539,6 +1651,7 @@ func localizedFieldOptionLabel(_ key: String, fallback: String? = nil) -> String
         "route": "路由",
         "dns_profile": "DNS Profile",
         "allowed_ips": "出口 AllowedIPs",
+        "rule_set": "远程规则集",
         "domain_match": "域名匹配",
         "ip_match": "IP 匹配",
         "source_ip_cidr": "源 IP CIDR",
@@ -1546,6 +1659,8 @@ func localizedFieldOptionLabel(_ key: String, fallback: String? = nil) -> String
         "inbound": "本地入口",
         "port": "目标端口",
         "port_range": "目标端口范围",
+        "mode": "订阅模式",
+        "format": "规则集格式",
         "url": "订阅地址",
         "update_interval": "更新间隔",
         "address": "本机隧道地址",
@@ -1591,6 +1706,7 @@ func normalizedObject(_ source: [String: JSONValue], key: String) -> [String: JS
     case "dns_profiles": requiredStrings = ["id", "protocol", "server"]
     case "local_proxies": requiredStrings = ["id", "protocol", "listen"]
     case "rules": requiredStrings = ["id", "dns_profile", "route"]
+    case "rule_sets": requiredStrings = ["id", "format", "url"]
     case "subscriptions": requiredStrings = ["id", "url"]
     default: requiredStrings = ["id"]
     }
@@ -1618,6 +1734,12 @@ func normalizedObject(_ source: [String: JSONValue], key: String) -> [String: JS
     }
     if key == "dns_profiles" {
         SteerUISpec.normalizeDNSProfile(&object)
+    }
+    if key == "rule_sets", draftString(object, "format").isEmpty {
+        object["format"] = .string("binary")
+    }
+    if key == "subscriptions", draftString(object, "mode") == "nodes" {
+        object.removeValue(forKey: "mode")
     }
     if key == "rules", draftBool(object, "default") {
         for field in RuleDraftPolicy.matchKeys { object.removeValue(forKey: field) }

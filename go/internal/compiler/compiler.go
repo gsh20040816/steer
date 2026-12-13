@@ -218,6 +218,31 @@ func collectGeoRuleSets(intent model.Intent, seedDirectory, baseURL string) []Ge
 	return result
 }
 
+func collectCustomRuleSets(intent model.Intent) []model.RuleSet {
+	referenced := map[string]bool{}
+	for _, rule := range intent.Rules {
+		if !rule.Enabled || rule.Default {
+			continue
+		}
+		for _, rsID := range rule.RuleSet {
+			referenced[rsID] = true
+		}
+	}
+	if len(referenced) == 0 {
+		return nil
+	}
+	var result []model.RuleSet
+	seen := map[string]bool{}
+	for _, rs := range intent.RuleSets {
+		if rs.Enabled && referenced[rs.ID] && !seen[rs.ID] {
+			seen[rs.ID] = true
+			result = append(result, rs)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
+}
+
 func addGeoSet(result *[]GeoRuleSet, seen map[string]bool, seedDirectory, baseURL, kind, category string) {
 	tag := "steer-" + kind + "-" + category
 	if seen[tag] {
@@ -414,7 +439,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 				dnsMatch["action"] = "reject"
 				dnsRules = append(dnsRules, dnsMatch)
 			} else {
-				if shouldDowngradeECH(rule, defaultRule.Route) {
+				if shouldDowngradeECH(rule, targetRoute.Kind, defaultRule.Route) {
 					echMatch := combine([]map[string]any{{"query_type": []string{"HTTPS"}}, compileRuleMatch(rule, true)}, "and")
 					echMatch["action"] = "predefined"
 					echMatch["rcode"] = "NOERROR"
@@ -438,6 +463,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 	} else {
 		finalDNS = dnsPathTag(defaultRule.DNSProfile, defaultRule.Route)
 	}
+	customRuleSets := collectCustomRuleSets(intent)
 	ruleSets := []any{}
 	if len(geoRuleSets) > 0 {
 		tags := make([]string, 0, len(geoRuleSets))
@@ -450,6 +476,25 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 			"url": geoTemplate(first.URL, first.Tag), "initial_path": geoTemplate(first.InitialPath, first.Tag),
 			"update_interval": "1d",
 		})
+	}
+	for _, rs := range customRuleSets {
+		interval := rs.UpdateInterval
+		if interval == "" {
+			interval = "24h"
+		}
+		entry := map[string]any{
+			"type":            "remote",
+			"tag":             ruleSetTag(rs.ID),
+			"format":          rs.Format,
+			"url":             rs.URL,
+			"update_interval": interval,
+		}
+		if detourRoute, ok := routes[rs.Detour]; ok && rs.Detour != "" && (detourRoute.Kind == "single" || detourRoute.Kind == "wireguard") {
+			entry["http_client"] = map[string]any{
+				"detour": routeTag(rs.Detour),
+			}
+		}
+		ruleSets = append(ruleSets, entry)
 	}
 	dnsOptions := map[string]any{
 		"servers": dnsServers, "rules": dnsRules, "final": finalDNS,
@@ -485,12 +530,12 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 	if len(endpoints) > 0 {
 		result["endpoints"] = endpoints
 	}
-	if len(geoRuleSets) > 0 {
+	if len(geoRuleSets) > 0 || len(customRuleSets) > 0 {
 		result["http_clients"] = []any{map[string]any{"tag": "steer-geodata"}}
 		routeOptions["default_http_client"] = "steer-geodata"
 	}
 	experimental := map[string]any{}
-	if len(geoRuleSets) > 0 || intent.Main.DNSCachePersist || (stateDirectory != "" && hasSelectorOutbound(outbounds)) {
+	if len(geoRuleSets) > 0 || len(customRuleSets) > 0 || intent.Main.DNSCachePersist || (stateDirectory != "" && hasSelectorOutbound(outbounds)) {
 		cacheFile := map[string]any{
 			"enabled": true, "path": strings.TrimRight(stateDirectory, "/") + "/cache.db", "cache_id": "steer",
 		}
@@ -705,8 +750,9 @@ func CompileRouteChainOutbounds(intent model.Intent, routeID string) []any {
 }
 
 func compileRouteOutbounds(route model.Route, nodes map[string]model.Node, probeURL string) []any {
-	result := compileNodePool(route.ID, route.Detour, probeURL, route.PrimaryNodes(), nodes, routeTag, routeMemberTag, routeAutoTag)
-	result = append(result, compileNodePool(route.ID, route.Detour, probeURL, route.UDPNodePool(), nodes, routeUDPTag, routeUDPMemberTag, routeUDPAutoTag)...)
+	autoDefault := route.Selection == "auto"
+	result := compileNodePool(route.ID, route.Detour, probeURL, route.PrimaryNodes(), nodes, autoDefault, routeTag, routeMemberTag, routeAutoTag)
+	result = append(result, compileNodePool(route.ID, route.Detour, probeURL, route.UDPNodePool(), nodes, autoDefault, routeUDPTag, routeUDPMemberTag, routeUDPAutoTag)...)
 	return result
 }
 
@@ -714,6 +760,7 @@ func compileNodePool(
 	routeID, detour, probeURL string,
 	nodeIDs []string,
 	nodes map[string]model.Node,
+	autoDefault bool,
 	singleTag func(string) string,
 	memberTag func(string, string) string,
 	autoTag func(string) string,
@@ -752,11 +799,15 @@ func compileNodePool(
 	if probeURL != "" {
 		urltest["url"] = probeURL
 	}
+	defaultTag := memberTags[0]
+	if autoDefault {
+		defaultTag = auto
+	}
 	result = append(result, urltest, map[string]any{
 		"type":                        "selector",
 		"tag":                         singleTag(routeID),
 		"outbounds":                   append(append([]string{}, memberTags...), auto),
-		"default":                     memberTags[0],
+		"default":                     defaultTag,
 		"interrupt_exist_connections": false,
 	})
 	return result
@@ -845,6 +896,13 @@ func compileRuleMatch(rule model.Rule, dns bool) map[string]any {
 		}
 		groups = append(groups, map[string]any{"source_mac_address": values})
 	}
+	if len(rule.RuleSet) > 0 {
+		tags := make([]string, len(rule.RuleSet))
+		for i, id := range rule.RuleSet {
+			tags[i] = ruleSetTag(id)
+		}
+		groups = append(groups, map[string]any{"rule_set": tags})
+	}
 	if len(rule.DomainMatch) > 0 {
 		groups = append(groups, compileDomainGroup(rule.DomainMatch))
 	}
@@ -883,7 +941,7 @@ func shouldSkipDNSProjection(rule model.Rule, routeKind string) bool {
 	if len(model.DNSProjectionUnsupportedConditions(rule)) == 0 {
 		return false
 	}
-	return routeKind == "block" || len(rule.DomainMatch) == 0
+	return routeKind == "block" || (len(rule.DomainMatch) == 0 && len(rule.RuleSet) == 0)
 }
 
 func compileDomainGroup(expressions []string) map[string]any {
@@ -990,6 +1048,13 @@ func indexNodes(values []model.Node) map[string]model.Node {
 	}
 	return result
 }
+func indexRuleSets(values []model.RuleSet) map[string]model.RuleSet {
+	result := map[string]model.RuleSet{}
+	for _, value := range values {
+		result[value.ID] = value
+	}
+	return result
+}
 func enabledDirectRouteID(intent model.Intent) string {
 	for _, route := range intent.Routes {
 		if route.Enabled && route.Kind == "direct" {
@@ -1009,11 +1074,17 @@ func routeUDPMemberTag(route, node string) string {
 func routeUDPAutoTag(id string) string        { return "steer-route-" + id + "-udp-auto" }
 func nodeTag(id string) string                { return "steer-node-" + id }
 func localProxyTag(id string) string          { return "steer-local-" + id }
+func ruleSetTag(id string) string             { return "steer-ruleset-" + id }
 func dnsPathTag(profile, route string) string { return "steer-dns-" + profile + "-via-" + route }
 
-func shouldDowngradeECH(rule model.Rule, defaultRouteID string) bool {
-	if len(rule.DomainMatch) == 0 || rule.Route == defaultRouteID {
+func RuleSetOutboundTag(id string) string { return ruleSetTag(id) }
+
+func shouldDowngradeECH(rule model.Rule, targetRouteKind, defaultRouteID string) bool {
+	if (len(rule.DomainMatch) == 0 && len(rule.RuleSet) == 0) || rule.Route == defaultRouteID {
 		return false
+	}
+	if len(rule.DomainMatch) == 0 {
+		return targetRouteKind != "direct" && targetRouteKind != "block"
 	}
 	return !isLocalOrCNDomainMatch(rule.DomainMatch)
 }

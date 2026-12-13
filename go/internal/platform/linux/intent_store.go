@@ -77,6 +77,7 @@ func (store IntentStore) Complete(config model.Intent) (model.Intent, error) {
 // subscription nodes attached. Store files of subscriptions this save removed
 // are deleted afterwards.
 func (store IntentStore) Save(config model.Intent, expectedRevision string) (string, error) {
+	config, _ = subscription.PruneOrphanPolicyObjects(config)
 	value, err := store.Complete(config)
 	if err != nil {
 		return "", err

@@ -46,6 +46,11 @@ private actor SubscriptionNodeBackend: BackendClient {
     private var cleans: [String] = []
     private var statuses: [SubscriptionRuntimeStatus] = []
     private var nodeReadFailure: BackendClientError?
+    private var nextPolicySnapshot: ConfigurationSnapshot?
+
+    func stageNextPolicySnapshot(_ value: ConfigurationSnapshot) {
+        nextPolicySnapshot = value
+    }
 
     func componentStatus() async -> SystemComponentsStatus {
         SystemComponentsStatus(installed: true, embeddedInstallerAvailable: false, updateAvailable: false)
@@ -79,7 +84,11 @@ private actor SubscriptionNodeBackend: BackendClient {
     func subscriptionStatuses() async throws -> [SubscriptionRuntimeStatus] { statuses }
     func updateSubscription(id: String) async throws {
         guard let index = groups.firstIndex(where: { $0.id == id }) else { return }
-        groups[index].nodes.append(storedNode("jdub-new", name: "New"))
+        groups[index].nodes.append(storedNode("\(id)-new", name: "New"))
+        if let policySnapshot = nextPolicySnapshot {
+            snapshot = policySnapshot
+            nextPolicySnapshot = nil
+        }
     }
     func cleanSubscription(id: String, nodeID: String) async throws {
         cleans.append("\(id)/\(nodeID)")
@@ -534,6 +543,76 @@ final class SubscriptionNodeTests: XCTestCase {
         model.applySaved()
         try await waitUntil { !model.isBusy }
         XCTAssertFalse(model.message.contains("运行配置没有变化"), model.message)
+    }
+
+    func testPolicySubscriptionSyncReloadsCleanDraftAndPruningCleansSyncedObjects() async throws {
+        let policyStatusValue = JSONValue.object([
+            "id": .string("spare"),
+            "name": .string("Submelo Policy"),
+            "url": .string("https://sub.example/nekobox-full.json"),
+            "enabled": .bool(true),
+            "mode": .string("policy"),
+            "never_fetched": .bool(false),
+            "node_count": .number(1),
+            "route_count": .number(1),
+            "rule_set_count": .number(1),
+            "rule_count": .number(1),
+            "current": .number(1),
+            "added": .number(1),
+            "skipped": .number(0),
+            "stale": .array([]),
+        ])
+        let policyStatus = try JSONDecoder().decode(
+            SubscriptionRuntimeStatus.self,
+            from: JSONEncoder().encode(policyStatusValue)
+        )
+        let (model, backend) = try await loadedModel(statuses: [policyStatus])
+
+        // Dirty draft must block policy sync to protect unsaved edits.
+        model.setDraftValue(in: "main", key: "log_level", value: .string("debug"))
+        XCTAssertTrue(model.isDirty)
+        model.updateSubscription("spare")
+        XCTAssertTrue(model.message.contains("保存或丢弃"), model.message)
+
+        // Clean draft reloads synced routes, rule_sets, and rules after policy sync.
+        let syncedDoc = #"""
+        {"main":{"schema_version":10,"enabled":true},
+         "nodes":[{"id":"manual-1","enabled":true,"name":"Home","type":"socks","server":"home.example","server_port":1080}],
+         "routes":[{"id":"direct","enabled":true,"kind":"direct"},
+                   {"id":"route-jp","enabled":true,"name":"Japan","kind":"single","node":"jdub-a1"},
+                   {"id":"route-policy","enabled":true,"name":"Auto Select","kind":"single","node":"spare-new","source_subscription":"spare"}],
+         "dns_profiles":[{"id":"dns-local","enabled":true,"protocol":"udp","server":"1.1.1.1","server_port":53},
+                         {"id":"dns-policy","enabled":true,"protocol":"https","server":"1.1.1.1","server_port":443,"tls_server_name":"one.one.one.one","source_subscription":"spare"}],
+         "rule_sets":[{"id":"rs-policy","enabled":true,"name":"Ads","format":"binary","url":"https://sub.example/ads.srs","source_subscription":"spare"}],
+         "rules":[{"id":"rule-policy","enabled":true,"name":"Policy Ads","default":false,"dns_profile":"dns-policy","route":"route-policy","rule_set":["rs-policy"],"source_subscription":"spare"},
+                  {"id":"default","enabled":true,"name":"Default","default":true,"dns_profile":"dns-policy","route":"route-policy"}],
+         "local_proxies":[],
+         "subscriptions":[{"id":"jdub","enabled":true,"name":"JDUB","url":"https://sub.example/jdub"},
+                          {"id":"spare","enabled":true,"name":"Submelo Policy","mode":"policy","url":"https://sub.example/nekobox-full.json"}]}
+        """#
+        let initialSnapshot = try await backend.loadConfiguration()
+        model.rawJSON = initialSnapshot.document
+        model.isDirty = false
+
+        await backend.stageNextPolicySnapshot(ConfigurationSnapshot(document: syncedDoc, revision: "revision-policy-2"))
+        model.updateSubscription("spare")
+        try await waitUntil { !model.subscriptionOperationInProgress("spare") && model.savedRevision == "revision-policy-2" }
+
+        XCTAssertFalse(model.isDirty)
+        XCTAssertEqual(model.draftItems(for: "rule_sets").map(\.identifier), ["rs-policy"])
+        XCTAssertEqual(model.draftItems(for: "routes").map(\.identifier), ["direct", "route-jp", "route-policy"])
+
+        // Deleting the policy subscription is allowed (its own synced routes/rules don't self-block)
+        // and prunes all policy-owned objects while restoring Default rule targets.
+        XCTAssertNil(model.deletionBlockReason(for: "subscriptions", at: 1))
+        model.removeDraftItem(from: "subscriptions", at: 1)
+        XCTAssertTrue(model.draftItems(for: "rule_sets").isEmpty)
+        XCTAssertEqual(model.draftItems(for: "routes").map(\.identifier), ["direct", "route-jp"])
+        XCTAssertEqual(model.draftItems(for: "dns_profiles").map(\.identifier), ["dns-local"])
+        let remainingRules = model.draftItems(for: "rules").compactMap { model.draftItemObject(for: "rules", at: $0.index) }
+        XCTAssertEqual(remainingRules.count, 1)
+        XCTAssertEqual(remainingRules[0]["route"]?.stringValue, "direct")
+        XCTAssertEqual(remainingRules[0]["dns_profile"]?.stringValue, "dns-local")
     }
 
     private func status(

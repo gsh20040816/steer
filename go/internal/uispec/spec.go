@@ -199,6 +199,8 @@ type Contract struct {
 	RouteKinds                        []Choice                            `json:"route_kinds"`
 	DNSProtocols                      []DNSProtocol                       `json:"dns_protocols"`
 	LocalProxyProtocols               []Choice                            `json:"local_proxy_protocols"`
+	SubscriptionModes                 []Choice                            `json:"subscription_modes"`
+	RuleSetFormats                    []Choice                            `json:"rule_set_formats"`
 	RuleNetworks                      []Choice                            `json:"rule_networks"`
 	RuleProtocols                     []Choice                            `json:"rule_protocols"`
 	RuleMatchFields                   []string                            `json:"rule_match_fields"`
@@ -271,7 +273,7 @@ func ContractValue() Contract {
 			Pattern: `^[a-z][a-z0-9_-]{0,31}$`, MaxLength: 32, AutoGenerate: true,
 			CollectionPrefixes: map[string]string{
 				"wireguard_tunnels": "wg", "nodes": "node", "routes": "route", "dns_profiles": "dns", "local_proxies": "proxy",
-				"rules": "rule", "subscriptions": "subscription",
+				"rule_sets": "ruleset", "rules": "rule", "subscriptions": "subscription",
 			},
 		},
 		CreationDefaults: map[string]map[string]interface{}{
@@ -282,6 +284,7 @@ func ContractValue() Contract {
 			"routes":            {"enabled": true, "kind": "single", "node": ""},
 			"dns_profiles":      {"enabled": true, "protocol": "udp", "server": "", "server_port": 53},
 			"local_proxies":     {"enabled": true, "protocol": "mixed", "listen": "127.0.0.1", "listen_port": 1090},
+			"rule_sets":         {"enabled": true, "format": "binary", "url": "", "update_interval": "24h"},
 			"rules":             {"enabled": true, "default": false, "dns_profile": "", "route": "direct"},
 			"subscriptions":     {"enabled": true, "url": "", "update_interval": "6h"},
 		},
@@ -293,6 +296,7 @@ func ContractValue() Contract {
 			"routes":            {"id", "enabled", "kind", "node"},
 			"dns_profiles":      {"id", "enabled", "protocol", "server", "server_port"},
 			"local_proxies":     {"id", "enabled", "protocol", "listen", "listen_port"},
+			"rule_sets":         {"id", "enabled", "format", "url", "update_interval"},
 			"rules":             {"id", "enabled", "default", "dns_profile", "route"},
 			"subscriptions":     {"id", "enabled", "url", "update_interval"},
 		},
@@ -302,6 +306,7 @@ func ContractValue() Contract {
 			"routes":            {StableIDField: "id", MoveActions: []string{"up", "down"}, MovableKinds: []string{"single", "wireguard"}},
 			"dns_profiles":      {StableIDField: "id", MoveActions: []string{"up", "down"}},
 			"local_proxies":     {StableIDField: "id", MoveActions: []string{"up", "down"}},
+			"rule_sets":         {StableIDField: "id", MoveActions: []string{"up", "down"}},
 			"rules": {
 				StableIDField: "id", MoveActions: []string{"up", "down"}, PinnedLastBooleanField: "default",
 			},
@@ -310,6 +315,7 @@ func ContractValue() Contract {
 		InputFormats: map[string]InputFormat{
 			"probe_url":         {Kind: "url", Schemes: []string{"https"}, Absolute: true, ForbidCredentials: true, ForbidFragment: true},
 			"subscription_url":  {Kind: "url", Schemes: []string{"http", "https"}, Absolute: true},
+			"ruleset_url":       {Kind: "url", Schemes: []string{"http", "https"}, Absolute: true, ForbidFragment: true},
 			"positive_duration": {Kind: "duration", Positive: true, Pattern: `^[1-9][0-9]*(ms|s|m|h)$`},
 			"dns_http_path":     {Kind: "string", Prefix: "/"},
 		},
@@ -333,20 +339,30 @@ func ContractValue() Contract {
 			{Value: "h3", Label: "DoH3", Fields: []string{"tls_server_name", "path", "insecure"}, RequiredFields: []string{"tls_server_name"}, DefaultPort: 443},
 		},
 		LocalProxyProtocols: choices("mixed", "Mixed (SOCKS + HTTP)", "socks", "SOCKS", "http", "HTTP CONNECT"),
-		RuleNetworks:        choices("tcp", "TCP", "udp", "UDP"),
+		SubscriptionModes: localizedChoices(
+			"nodes", "Nodes only", "仅节点",
+			"policy", "Full policy (nodes + rules)", "完整分流策略（节点 + 规则）",
+		),
+		RuleSetFormats: localizedChoices(
+			"binary", "Binary (.srs)", "二进制 (.srs)",
+			"source", "Source (.json)", "源码 (.json)",
+		),
+		RuleNetworks: choices("tcp", "TCP", "udp", "UDP"),
 		RuleProtocols: choices(
 			"tls", "TLS", "http", "HTTP", "quic", "QUIC", "dns", "DNS", "stun", "STUN",
 			"bittorrent", "BitTorrent", "dtls", "DTLS", "ssh", "SSH", "rdp", "RDP", "ntp", "NTP",
 		),
-		RuleMatchFields:          []string{"allowed_ips", "inbound", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port", "port_range"},
+		RuleMatchFields:          []string{"allowed_ips", "inbound", "rule_set", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port", "port_range"},
 		RuleConnectionOnlyFields: []string{"allowed_ips", "ip_match", "network", "protocol", "port", "port_range"},
 		CollectionReferences: []CollectionReference{
 			{TargetCollection: "wireguard_tunnels", SourceCollection: "routes", SourceObjectType: "route", Field: "tunnel"},
 			{TargetCollection: "nodes", SourceCollection: "routes", SourceObjectType: "route", Field: "node"},
 			{TargetCollection: "routes", SourceCollection: "rules", SourceObjectType: "rule", Field: "route"},
 			{TargetCollection: "routes", SourceCollection: "routes", SourceObjectType: "route", Field: "detour"},
+			{TargetCollection: "routes", SourceCollection: "rule_sets", SourceObjectType: "rule_set", Field: "detour"},
 			{TargetCollection: "dns_profiles", SourceCollection: "rules", SourceObjectType: "rule", Field: "dns_profile"},
 			{TargetCollection: "local_proxies", SourceCollection: "rules", SourceObjectType: "rule", Field: "inbound", Multiple: true},
+			{TargetCollection: "rule_sets", SourceCollection: "rules", SourceObjectType: "rule", Field: "rule_set", Multiple: true},
 		},
 		DomainPrefixes: []string{"full:", "domain:", "regexp:", "geosite:"},
 		IPPrefixes:     []string{"geoip:"},

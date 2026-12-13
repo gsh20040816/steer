@@ -190,7 +190,7 @@ func checkCandidate(candidate model.Intent, nodeID, referenceCode string, valida
 		return nil
 	}
 	for _, issue := range validation.Errors {
-		if issue.Code == referenceCode && issue.ObjectType == "route" && issue.Option == "node" {
+		if issue.Code == referenceCode && issue.ObjectType == "route" && (issue.Option == "node" || issue.Option == "nodes" || issue.Option == "udp_node" || issue.Option == "udp_nodes") {
 			return OperationError{
 				Code:       ErrorNodeStillReferenced,
 				Message:    fmt.Sprintf("route %q still references subscription node %q", issue.ObjectID, nodeID),

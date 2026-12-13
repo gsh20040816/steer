@@ -476,6 +476,20 @@ const methods = {
 			const id = request?.args?.id;
 			if (!id)
 				return failure('MISSING_SUBSCRIPTION_ID', 'A Subscription ID is required.');
+			const session = session_id(request);
+			if (session) {
+				const committed = command_json('/usr/sbin/steer _export-intent');
+				const subs = committed?.subscriptions;
+				if (type(subs) == 'array') {
+					for (let i = 0; i < length(subs); i++) {
+						if (subs[i]?.id == id && subs[i]?.mode == 'policy') {
+							return with_committed_configuration(request, function() {
+								return command_json('/usr/sbin/steer subscription update --id ' + shellquote(id));
+							});
+						}
+					}
+				}
+			}
 			return command_json('/usr/sbin/steer subscription update --id ' + shellquote(id));
 		}
 	},

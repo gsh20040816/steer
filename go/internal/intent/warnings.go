@@ -77,11 +77,15 @@ func reachableRuntimeObjects(value Intent) map[string]bool {
 
 	routes := make(map[string]Route, len(value.Routes))
 	nodes := make(map[string]Node, len(value.Nodes))
+	ruleSets := make(map[string]RuleSet, len(value.RuleSets))
 	for _, route := range value.Routes {
 		routes[route.ID] = route
 	}
 	for _, node := range value.Nodes {
 		nodes[node.ID] = node
+	}
+	for _, rs := range value.RuleSets {
+		ruleSets[rs.ID] = rs
 	}
 	seenRoutes := map[string]bool{}
 	var visitRoute func(string)
@@ -119,6 +123,14 @@ func reachableRuntimeObjects(value Intent) map[string]bool {
 		}
 		mark("rule", rule.ID)
 		visitRoute(rule.Route)
+		for _, rsID := range rule.RuleSet {
+			if rs, exists := ruleSets[rsID]; exists && rs.Enabled {
+				mark("rule_set", rs.ID)
+				if rs.Detour != "" {
+					visitRoute(rs.Detour)
+				}
+			}
+		}
 		for _, profile := range value.DNSProfiles {
 			if profile.ID == rule.DNSProfile && profile.Enabled {
 				mark("dns_profile", profile.ID)
@@ -138,7 +150,7 @@ func reachableRuntimeObjects(value Intent) map[string]bool {
 
 func runtimeWarningObjectType(objectType string) bool {
 	switch objectType {
-	case "steer", "bootstrap", "node", "route", "dns_profile", "local_proxy", "rule":
+	case "steer", "bootstrap", "node", "route", "dns_profile", "local_proxy", "rule_set", "rule":
 		return true
 	default:
 		return false
@@ -148,7 +160,7 @@ func runtimeWarningObjectType(objectType string) bool {
 func warningGroupPresentation(warning Issue) (string, string) {
 	destination := map[string]string{
 		"node": "nodes", "route": "routes", "dns_profile": "dns", "local_proxy": "proxies",
-		"rule": "rules", "subscription": "subscriptions", "steer": "general", "bootstrap": "general",
+		"rule": "rules", "rule_set": "rules", "subscription": "subscriptions", "steer": "general", "bootstrap": "general",
 	}[warning.ObjectType]
 	switch warning.Code {
 	case "INSECURE_TLS":

@@ -5,6 +5,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 	coreapply "github.com/gsh20040816/steer/go/internal/apply"
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/gsh20040816/steer/go/internal/subscription"
 	"github.com/gsh20040816/steer/go/internal/telemetry"
 	"github.com/gsh20040816/steer/go/internal/uistate"
 )
@@ -40,6 +42,7 @@ const (
 type Request struct {
 	SchemaVersion    int    `json:"schema_version"`
 	Operation        string `json:"operation"`
+	ID               string `json:"id,omitempty"`
 	Document         string `json:"document,omitempty"`
 	ExpectedRevision string `json:"expected_revision,omitempty"`
 	Enabled          *bool  `json:"enabled,omitempty"`
@@ -83,6 +86,14 @@ type Driver interface {
 // runtime generation and attach subscription nodes for semantic Apply diffs.
 type DiffDriver interface {
 	Diff(ctx context.Context, candidate *model.Intent) (uistate.IntentDiff, error)
+}
+
+// SubscriptionDriver is optionally implemented by Drivers that expose
+// subscription status, stored subscription nodes, and subscription refresh.
+type SubscriptionDriver interface {
+	SubscriptionStatuses() ([]subscription.Status, error)
+	SubscriptionNodes(id string) (subscription.NodeList, error)
+	UpdateSubscriptions(ctx context.Context, id string) ([]subscription.Status, error)
 }
 
 type ServerConfig struct {
@@ -427,6 +438,77 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		resp.Payload = raw
 		return resp
 
+	case "subscription-status":
+		sd, ok := s.cfg.Driver.(SubscriptionDriver)
+		if !ok {
+			resp.Error = "subscription operations are not supported by this driver"
+			return resp
+		}
+		statuses, err := sd.SubscriptionStatuses()
+		if err != nil {
+			payload := subscription.ErrorPayloadOf(err)
+			resp.ErrorCode = payload.ErrorCode
+			resp.Error = payload.Error
+			resp.Validation = payload.Validation
+			return resp
+		}
+		raw, err := json.Marshal(map[string]any{"subscriptions": statuses})
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Payload = raw
+		return resp
+
+	case "subscription-nodes":
+		sd, ok := s.cfg.Driver.(SubscriptionDriver)
+		if !ok {
+			resp.Error = "subscription operations are not supported by this driver"
+			return resp
+		}
+		list, err := sd.SubscriptionNodes(req.ID)
+		if err != nil {
+			payload := subscription.ErrorPayloadOf(err)
+			resp.ErrorCode = payload.ErrorCode
+			resp.Error = payload.Error
+			resp.Validation = payload.Validation
+			return resp
+		}
+		raw, err := json.Marshal(list)
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Payload = raw
+		return resp
+
+	case "subscription-update":
+		sd, ok := s.cfg.Driver.(SubscriptionDriver)
+		if !ok {
+			resp.Error = "subscription operations are not supported by this driver"
+			return resp
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		statuses, err := sd.UpdateSubscriptions(ctx, req.ID)
+		if err != nil {
+			payload := subscription.ErrorPayloadOf(err)
+			resp.ErrorCode = payload.ErrorCode
+			resp.Error = payload.Error
+			resp.Validation = payload.Validation
+			return resp
+		}
+		raw, err := json.Marshal(map[string]any{"subscriptions": statuses})
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		resp.OK = true
+		resp.Payload = raw
+		return resp
+
 	default:
 		resp.Error = fmt.Sprintf("unsupported operation %q", req.Operation)
 		return resp
@@ -456,13 +538,21 @@ func (s *Server) handleSaveOrApply(ctx context.Context, req Request) Response {
 		resp.Error = fmt.Sprintf("decode intent: %v", err)
 		return resp
 	}
+	docBytes := []byte(req.Document)
+	if pruned, changed := subscription.PruneOrphanPolicyObjects(value); changed {
+		value = pruned
+		var buf bytes.Buffer
+		if encErr := model.EncodeJSON(&buf, value); encErr == nil {
+			docBytes = buf.Bytes()
+		}
+	}
 	validation := s.cfg.Driver.Validate(value)
 	resp.Validation = &validation
 	if !validation.OK {
 		resp.Error = "configuration validation failed"
 		return resp
 	}
-	newRev, err := s.cfg.Driver.WriteConfig([]byte(req.Document))
+	newRev, err := s.cfg.Driver.WriteConfig(docBytes)
 	if err != nil {
 		resp.Error = fmt.Sprintf("write config: %v", err)
 		return resp

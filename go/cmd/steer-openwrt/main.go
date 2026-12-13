@@ -503,6 +503,9 @@ func runApply(args []string) error {
 			}
 			saved = true
 		}
+		if _, err := openwrt.PruneOrphanPolicyObjectsInUCI(*configPath); err != nil {
+			return coreapply.Result{}, err
+		}
 		backend := openwrt.NewBackend(openwrt.ExecRunner{}, value, openwrt.BackendOptions{
 			RunDirectory: *runDirectory, StateDirectory: *stateDirectory, SingBoxBinary: *singBoxPath,
 			GeoDataDirectory: *seedDirectory, NFTBinary: *nftBinary, InitScript: *initScript,
@@ -734,6 +737,7 @@ func runSubscription(args []string) error {
 	configPath := flags.String("config", "/etc/config/steer", "UCI configuration file")
 	stateDirectory := flags.String("state-dir", "/var/lib/steer", "subscription snapshot directory")
 	nodeDirectory := flags.String("node-dir", openwrt.DefaultNodeDirectory, "subscription node store directory")
+	seedDirectory := flags.String("seed-dir", "/usr/share/steer/geodata-seed", "package-owned Geo seed directory")
 	runDirectory := flags.String("run-dir", "/run/steer", "shared operation lock directory")
 	id := flags.String("id", "", "subscription ID")
 	nodeID := flags.String("node", "", "subscription node ID")
@@ -796,7 +800,7 @@ func runSubscription(args []string) error {
 			return fail(err)
 		}
 	default:
-		if _, err := openwrt.UpdateConfiguredSubscriptions(context.Background(), &http.Client{Timeout: 30 * time.Second}, *configPath, *stateDirectory, *nodeDirectory, *id); err != nil {
+		if _, err := openwrt.UpdateConfiguredSubscriptionsWithGeoData(context.Background(), &http.Client{Timeout: 30 * time.Second}, *configPath, *stateDirectory, *nodeDirectory, *seedDirectory, *id); err != nil {
 			return fail(err)
 		}
 	}

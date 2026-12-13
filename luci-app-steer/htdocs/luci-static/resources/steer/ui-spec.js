@@ -14,6 +14,7 @@ return baseclass.extend({
       "local_proxies": "proxy",
       "nodes": "node",
       "routes": "route",
+      "rule_sets": "ruleset",
       "rules": "rule",
       "subscriptions": "subscription",
       "wireguard_tunnels": "wg"
@@ -53,6 +54,12 @@ return baseclass.extend({
       "enabled": true,
       "kind": "single",
       "node": ""
+    },
+    "rule_sets": {
+      "enabled": true,
+      "format": "binary",
+      "update_interval": "24h",
+      "url": ""
     },
     "rules": {
       "default": false,
@@ -112,6 +119,13 @@ return baseclass.extend({
       "kind",
       "node"
     ],
+    "rule_sets": [
+      "id",
+      "enabled",
+      "format",
+      "url",
+      "update_interval"
+    ],
     "rules": [
       "id",
       "enabled",
@@ -150,6 +164,15 @@ return baseclass.extend({
       ],
       "absolute": true,
       "forbid_credentials": true,
+      "forbid_fragment": true
+    },
+    "ruleset_url": {
+      "kind": "url",
+      "schemes": [
+        "http",
+        "https"
+      ],
+      "absolute": true,
       "forbid_fragment": true
     },
     "subscription_url": {
@@ -1273,6 +1296,30 @@ return baseclass.extend({
       "label": "HTTP CONNECT"
     }
   ],
+  "subscription_modes": [
+    {
+      "value": "nodes",
+      "label": "Nodes only",
+      "zh_cn": "仅节点"
+    },
+    {
+      "value": "policy",
+      "label": "Full policy (nodes + rules)",
+      "zh_cn": "完整分流策略（节点 + 规则）"
+    }
+  ],
+  "rule_set_formats": [
+    {
+      "value": "binary",
+      "label": "Binary (.srs)",
+      "zh_cn": "二进制 (.srs)"
+    },
+    {
+      "value": "source",
+      "label": "Source (.json)",
+      "zh_cn": "源码 (.json)"
+    }
+  ],
   "rule_networks": [
     {
       "value": "tcp",
@@ -1328,6 +1375,7 @@ return baseclass.extend({
   "rule_match_fields": [
     "allowed_ips",
     "inbound",
+    "rule_set",
     "domain_match",
     "ip_match",
     "source_ip_cidr",
@@ -1371,6 +1419,12 @@ return baseclass.extend({
       "field": "detour"
     },
     {
+      "target_collection": "routes",
+      "source_collection": "rule_sets",
+      "source_object_type": "rule_set",
+      "field": "detour"
+    },
+    {
       "target_collection": "dns_profiles",
       "source_collection": "rules",
       "source_object_type": "rule",
@@ -1381,6 +1435,13 @@ return baseclass.extend({
       "source_collection": "rules",
       "source_object_type": "rule",
       "field": "inbound",
+      "multiple": true
+    },
+    {
+      "target_collection": "rule_sets",
+      "source_collection": "rules",
+      "source_object_type": "rule",
+      "field": "rule_set",
       "multiple": true
     }
   ],
@@ -1415,6 +1476,13 @@ return baseclass.extend({
       "movable_kinds": [
         "single",
         "wireguard"
+      ]
+    },
+    "rule_sets": {
+      "stable_id_field": "id",
+      "move_actions": [
+        "up",
+        "down"
       ]
     },
     "rules": {

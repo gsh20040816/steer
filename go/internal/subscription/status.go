@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,12 +42,16 @@ type Status struct {
 	ID             string          `json:"id"`
 	Name           string          `json:"name,omitempty"`
 	URL            string          `json:"url"`
+	Mode           string          `json:"mode,omitempty"`
 	Enabled        bool            `json:"enabled"`
 	UpdateInterval string          `json:"update_interval,omitempty"`
 	NeverFetched   bool            `json:"never_fetched"`
 	LastSuccess    *time.Time      `json:"last_success"`
 	LastFailure    *Failure        `json:"last_failure"`
 	NodeCount      int             `json:"node_count"`
+	RouteCount     int             `json:"route_count,omitempty"`
+	RuleSetCount   int             `json:"rule_set_count,omitempty"`
+	RuleCount      int             `json:"rule_count,omitempty"`
 	Current        int             `json:"current"`
 	Added          int             `json:"added"`
 	Skipped        int             `json:"skipped"`
@@ -77,14 +82,30 @@ func Statuses(saved model.Intent, stateDirectory string) []Status {
 		if err == nil {
 			previous = &snapshot
 		}
-		statuses = append(statuses, BuildStatus(configured, saved.Nodes, saved.Routes, previous, err))
+		st := BuildStatus(configured, saved.Nodes, saved.Routes, previous, err)
+		for _, r := range saved.Routes {
+			if r.SourceSubscription == configured.ID {
+				st.RouteCount++
+			}
+		}
+		for _, rs := range saved.RuleSets {
+			if rs.SourceSubscription == configured.ID {
+				st.RuleSetCount++
+			}
+		}
+		for _, rl := range saved.Rules {
+			if !rl.Default && rl.SourceSubscription == configured.ID {
+				st.RuleCount++
+			}
+		}
+		statuses = append(statuses, st)
 	}
 	return statuses
 }
 
 func BuildStatus(configured model.Subscription, nodes []model.Node, routes []model.Route, snapshot *Snapshot, stateErr error) Status {
 	status := Status{
-		ID: configured.ID, Name: configured.Name, URL: configured.URL,
+		ID: configured.ID, Name: configured.Name, URL: configured.URL, Mode: configured.Mode,
 		Enabled: configured.Enabled, UpdateInterval: configured.UpdateInterval,
 		Stale: []StaleNode{},
 	}
@@ -112,7 +133,7 @@ func BuildStatus(configured model.Subscription, nodes []model.Node, routes []mod
 		}
 		stale := StaleNode{ID: node.ID, Name: node.Name, ReferencedBy: []Reference{}}
 		for _, route := range routes {
-			if route.Node == node.ID {
+			if slices.Contains(route.PrimaryNodes(), node.ID) || slices.Contains(route.UDPNodePool(), node.ID) {
 				stale.ReferencedBy = append(stale.ReferencedBy, Reference{ObjectType: "route", ID: route.ID, Name: route.Name})
 			}
 		}
@@ -178,6 +199,7 @@ func SafeFailureSummary(err error) string {
 		"absolute HTTP or HTTPS URL":      "subscription URL is invalid",
 		"exceeds the 16 MiB size limit":   "subscription exceeds the 16 MiB size limit",
 		"contains no valid nodes":         "subscription contains no valid nodes",
+		"policy subscription requires":    "policy subscription requires a sing-box policy document",
 		"invalid update interval":         "subscription update interval is invalid",
 		"invalid candidate":               "downloaded nodes conflict with the saved configuration",
 		"configuration revision conflict": "saved configuration changed during the update",
