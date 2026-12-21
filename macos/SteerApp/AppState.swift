@@ -7,9 +7,11 @@ import SwiftUI
 
 enum AppPage: String, CaseIterable, Identifiable {
     case overview = "Overview"
-    case nodes = "Nodes"
+    case subscriptions = "Subscriptions"
     case rules = "Rules"
-    case connections = "Connections"
+    case dns = "DNS"
+    case core = "Core"
+    case diagnostics = "Diagnostics"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -17,43 +19,89 @@ enum AppPage: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .overview: return "gauge.with.dots.needle.33percent"
-        case .nodes: return "point.3.connected.trianglepath.dotted"
-        case .rules: return "list.bullet.rectangle"
-        case .connections: return "arrow.up.arrow.down.circle"
+        case .subscriptions: return "arrow.down.circle"
+        case .rules: return "arrow.triangle.branch"
+        case .dns: return "network"
+        case .diagnostics: return "stethoscope"
+        case .core: return "slider.horizontal.3"
         case .settings: return "gearshape"
         }
     }
 }
 
-enum NodesSubTab: String, CaseIterable, Identifiable {
-    case routes = "路由"
-    case nodes = "节点"
-    case subscriptions = "订阅"
+struct SubscriptionScope: Equatable {
+    var nodes: Bool
+    var rules: Bool
+
+    init(nodes: Bool, rules: Bool) {
+        self.nodes = nodes
+        self.rules = rules
+    }
+
+    init(_ object: [String: JSONValue]) {
+        nodes = object["auto_apply_nodes"]?.boolValue ?? true
+        rules = object["auto_apply_rules"]?.boolValue ?? (object["mode"]?.stringValue == "policy")
+    }
+
+    func write(to object: inout [String: JSONValue]) {
+        object["auto_apply_nodes"] = .bool(nodes)
+        object["auto_apply_rules"] = .bool(rules)
+        // Keep ownership of the last validated policy until a replacement succeeds.
+        if rules { object["mode"] = .string("policy") }
+    }
+
+    static func selectRuleSource(_ id: String?, in values: inout [JSONValue]) {
+        for index in values.indices {
+            guard var object = values[index].objectValue else { continue }
+            var scope = Self(object)
+            let selected = id != nil && object["id"]?.stringValue == id
+            guard scope.rules != selected else { continue }
+            scope.rules = selected
+            scope.write(to: &object)
+            values[index] = .object(object)
+        }
+    }
+}
+
+enum RulesSubTab: String, CaseIterable, Identifiable {
+    case flow = "分流图"
+    case rules = "编辑规则"
+    case ruleSets = "远程规则集"
+    case routes = "出口与分组"
+    case nodes = "节点库"
     case wireguard = "WireGuard"
 
     var id: String { rawValue }
 }
 
-enum RulesSubTab: String, CaseIterable, Identifiable {
-    case rules = "分流规则"
-    case ruleSets = "远程规则集"
+enum DiagnosticsSubTab: String, CaseIterable, Identifiable {
+    case connections = "活跃连接"
+    case domain = "域名诊断"
+    case network = "网络与日志"
 
     var id: String { rawValue }
 }
 
-enum ConnectionsSubTab: String, CaseIterable, Identifiable {
-    case live = "活跃连接"
-    case diagnostics = "诊断与日志"
+enum DNSSubTab: String, CaseIterable, Identifiable {
+    case flow = "分流图"
+    case profiles = "服务器"
+    case bootstrap = "引导与缓存"
+    case hosts = "静态映射"
+
+    var id: String { rawValue }
+}
+
+enum CoreSubTab: String, CaseIterable, Identifiable {
+    case general = "常规"
+    case proxies = "本地代理"
+    case raw = "配置详情"
 
     var id: String { rawValue }
 }
 
 enum SettingsSubTab: String, CaseIterable, Identifiable {
-    case general = "常规与引导"
-    case dns = "DNS"
-    case proxies = "本地代理"
+    case ip = "IP 标注"
     case system = "系统组件"
-    case raw = "原始 JSON"
 
     var id: String { rawValue }
 }
@@ -85,13 +133,13 @@ extension JSONValue {
     }
 }
 
-struct WireGuardPeerStatus: Decodable, Sendable {
+struct WireGuardPeerStatus: Decodable, Sendable, Equatable {
     let tunnel: String
     let server: String
     let address: String?
     let error: String?
 }
-struct RuntimeStatus: Decodable, Sendable {
+struct RuntimeStatus: Decodable, Sendable, Equatable {
     var wireguard: [WireGuardPeerStatus] = []
     var healthy = false
     var generationID = ""
@@ -124,7 +172,7 @@ struct RuntimeStatus: Decodable, Sendable {
     }
 }
 
-struct RuntimeApplyRecord: Decodable, Sendable {
+struct RuntimeApplyRecord: Decodable, Sendable, Equatable {
     let sequence: String
     let timestamp: String?
     let result: RuntimeApplyResult
@@ -149,7 +197,7 @@ struct RuntimeApplyRecord: Decodable, Sendable {
     }
 }
 
-struct RuntimeApplyResult: Decodable, Sendable {
+struct RuntimeApplyResult: Decodable, Sendable, Equatable {
     let ok: Bool
     let generation: String?
     let activated: Bool?
@@ -157,7 +205,7 @@ struct RuntimeApplyResult: Decodable, Sendable {
     let error: String?
 }
 
-struct OverviewCounts: Decodable, Sendable {
+struct OverviewCounts: Decodable, Sendable, Equatable {
     var nodes = 0
     var subscriptions = 0
     var routes = 0
@@ -174,14 +222,14 @@ struct OverviewCounts: Decodable, Sendable {
     }
 }
 
-struct OverviewIntentState: Decodable, Sendable {
+struct OverviewIntentState: Decodable, Sendable, Equatable {
     var available = false
     var enabled = false
     var counts = OverviewCounts()
     var validation = ValidationResult(ok: false, errors: [], warnings: [])
 }
 
-struct OverviewLifecycleState: Decodable, Sendable {
+struct OverviewLifecycleState: Decodable, Sendable, Equatable {
     var saved = OverviewIntentState()
     var active = RuntimeStatus()
     var pendingApply = false
@@ -193,6 +241,16 @@ struct OverviewLifecycleState: Decodable, Sendable {
 }
 
 struct ValidationIssue: Codable, Identifiable, Sendable, Equatable {
+    var dnsTab: DNSSubTab? {
+        switch objectType {
+        case "bootstrap": return .bootstrap
+        case "dns_profile": return .profiles
+        case "steer" where option == "dns_groups": return .flow
+        case "steer" where option?.hasPrefix("dns_") == true || code == "INVALID_CACHE_CAPACITY": return .bootstrap
+        default: return nil
+        }
+    }
+
     var id: String { "\(code):\(objectID ?? ""):\(option ?? "")" }
     let code: String
     let objectType: String?
@@ -338,6 +396,7 @@ struct IntentDiffChange: Codable, Sendable, Equatable, Identifiable {
             case "log_level": return "日志级别"
             case "probe_urls": return "测试网址"
             case "dns_cache": return "DNS 缓存"
+            case "dns_groups": return "DNS 解析组与查询出口"
             case "default_interface": return "默认出口网卡"
             case "infra_domains": return "基础设施域名"
             case "bypass": return "内核旁路"
@@ -353,6 +412,9 @@ struct IntentDiffChange: Codable, Sendable, Equatable, Identifiable {
             case "mode": return "订阅模式"
             case "format": return "规则集格式"
             case "url": return "订阅地址"
+            case "download_route": return "下载出口"
+            case "auto_apply_nodes": return "自动应用节点"
+            case "auto_apply_rules": return "自动应用规则"
             case "update_interval": return "更新周期"
             case "kind": return "路由类型"
             case "tunnel": return "隧道"
@@ -439,6 +501,91 @@ enum DraftConflictOperation: Sendable, Equatable {
 struct DraftRevisionConflict: Sendable {
     let currentRevision: String
     let operation: DraftConflictOperation
+}
+
+struct IncomingSubscriptionImport: Identifiable, Sendable, Equatable {
+    struct ParseError: Error, Sendable, Equatable {
+        let message: String
+    }
+
+    var id: String { "\(url)|\(mode)|\(suggestedName)" }
+    let url: String
+    let host: String
+    let suggestedName: String
+    let mode: String // "policy" or "nodes"
+    var matchedExistingID: String?
+    var matchedExistingName: String?
+
+    static func parse(_ incoming: URL) -> Result<IncomingSubscriptionImport, ParseError> {
+        guard let scheme = incoming.scheme?.lowercased(), scheme == "steer" else {
+            return .failure(ParseError(message: "不支持的导入协议；仅支持 steer:// 订阅导入链接"))
+        }
+        guard let components = URLComponents(url: incoming, resolvingAgainstBaseURL: false) else {
+            return .failure(ParseError(message: "无法解析 steer:// 导入链接"))
+        }
+        let hostAction = (components.host ?? "").lowercased()
+        let pathAction = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        let action = hostAction.isEmpty ? pathAction : hostAction
+        guard ["import", "import-subscription", "install-config"].contains(action) else {
+            return .failure(ParseError(message: "不支持的 steer:// 操作：\(action.isEmpty ? "空" : action)"))
+        }
+
+        let items = components.queryItems ?? []
+        func queryValue(_ names: [String]) -> String? {
+            items.first(where: { names.contains($0.name.lowercased()) })?.value
+        }
+
+        guard let rawTarget = queryValue(["url", "config", "src"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawTarget.isEmpty else {
+            return .failure(ParseError(message: "导入链接缺少订阅地址参数 url"))
+        }
+        guard !rawTarget.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              let targetComponents = URLComponents(string: rawTarget),
+              let targetScheme = targetComponents.scheme?.lowercased(),
+              targetScheme == "http" || targetScheme == "https",
+              let targetHost = targetComponents.host, !targetHost.isEmpty,
+              targetComponents.fragment == nil else {
+            return .failure(ParseError(message: "订阅地址必须是合法的 HTTP 或 HTTPS 链接（且不含锚点或控制字符）"))
+        }
+
+        let rawMode = queryValue(["mode", "type"])?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let resolvedMode: String
+        switch rawMode {
+        case "policy", "full":
+            resolvedMode = "policy"
+        case "nodes", "node":
+            resolvedMode = "nodes"
+        case "":
+            let lowerPath = targetComponents.path.lowercased()
+            if lowerPath.hasSuffix("full.json")
+                || lowerPath.hasSuffix("full-config.json")
+                || lowerPath.hasSuffix("steer.json")
+                || lowerPath.hasSuffix("policy.json") {
+                resolvedMode = "policy"
+            } else {
+                resolvedMode = "nodes"
+            }
+        default:
+            return .failure(ParseError(message: "不支持的订阅导入模式：\(rawMode)"))
+        }
+
+        let rawName = (queryValue(["name", "title"]) ?? components.fragment ?? "")
+            .unicodeScalars
+            .filter { !CharacterSet.controlCharacters.contains($0) }
+            .map(String.init)
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedName = String((rawName.isEmpty ? targetHost : rawName).prefix(120))
+
+        return .success(IncomingSubscriptionImport(
+            url: rawTarget,
+            host: targetHost,
+            suggestedName: cleanedName,
+            mode: resolvedMode,
+            matchedExistingID: nil,
+            matchedExistingName: nil
+        ))
+    }
 }
 
 enum DraftGuardAction: Sendable, Equatable {
@@ -626,7 +773,14 @@ struct SubscriptionStaleNode: Decodable, Sendable, Identifiable {
     }
 }
 
+struct SubscriptionDownloadOption: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let requiresConnection: Bool
+}
+
 struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
+    let automaticRoute: String?
     let id: String
     let name: String?
     let url: String
@@ -648,6 +802,7 @@ struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, url, enabled, mode, current, added, skipped, stale
         case updateInterval = "update_interval"
+        case automaticRoute = "automatic_route"
         case neverFetched = "never_fetched"
         case lastSuccess = "last_success"
         case lastFailure = "last_failure"
@@ -666,6 +821,7 @@ struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
         let rawMode = try container.decodeIfPresent(String.self, forKey: .mode) ?? ""
         mode = rawMode.isEmpty ? "nodes" : rawMode
         updateInterval = try container.decodeIfPresent(String.self, forKey: .updateInterval)
+        automaticRoute = try container.decodeIfPresent(String.self, forKey: .automaticRoute)
         neverFetched = try container.decodeIfPresent(Bool.self, forKey: .neverFetched) ?? true
         lastSuccess = try container.decodeIfPresent(String.self, forKey: .lastSuccess)
         lastFailure = try container.decodeIfPresent(SubscriptionFailure.self, forKey: .lastFailure)
@@ -700,13 +856,51 @@ struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
         "新增 \(added) · 当前 \(current) · 已失效 \(stale.count) · 已跳过 \(skipped)"
     }
 
-    private var lastFailureIsLatest: Bool {
+    // Go emits RFC3339Nano. Compare the fractional digits as well, even
+    // when an old failure and a subsequent retry share the same second.
+    private static func timestamp(_ text: String) -> (Date, Int)? {
+        let parts = text.split(separator: ".", maxSplits: 1)
+        guard let first = parts.first else { return nil }
+        var whole = String(first)
+        var nanos = 0
+        if parts.count == 2 {
+            let digits = parts[1].prefix(while: { $0.isNumber })
+            guard (1...9).contains(digits.count),
+                  let fraction = Int(digits + String(repeating: "0", count: 9 - digits.count)) else { return nil }
+            nanos = fraction
+            whole += parts[1].dropFirst(digits.count)
+        }
+        guard let second = ISO8601DateFormatter().date(from: whole) else { return nil }
+        return (second, nanos)
+    }
+
+    var lastSuccessLabel: String? {
+        guard let lastSuccess, let (date, _) = Self.timestamp(lastSuccess) else { return nil }
+        let format = DateFormatter()
+        format.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M月d日 HH:mm"
+        return format.string(from: date)
+    }
+
+    var lastFailureIsLatest: Bool {
         guard let failure = lastFailure else { return false }
-        guard let success = lastSuccess, let failureAt = failure.at else { return true }
-        let formatter = ISO8601DateFormatter()
-        guard let successDate = formatter.date(from: success),
-              let failureDate = formatter.date(from: failureAt) else { return true }
+        guard let success = lastSuccess, let failureAt = failure.at,
+              let successDate = Self.timestamp(success),
+              let failureDate = Self.timestamp(failureAt) else { return true }
         return failureDate > successDate
+    }
+
+    var failureHint: String? {
+        guard lastFailureIsLatest, let summary = lastFailure?.summary else { return nil }
+        switch summary {
+        case "subscription request timed out": return "连接超时，检查网络后重试"
+        case "subscription download failed": return "下载失败，请检查网络和订阅地址"
+        case "subscription contains no valid nodes": return "未找到可用节点，请检查订阅类型"
+        case "policy subscription requires a sing-box policy document": return "请改用完整策略链接，或仅同步节点"
+        case "subscription URL is invalid": return "请检查订阅地址"
+        case "subscription update interval is invalid": return "请检查更新间隔"
+        case "subscription server returned HTTP 401", "subscription server returned HTTP 403": return "无权访问，请检查订阅链接是否过期"
+        default: return summary
+        }
     }
 }
 
@@ -991,6 +1185,9 @@ enum RouteNodePool {
     }
 
     static func normalizeStoredRouteObject(_ object: inout [String: JSONValue]) {
+        if object["kind"]?.stringValue != "selector" {
+            object.removeValue(forKey: "members")
+        }
         guard object["kind"]?.stringValue == "single" else {
             object.removeValue(forKey: "node")
             object.removeValue(forKey: "nodes")
@@ -1912,10 +2109,65 @@ struct HelperBackendClient: BackendClient {
 @MainActor
 final class AppNavigationState: ObservableObject {
     @Published var selectedPage: AppPage = .overview
-    @Published var nodesSubTab: NodesSubTab = .routes
-    @Published var rulesSubTab: RulesSubTab = .rules
-    @Published var connectionsSubTab: ConnectionsSubTab = .live
-    @Published var settingsSubTab: SettingsSubTab = .general
+    @Published var rulesSubTab: RulesSubTab = .flow
+    @Published var flowFocus: RoutingGraph.Focus?
+    @Published var diagnosticsSubTab: DiagnosticsSubTab = .connections
+    @Published var dnsSubTab: DNSSubTab = .flow
+    var dnsFlowSelection: String?
+    var domainPrefill: DomainInput?
+    private(set) var domainLaunchID: UUID?
+    @Published var settingsSubTab: SettingsSubTab = .ip
+    @Published var coreSubTab: CoreSubTab = .general
+
+    func openDiagnostics(_ tab: DiagnosticsSubTab, input: DomainInput? = nil) {
+        // The tab host retains previous views. Only an explicit new diagnostic
+        // should replace the form, including a second request for the same host.
+        domainPrefill = tab == .domain ? input : nil
+        if domainPrefill != nil { domainLaunchID = UUID() }
+        diagnosticsSubTab = tab
+        selectedPage = .diagnostics
+    }
+
+    func selectSidebarPage(_ page: AppPage) {
+        if page == .rules { rulesSubTab = .flow }
+        if page == .dns && selectedPage != .dns { dnsSubTab = .flow }
+        if page == .diagnostics && selectedPage != .diagnostics {
+            openDiagnostics(.connections)
+            return
+        }
+        selectedPage = page
+    }
+}
+
+// Reserve slots synchronously on the main actor. Network operations suspend
+// here and run in the background bridge or the packet tunnel extension.
+@MainActor
+final class ProbeQueue {
+    static let connections = ProbeQueue(limit: 4)
+    static let downloads = ProbeQueue(limit: 1)
+    static func forTest(download: Bool) -> ProbeQueue { download ? downloads : connections }
+
+    private let limit: Int
+    private var running = 0
+    private var pending: [@MainActor () async -> Void] = []
+    init(limit: Int) { self.limit = limit }
+
+    func enqueue(_ job: @escaping @MainActor () async -> Void) {
+        pending.append(job)
+        drain()
+    }
+
+    private func drain() {
+        while running < limit && !pending.isEmpty {
+            running += 1
+            let job = pending.removeFirst()
+            Task {
+                await job()
+                running -= 1
+                drain()
+            }
+        }
+    }
 }
 
 @MainActor
@@ -1927,19 +2179,9 @@ final class AppModel: ObservableObject {
         set { navigation.selectedPage = newValue }
     }
 
-    var nodesSubTab: NodesSubTab {
-        get { navigation.nodesSubTab }
-        set { navigation.nodesSubTab = newValue }
-    }
-
     var rulesSubTab: RulesSubTab {
         get { navigation.rulesSubTab }
         set { navigation.rulesSubTab = newValue }
-    }
-
-    var connectionsSubTab: ConnectionsSubTab {
-        get { navigation.connectionsSubTab }
-        set { navigation.connectionsSubTab = newValue }
     }
 
     var settingsSubTab: SettingsSubTab {
@@ -1972,6 +2214,7 @@ final class AppModel: ObservableObject {
             // item list is rebuilt when the inventory actually changes.
             cachedSubscriptionNodeItems = nil
             cachedNodeItems = nil
+            cachedRoutingGraph = nil
             cachedDraftItems.removeAll(keepingCapacity: true)
         }
     }
@@ -1981,12 +2224,20 @@ final class AppModel: ObservableObject {
     @Published private(set) var diagnosticsDNSCapture: DNSCaptureDiagnostic?
     @Published var geositeNames: [String] = []
     @Published var geoipNames: [String] = []
+    // Mirrors the revision the editor started from, including saves that
+    // complete while a newer local edit is already in progress.
+    private(set) var savedDraftBaseline: String?
     @Published private(set) var savedRevision = ""
     @Published private(set) var revisionConflict: DraftRevisionConflict?
     @Published private(set) var pendingDraftAction: DraftGuardAction?
+    @Published var pendingSubscriptionImport: IncomingSubscriptionImport?
     @Published private(set) var hasInitializedDraft = false
     @Published private(set) var activeProbeKeys: Set<String> = []
-    @Published private(set) var isBatchNodeProbeRunning = false
+    @Published private var failedProbeRequests: Set<String> = []
+    @Published private(set) var runningProbeKeys: Set<String> = []
+    private var batchKeys: Set<String> = []
+    var isBatchNodeProbeRunning: Bool { !batchKeys.isEmpty }
+    @Published private(set) var stoppingBatchNodeProbes = false
     @Published private(set) var activeSubscriptionOperationIDs: Set<String> = []
     @Published private(set) var pendingDiff: IntentDiffPayload?
     @Published private(set) var isLoadingDiff = false
@@ -1995,20 +2246,109 @@ final class AppModel: ObservableObject {
 
     private let backend: BackendClient
     private var draftMutationSequence: UInt64 = 0
+    // Offer a combined save only for one isolated subscription edit.
+    @Published private(set) var subscriptionSyncTarget: String?
+    var canStartSubscriptionEdit: Bool {
+        canEditDraft && !isDirty && systemComponentsInstalled && !savedRevision.isEmpty && activeSubscriptionOperationIDs.isEmpty
+    }
+    func offerSubscriptionSync(_ id: String) {
+        guard canSaveDraft, let item = draftItems(for: "subscriptions").first(where: { $0.identifier == id && $0.enabled }) else { return }
+        let scope = subscriptionScope(item)
+        if (scope.nodes || scope.rules) && downloadBlock(item) == nil { subscriptionSyncTarget = id }
+    }
     private var cachedDraftDocument: String?
     private var cachedDraftValue: JSONValue?
     private var cachedDraftError: String?
+    private var cachedRoutingGraph: RoutingGraph?
+    var routingGraph: RoutingGraph {
+        refreshDraftCache()
+        if let cachedRoutingGraph { return cachedRoutingGraph }
+        let graph = RoutingGraph(model: self)
+        cachedRoutingGraph = graph
+        return graph
+    }
+
     private var cachedDraftItems: [String: [DraftItem]] = [:]
     private var cachedSubscriptionNodeItems: [DraftItem]?
     private var cachedNodeItems: [DraftItem]?
     private var subscriptionNodeInventorySequence: UInt64 = 0
     private(set) var draftDecodeCount = 0
     private var initialStateLoadInProgress = false
+    private var isBackgroundStatusSyncInFlight = false
     private var didValidateInitialOverview = false
+    private var queuedIncomingURL: URL?
+    private var lastHandledIncomingURL: (value: String, time: Date)?
     private var terminationReply: ((Bool) -> Void)?
 
-    init(backend: BackendClient? = nil) {
-        self.backend = backend ?? NEBackendClient()
+    private let exitStore: NextExitStore?
+    @Published private(set) var nextExits: [NextExit] = []
+    @Published private(set) var nextExitError: String?
+    @Published private(set) var unreadableNextExits = false
+
+    init(backend: BackendClient? = nil, exitStore: NextExitStore? = nil) {
+        let client = backend ?? NEBackendClient()
+        self.backend = client
+        self.exitStore = exitStore ?? (client as? NEBackendClient).map {
+            NextExitStore(paths: $0.paths, disconnected: { NEBackendClient.confirmedDisconnected })
+        }
+    }
+
+    var canCancelPreselection: Bool {
+        !isRunning && canEditDraft && activeSubscriptionOperationIDs.isEmpty && exitStore?.disconnected() == true
+    }
+
+    var canPreselect: Bool {
+        canCancelPreselection && !isDirty && draftSyntaxError == nil && !unreadableNextExits
+    }
+
+    func refreshNextExits() {
+        guard let exitStore else { return }
+        do {
+            let entries = try exitStore.read()
+            if nextExits != entries { nextExits = entries }
+            if unreadableNextExits { unreadableNextExits = false }
+            if nextExitError != nil { nextExitError = nil }
+        } catch {
+            nextExits = []
+            unreadableNextExits = true
+            nextExitError = "无法读取出口预选，请清除后重新选择。"
+        }
+    }
+
+    func preselect(_ request: NextExit) {
+        guard canPreselect,
+              let fresh = routingGraph.groups.first(where: { $0.pinKey == request.id }),
+              fresh.nextExit(for: request.target) == request else { return }
+        editNextExits { entries in
+            if let index = entries.firstIndex(where: { $0.id == request.id }) {
+                entries[index] = request
+            } else {
+                entries.append(request)
+            }
+        }
+    }
+
+    func cancelPreselection(_ request: NextExit) {
+        guard canCancelPreselection else { return }
+        editNextExits { $0.removeAll { $0 == request } }
+    }
+
+    func clearUnreadablePreselections() {
+        guard canCancelPreselection, unreadableNextExits else { return }
+        editNextExits(reset: true) { _ in }
+    }
+
+    private func editNextExits(reset: Bool = false, change: (inout [NextExit]) -> Void) {
+        guard let exitStore else { return }
+        do {
+            nextExits = try exitStore.update(change, reset: reset)
+            unreadableNextExits = false
+            nextExitError = nil
+        } catch POSIXError.EBUSY {
+            nextExitError = "正在更新连接或配置，预选未更改，请稍后重试。"
+        } catch {
+            nextExitError = "未能保存出口预选，请刷新后重试。"
+        }
     }
 
     var draftEnabled: Bool {
@@ -2043,18 +2383,30 @@ final class AppModel: ObservableObject {
 
     var savedEnabled: Bool { overviewLifecycle.saved.available ? overviewLifecycle.saved.enabled : draftEnabled }
 
+    // Saving main.enabled does not establish a VPN session. Both controls must
+    // use the same live state, including after a failed apply or external stop.
+    var isRunning: Bool { runtime.healthy }
     var canToggleEnabled: Bool { canApplySaved }
 
+    var componentProblem: SystemComponentFact? {
+        systemComponentFacts.first {
+            ($0.state == .missing && $0.requiredForInstallation) || $0.state == .invalid
+        }
+    }
+
+    var runtimeHasProblem: Bool { !runtime.error.isEmpty || componentProblem != nil }
+
     var runtimeStatusText: String {
-        if !runtime.error.isEmpty { return "服务状态异常" }
-        return runtime.healthy ? "服务运行正常" : (runtime.generationID.isEmpty ? "服务未运行" : "服务运行异常")
+        if runtimeHasProblem { return "服务状态异常" }
+        return isRunning ? "服务运行正常" : "服务未运行"
     }
 
     var enableToggleHelp: String {
         if isBusy { return "保存或应用操作正在进行" }
         if pendingDraftAction != nil { return "请先完成当前工作副本确认" }
         if savedRevision.isEmpty { return "尚未加载已保存配置" }
-        return "使用最新已保存配置切换运行状态，保留未保存修改"
+        if isRunning { return "断开 Steer，保留未保存的修改" }
+        return "使用已保存的配置连接 Steer，保留未保存的修改"
     }
 
     var hasActiveGeneration: Bool {
@@ -2113,6 +2465,7 @@ final class AppModel: ObservableObject {
     }
 
     func markDirty() {
+        subscriptionSyncTarget = nil
         draftMutationSequence &+= 1
         isDirty = true
         validation = nil
@@ -2124,6 +2477,12 @@ final class AppModel: ObservableObject {
         guard canEditDraft, document != rawJSON else { return }
         rawJSON = document
         markDirty()
+    }
+
+    func refreshGeoCatalogs() async {
+        if let names = try? await backend.geoCatalog(kind: "geosite") { geositeNames = names }
+        if let names = try? await backend.geoCatalog(kind: "geoip") { geoipNames = names }
+        if let current = try? await backend.versions() { versions = current }
     }
 
     func loadInitialState() {
@@ -2139,15 +2498,17 @@ final class AppModel: ObservableObject {
             defer {
                 self.initialStateLoadInProgress = false
                 self.isBusy = false
+                if let queued = self.queuedIncomingURL {
+                    self.queuedIncomingURL = nil
+                    self.presentIncomingURL(queued)
+                }
             }
             do {
                 let components = await self.backend.componentStatus()
                 self.updateComponentStatus(components)
                 guard components.installed else {
                     self.hasInitializedDraft = true
-                    self.message = components.embeddedInstallerAvailable
-                        ? "尚未安装系统组件；请在“网络与设置 → 系统组件”完成一次管理员授权安装"
-                        : "尚未安装系统组件；当前为源码开发构建"
+                    self.message = self.componentProblem?.detail ?? "尚未安装系统组件，请查看「网络与设置 → 系统组件」。"
                     return
                 }
 
@@ -2156,6 +2517,7 @@ final class AppModel: ObservableObject {
                     document: documentBeforeLoad, sequence: sequenceBeforeLoad
                 )
                 if preservedConcurrentDraft {
+                    self.savedDraftBaseline = snapshot.document
                     self.savedRevision = snapshot.revision
                     self.revisionConflict = nil
                     self.isDirty = true
@@ -2194,9 +2556,7 @@ final class AppModel: ObservableObject {
                 if preservedConcurrentDraft {
                     self.message = "已连接服务；载入期间产生的本地修改已保留，尚未保存"
                 } else {
-                    self.message = self.runtime.healthy
-                        ? "Steer 运行正常"
-                        : (self.runtime.generationID.isEmpty ? "已连接服务，Steer 当前未运行" : "Steer 运行异常")
+                    self.message = self.runtimeStatusText
                 }
             } catch {
                 self.runtime.error = "状态获取失败：\(error.localizedDescription)"
@@ -2228,6 +2588,7 @@ final class AppModel: ObservableObject {
             self.geositeNames = []
             self.geoipNames = []
             if removeUserData {
+                self.savedDraftBaseline = nil
                 self.savedRevision = ""
                 self.isDirty = true
                 self.message = "系统组件和用户数据已删除；当前工作副本未保存"
@@ -2238,6 +2599,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshStatus() {
+        NEBackendClient.invalidateCachedTunnelManager()
         perform(message: "正在读取运行状态…") {
             async let lifecycle = self.backend.overviewState()
             let components = await self.backend.componentStatus()
@@ -2250,6 +2612,24 @@ final class AppModel: ObservableObject {
             }
             if components.installed { await self.refreshSubscriptionNodesIfAvailable() }
             self.message = self.runtimeStatusText
+        }
+    }
+
+    func handleExternalVPNStatusChange() {
+        guard hasInitializedDraft,
+              !isBusy,
+              !initialStateLoadInProgress,
+              !isBackgroundStatusSyncInFlight,
+              pendingDraftAction == nil else { return }
+        isBackgroundStatusSyncInFlight = true
+        Task {
+            defer { self.isBackgroundStatusSyncInFlight = false }
+            async let lifecycleTask = self.backend.overviewState()
+            let components = await self.backend.componentStatus()
+            self.updateComponentStatus(components)
+            if let lifecycle = try? await lifecycleTask {
+                self.installOverviewLifecycle(lifecycle)
+            }
         }
     }
 
@@ -2365,25 +2745,28 @@ final class AppModel: ObservableObject {
     }
 
     func focusValidationIssue(_ issue: ValidationIssue) {
+        if let tab = issue.dnsTab {
+            navigation.dnsSubTab = tab
+            selectedPage = .dns
+            validationFocus = issue
+            return
+        }
         switch issue.objectType {
-        case "steer", "bootstrap":
-            selectedPage = .settings
-            settingsSubTab = .general
+        case "steer":
+            selectedPage = .core
+            navigation.coreSubTab = .general
         case "node":
-            selectedPage = .nodes
-            nodesSubTab = .nodes
+            selectedPage = .rules
+            rulesSubTab = .nodes
         case "wireguard_tunnel":
-            selectedPage = .nodes
-            nodesSubTab = .wireguard
+            selectedPage = .rules
+            rulesSubTab = .wireguard
         case "route":
-            selectedPage = .nodes
-            nodesSubTab = .routes
-        case "dns_profile":
-            selectedPage = .settings
-            settingsSubTab = .dns
+            selectedPage = .rules
+            rulesSubTab = .routes
         case "local_proxy":
-            selectedPage = .settings
-            settingsSubTab = .proxies
+            selectedPage = .core
+            navigation.coreSubTab = .proxies
         case "rule":
             selectedPage = .rules
             rulesSubTab = .rules
@@ -2391,8 +2774,7 @@ final class AppModel: ObservableObject {
             selectedPage = .rules
             rulesSubTab = .ruleSets
         case "subscription":
-            selectedPage = .nodes
-            nodesSubTab = .subscriptions
+            selectedPage = .subscriptions
         default:
             return
         }
@@ -2401,26 +2783,43 @@ final class AppModel: ObservableObject {
 
     func navigateToDestination(_ destination: String?) {
         switch destination {
+        case "flow":
+            selectedPage = .rules; rulesSubTab = .flow
         case "nodes":
-            selectedPage = .nodes; nodesSubTab = .nodes
+            selectedPage = .rules; rulesSubTab = .nodes
         case "routes":
-            selectedPage = .nodes; nodesSubTab = .routes
+            selectedPage = .rules; rulesSubTab = .routes
         case "subscriptions":
-            selectedPage = .nodes; nodesSubTab = .subscriptions
+            selectedPage = .subscriptions
         case "wireguard":
-            selectedPage = .nodes; nodesSubTab = .wireguard
+            selectedPage = .rules; rulesSubTab = .wireguard
         case "rules":
             selectedPage = .rules; rulesSubTab = .rules
         case "rule_sets":
             selectedPage = .rules; rulesSubTab = .ruleSets
         case "dns":
-            selectedPage = .settings; settingsSubTab = .dns
+            navigation.dnsSubTab = .flow
+            selectedPage = .dns
+        case "dns_profiles":
+            navigation.dnsSubTab = .profiles
+            selectedPage = .dns
+        case "bootstrap", "dns_cache":
+            navigation.dnsSubTab = .bootstrap
+            selectedPage = .dns
+        case "dns_hosts":
+            navigation.dnsSubTab = .hosts
+            selectedPage = .dns
         case "proxies":
-            selectedPage = .settings; settingsSubTab = .proxies
+            selectedPage = .core; navigation.coreSubTab = .proxies
         case "general":
-            selectedPage = .settings; settingsSubTab = .general
+            selectedPage = .core; navigation.coreSubTab = .general
+        case "connections":
+            navigation.openDiagnostics(.connections)
         case "diagnostics":
-            selectedPage = .connections; connectionsSubTab = .diagnostics
+            navigation.openDiagnostics(.network)
+        case "configuration":
+            selectedPage = .core
+            navigation.coreSubTab = .raw
         case "system":
             selectedPage = .settings; settingsSubTab = .system
         default:
@@ -2596,10 +2995,14 @@ final class AppModel: ObservableObject {
             let rest = String(trimmed.dropFirst("steer-dns-".count))
             if let viaRange = rest.range(of: "-via-") {
                 let profileID = String(rest[..<viaRange.lowerBound])
-                let routeID = String(rest[viaRange.upperBound...])
+                let rawRoute = String(rest[viaRange.upperBound...])
+                let businessRoute = rawRoute.components(separatedBy: "-pool-").first ?? rawRoute
+                let key = DNSPathKey(profile: profileID, route: businessRoute)
+                let local = dnsLocalGroups.first { $0.key == key }
+                let routeID = local.map { $0.exit.isEmpty ? businessRoute : $0.exit } ?? dnsDefaultOutlet(profileID)
                 let pName = lookupName(collection: "dns_profiles", id: profileID) ?? "DNS"
                 let rName = lookupRouteName(id: routeID)
-                return "\(pName)（经 \(rName)）"
+                return "\(pName)（查询经 \(rName)）"
             }
             return lookupName(collection: "dns_profiles", id: rest) ?? "DNS"
         }
@@ -2967,6 +3370,7 @@ final class AppModel: ObservableObject {
                     self.replaceDraft(with: installedSnapshot)
                 } else {
                     if !wasInstalled {
+                        self.savedDraftBaseline = installedSnapshot.document
                         self.savedRevision = installedSnapshot.revision
                         self.revisionConflict = nil
                     }
@@ -3116,7 +3520,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func runProbe(kind: String, nodeID: String? = nil, routeID: String? = nil, download: Bool = false) {
+    func runProbe(kind: String, nodeID: String? = nil, routeID: String? = nil, download: Bool = false, batch: Bool = false) {
         guard pendingDraftAction == nil else { return }
         if (nodeID != nil || routeID != nil), isDirty {
             message = "请先保存或丢弃工作副本中的修改，再测试节点或路由"
@@ -3132,60 +3536,55 @@ final class AppModel: ObservableObject {
         }
         let key = probeKey(kind: kind, nodeID: nodeID, routeID: routeID, download: download)
         let isOverview = nodeID == nil && routeID == nil
-        guard activeProbeKeys.insert(key).inserted else { return }
-        message = isOverview
-            ? "正在使用设备当前网络环境访问测试目标…"
-            : (download ? "正在运行下载测速…" : "正在运行连接测试…")
-        Task {
-            defer { activeProbeKeys.remove(key) }
+        guard !activeProbeKeys.contains(key) else { return }
+        let revision = savedRevision
+        if batch { batchKeys.insert(key) }
+        activeProbeKeys.insert(key)
+        if isOverview { message = "正在使用设备当前网络环境访问测试目标…" }
+        ProbeQueue.forTest(download: download).enqueue { [weak self] in
+            guard let self else { return }
+            defer {
+                if batch {
+                    batchKeys.remove(key)
+                    if batchKeys.isEmpty { stoppingBatchNodeProbes = false }
+                }
+                runningProbeKeys.remove(key)
+                activeProbeKeys.remove(key)
+            }
+            guard !batch || !stoppingBatchNodeProbes,
+                  isOverview || (!isDirty && savedRevision == revision && pendingDraftAction == nil) else { return }
+            runningProbeKeys.insert(key)
             do {
                 let result = try await backend.probe(kind: kind, nodeID: nodeID, routeID: routeID, download: download)
+                guard isOverview || revision == savedRevision else { return }
+                failedProbeRequests.remove(key)
                 latestProbeResults[key] = result
                 if isOverview {
                     message = result.ok
                         ? "连通性测试完成：\(result.summary)"
                         : "连通性测试失败：\(result.errorSummary)"
-                } else {
-                    message = result.ok
-                        ? "测试完成：\(result.summary)"
-                        : "\(download ? "下载测速" : "连接测试")失败：\(result.errorSummary)"
                 }
             } catch {
-                if let results = try? await backend.probeResults() {
-                    installProbeResults(results)
+                if isOverview {
+                    message = "连通性测试失败，请检查测试地址和当前网络"
+                } else if revision == savedRevision {
+                    // Do not reload a stale snapshot over other in-flight results.
+                    failedProbeRequests.insert(key)
                 }
-                message = isOverview
-                    ? "连通性测试失败；请检查已保存的测试地址和当前网络，详细原因可查看诊断日志"
-                    : (download ? "下载测速失败；详细原因请查看诊断日志" : "连接测试失败；详细原因请查看诊断日志")
             }
         }
     }
 
+    func stopRemainingNodeProbes() {
+        guard isBatchNodeProbeRunning else { return }
+        stoppingBatchNodeProbes = true
+    }
+
     func runAllNodeProbes(download: Bool, nodeIDs: [String]) {
+        guard pendingDraftAction == nil, !isDirty, !stoppingBatchNodeProbes else { return }
         let enabledIDs = Set(nodeItems.filter(\.enabled).map(\.identifier))
-        let eligibleNodeIDs = nodeIDs.filter { enabledIDs.contains($0) }
-        guard pendingDraftAction == nil,
-              !isDirty, !isBatchNodeProbeRunning, !eligibleNodeIDs.isEmpty else { return }
-        isBatchNodeProbeRunning = true
-        message = download ? "正在批量下载测速…" : "正在批量连接测试…"
-        Task {
-            defer { isBatchNodeProbeRunning = false }
-            var succeeded = 0
-            for nodeID in eligibleNodeIDs {
-                let key = probeKey(kind: "speedtest", nodeID: nodeID, routeID: nil, download: download)
-                guard activeProbeKeys.insert(key).inserted else { continue }
-                do {
-                    let result = try await backend.probe(kind: "speedtest", nodeID: nodeID, routeID: nil, download: download)
-                    latestProbeResults[key] = result
-                    if result.ok { succeeded += 1 }
-                } catch {
-                    if let results = try? await backend.probeResults() {
-                        installProbeResults(results)
-                    }
-                }
-                activeProbeKeys.remove(key)
-            }
-            message = "批量测试完成：成功 \(succeeded)/\(eligibleNodeIDs.count)"
+        for id in nodeIDs where enabledIDs.contains(id) {
+            runProbe(kind: "speedtest", nodeID: id, download: download, batch: true)
         }
     }
 
@@ -3213,9 +3612,21 @@ final class AppModel: ObservableObject {
         latestProbeResults["overview:\(kind)"]?.stale == true
     }
 
+    private var probeTimeLabels: [String: String] = [:]
+    private func timeLabel(_ result: ProbeLatestResult) -> String {
+        if let text = probeTimeLabels[result.testedAt] { return text }
+        if probeTimeLabels.count >= 512 { probeTimeLabels.removeAll(keepingCapacity: true) }
+        let text = result.localizedTestedAt
+        probeTimeLabels[result.testedAt] = text
+        return text
+    }
+
     func latestProbePresentation(scope: String, objectID: String, download: Bool) -> ProbeLatestPresentation? {
         let kind = download ? "download" : "connect"
         let key = "\(scope):\(objectID):\(kind)"
+        if failedProbeRequests.contains(key) {
+            return ProbeLatestPresentation(id: kind, text: "本次测速失败，请重试", compact: "失败", ok: false, stale: false)
+        }
         guard let result = latestProbeResults[key] else { return nil }
         let outcome = result.ok ? "成功" : "失败"
         let metric = result.ok ? result.summary : result.errorSummary
@@ -3226,7 +3637,7 @@ final class AppModel: ObservableObject {
         }()
         return ProbeLatestPresentation(
             id: kind,
-            text: "\(label) · 上次 \(result.localizedTestedAt) · \(result.stale ? "已过期 · " : "")\(outcome) · \(metric)",
+            text: "\(label) · 上次 \(timeLabel(result)) · \(result.stale ? "已过期 · " : "")\(outcome) · \(metric)",
             compact: compact,
             ok: result.ok,
             stale: result.stale
@@ -3259,13 +3670,293 @@ final class AppModel: ObservableObject {
             ?? "overview:\(kind)"
     }
 
-    private func isPolicySubscription(_ id: String) -> Bool {
-        if let root = parseDraft()?.objectValue,
-           let subs = root["subscriptions"]?.arrayValue,
-           let draftObj = subs.compactMap(\.objectValue).first(where: { $0["id"]?.stringValue == id }) {
-            if draftObj["mode"]?.stringValue == "policy" { return true }
+    var subscriptionDownloadOptions: [SubscriptionDownloadOption] {
+        let routes = draftItems(for: "routes")
+        return routes.compactMap { item in
+            guard item.enabled, let route = draftItemObject(for: "routes", at: item.index) else { return nil }
+            let name = route["name"]?.stringValue ?? ""
+            let label: String
+            switch item.kind {
+            case "direct": label = "直连"
+            case "wireguard":
+                let tunnel = route["tunnel"]?.stringValue
+                let title = name.isEmpty ? referencedTitle(key: "wireguard_tunnels", identifier: tunnel) : name
+                label = "WireGuard · " + (title.isEmpty ? item.identifier : title)
+            case "single":
+                let node = RouteNodePool.primaryNodeIDs(in: route).first
+                let title = name.isEmpty ? referencedTitle(key: "nodes", identifier: node) : name
+                label = "代理 · " + (title.isEmpty ? item.identifier : title)
+            default: return nil
+            }
+            return SubscriptionDownloadOption(id: item.identifier, label: label, requiresConnection: item.kind != "direct")
         }
-        return subscriptionStatus(id)?.isPolicyMode == true
+    }
+
+    func subscriptionDownloadID(_ item: DraftItem) -> String {
+        draftItemObject(for: "subscriptions", at: item.index)?["download_route"]?.stringValue ?? ""
+    }
+
+    func automaticDownloadID(id: String?, url: String) -> String {
+        guard let id, let status = subscriptionStatus(id), status.url == url else { return "" }
+        return status.automaticRoute ?? ""
+    }
+
+    func subscriptionDownloadLabel(_ item: DraftItem) -> String {
+        let url = draftItemObject(for: "subscriptions", at: item.index)?["url"]?.stringValue ?? ""
+        let chosen = subscriptionDownloadID(item)
+        let id = chosen.isEmpty ? automaticDownloadID(id: item.identifier, url: url) : chosen
+        guard !id.isEmpty else { return "自动" }
+        guard let option = subscriptionDownloadOptions.first(where: { $0.id == id }) else { return "出口不可用" }
+        return chosen.isEmpty ? "自动 · " + option.label : option.label
+    }
+
+    func downloadBlock(route: String, automatic: String) -> String? {
+        let id = route.isEmpty ? automatic : route
+        guard !id.isEmpty else { return nil }
+        guard let option = subscriptionDownloadOptions.first(where: { $0.id == id }) else { return "请重新选择下载出口" }
+        return option.requiresConnection && !isRunning ? "请先连接 Steer，再同步订阅" : nil
+    }
+
+    func downloadBlock(_ item: DraftItem) -> String? {
+        let url = draftItemObject(for: "subscriptions", at: item.index)?["url"]?.stringValue ?? ""
+        return downloadBlock(route: subscriptionDownloadID(item), automatic: automaticDownloadID(id: item.identifier, url: url))
+    }
+
+    func subscriptionScope(_ item: DraftItem) -> SubscriptionScope {
+        SubscriptionScope(draftItemObject(for: "subscriptions", at: item.index) ?? [:])
+    }
+
+    var selectedRuleSource: String? {
+        draftItems(for: "subscriptions").first { subscriptionScope($0).rules }?.identifier
+    }
+
+    var importedRuleSource: String? {
+        let rules = parseDraft()?.objectValue?["rules"]?.arrayValue ?? []
+        return rules.compactMap { $0.objectValue?["source_subscription"]?.stringValue }.first { !$0.isEmpty }
+    }
+
+    func selectRuleSource(_ id: String?) {
+        guard canEditDraft, activeSubscriptionOperationIDs.isEmpty else { return }
+        if let id, !draftItems(for: "subscriptions").contains(where: { $0.identifier == id && $0.enabled }) { return }
+        guard id != selectedRuleSource else { return }
+        let singleEdit = canStartSubscriptionEdit
+        mutateCollection("subscriptions") { SubscriptionScope.selectRuleSource(id, in: &$0) }
+        if singleEdit, let id { offerSubscriptionSync(id) }
+    }
+
+    func setSubscriptionNodes(_ item: DraftItem, enabled: Bool) {
+        guard canEditDraft, activeSubscriptionOperationIDs.isEmpty,
+              var object = draftItemObject(for: "subscriptions", at: item.index),
+              object["id"]?.stringValue == item.identifier else { return }
+        var scope = SubscriptionScope(object)
+        let singleEdit = canStartSubscriptionEdit
+        scope.nodes = enabled
+        scope.write(to: &object)
+        if replaceDraftItem(in: "subscriptions", at: item.index, object: object), singleEdit, enabled {
+            offerSubscriptionSync(item.identifier)
+        }
+    }
+
+    func subscriptionUpdateBlock(_ item: DraftItem) -> String? {
+        if !item.enabled { return "订阅已停用" }
+        if isDirty { return "请先保存或丢弃工作副本中的修改" }
+        let scope = subscriptionScope(item)
+        if !scope.nodes && !scope.rules { return "同步已暂停，请选择节点或规则" }
+        if !activeSubscriptionOperationIDs.isEmpty { return "正在更新订阅" }
+        return downloadBlock(item)
+    }
+
+    func refreshSubscriptionPage() async {
+        guard !isBusy, activeSubscriptionOperationIDs.isEmpty else { return }
+        if let statuses = try? await backend.subscriptionStatuses(), !Task.isCancelled, !isBusy, activeSubscriptionOperationIDs.isEmpty {
+            subscriptionRuntime = statuses
+            await refreshSubscriptionNodesIfAvailable()
+            await refreshOverviewLifecycleIfAvailable()
+            if !isDirty, let snapshot = try? await backend.loadConfiguration(),
+               !isDirty, !isBusy, activeSubscriptionOperationIDs.isEmpty, snapshot.revision != savedRevision {
+                replaceDraft(with: snapshot)
+            }
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        let raw = url.absoluteString
+        let now = Date()
+        if let last = lastHandledIncomingURL,
+           last.value == raw,
+           now.timeIntervalSince(last.time) < 0.8 {
+            return
+        }
+        lastHandledIncomingURL = (raw, now)
+        if !hasInitializedDraft || initialStateLoadInProgress {
+            queuedIncomingURL = url
+            return
+        }
+        presentIncomingURL(url)
+    }
+
+    private func presentIncomingURL(_ url: URL) {
+        switch IncomingSubscriptionImport.parse(url) {
+        case let .failure(err):
+            message = err.message
+        case var .success(request):
+            let match = findMatchingSubscriptionForImport(targetURL: request.url, suggestedName: request.suggestedName)
+            request.matchedExistingID = match?.id
+            request.matchedExistingName = match?.name
+            selectedPage = .subscriptions
+            pendingSubscriptionImport = request
+        }
+    }
+
+    private static func subscriptionTokenDirectoryKey(_ urlString: String) -> String? {
+        guard let comps = URLComponents(string: urlString),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased() else { return nil }
+        let segments = comps.path.split(separator: "/").map(String.init)
+        guard segments.count >= 3,
+              let currentIdx = segments.lastIndex(of: "current"),
+              currentIdx + 1 < segments.count - 1 else {
+            return nil
+        }
+        let token = segments[currentIdx + 1]
+        guard token.count >= 16 else { return nil }
+        let portPart = comps.port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(portPart)/\(segments[...currentIdx].joined(separator: "/"))/\(token)"
+    }
+
+    private func findMatchingSubscriptionForImport(targetURL: String, suggestedName: String) -> (id: String, name: String)? {
+        let subs = (parseDraft()?.objectValue?["subscriptions"]?.arrayValue ?? []).compactMap(\.objectValue)
+        if let exact = subs.first(where: { $0["url"]?.stringValue == targetURL }),
+           let id = exact["id"]?.stringValue, !id.isEmpty {
+            let name = exact["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (id, name.isEmpty ? id : name)
+        }
+        if let targetTokenKey = Self.subscriptionTokenDirectoryKey(targetURL),
+           let sameToken = subs.first(where: {
+               guard let existingURL = $0["url"]?.stringValue else { return false }
+               return Self.subscriptionTokenDirectoryKey(existingURL) == targetTokenKey
+           }),
+           let id = sameToken["id"]?.stringValue, !id.isEmpty {
+            let name = sameToken["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (id, name.isEmpty ? id : name)
+        }
+        let loweredName = suggestedName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !loweredName.isEmpty {
+            let sameNamed = subs.filter {
+                ($0["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "") == loweredName
+            }
+            if sameNamed.count == 1,
+               let id = sameNamed[0]["id"]?.stringValue, !id.isEmpty {
+                let name = sameNamed[0]["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? id
+                return (id, name)
+            }
+        }
+        return nil
+    }
+
+    func confirmIncomingSubscriptionImport(
+        request: IncomingSubscriptionImport,
+        name: String,
+        mode: String,
+        replaceExistingID: String?,
+        saveAndSyncImmediately: Bool,
+        applyNodes: Bool = true,
+        downloadRoute: String? = nil
+    ) {
+        guard canEditDraft, var root = parseDraft()?.objectValue else { return }
+        let cleanName = name
+            .unicodeScalars
+            .filter { !CharacterSet.controlCharacters.contains($0) }
+            .map(String.init)
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = cleanName.isEmpty ? request.suggestedName : String(cleanName.prefix(120))
+        let scope = SubscriptionScope(nodes: applyNodes, rules: mode == "policy")
+        let wasDirtyBeforeImport = isDirty
+
+        var subs = root["subscriptions"]?.arrayValue ?? []
+        var targetID = ""
+
+        if let replaceID = replaceExistingID,
+           let idx = subs.firstIndex(where: { $0.objectValue?["id"]?.stringValue == replaceID }),
+           var existing = subs[idx].objectValue {
+            existing["enabled"] = .bool(true)
+            existing["name"] = .string(finalName)
+            existing["url"] = .string(request.url)
+            if let downloadRoute {
+                existing["download_route"] = downloadRoute.isEmpty ? nil : .string(downloadRoute)
+            }
+            scope.write(to: &existing)
+            if (existing["update_interval"]?.stringValue ?? "").isEmpty {
+                existing["update_interval"] = .string("6h")
+            }
+            subs[idx] = .object(existing)
+            targetID = replaceID
+        } else {
+            let newID = uniqueGeneratedID(for: "subscriptions", in: root)
+            var created: [String: JSONValue] = [
+                "id": .string(newID),
+                "enabled": .bool(true),
+                "name": .string(finalName),
+                "url": .string(request.url),
+                "update_interval": .string("6h"),
+            ]
+            if let downloadRoute, !downloadRoute.isEmpty { created["download_route"] = .string(downloadRoute) }
+            scope.write(to: &created)
+            subs.append(.object(created))
+            targetID = newID
+        }
+
+        if scope.rules { SubscriptionScope.selectRuleSource(targetID, in: &subs) }
+        root["subscriptions"] = .array(subs)
+        writeDraft(.object(root), context: "subscriptions")
+        pendingSubscriptionImport = nil
+        selectedPage = .subscriptions
+
+        guard saveAndSyncImmediately, scope.nodes || scope.rules,
+              !wasDirtyBeforeImport,
+              systemComponentsInstalled,
+              !savedRevision.isEmpty else {
+            message = "已添加到草稿，保存后可在订阅页同步"
+            return
+        }
+
+        offerSubscriptionSync(targetID)
+        saveAndSyncSubscription()
+    }
+
+    func saveAndSyncSubscription() {
+        guard let targetID = subscriptionSyncTarget, canSaveDraft,
+              activeSubscriptionOperationIDs.isEmpty, systemComponentsInstalled else { return }
+        if let item = draftItems(for: "subscriptions").first(where: { $0.identifier == targetID }), let block = downloadBlock(item) {
+            message = block
+            return
+        }
+        let document = rawJSON
+        let expectedRevision = savedRevision
+        let draftSequence = draftMutationSequence
+        isBusy = true
+        message = "正在保存并同步订阅…"
+        Task {
+            var didSave = false
+            do {
+                didSave = try await self.saveCurrentDraft(
+                    document: document,
+                    expectedRevision: expectedRevision,
+                    draftSequence: draftSequence
+                )
+            } catch {
+                self.isBusy = false
+                if self.recordValidationFailure(error, document: document, sequence: draftSequence) { return }
+                if self.recordRevisionConflict(error, operation: .save) { return }
+                self.message = error.localizedDescription
+                return
+            }
+            self.isBusy = false
+            if didSave && !self.isDirty {
+                self.updateSubscription(targetID)
+            }
+        }
     }
 
     func updateSubscription(_ id: String) {
@@ -3275,13 +3966,25 @@ final class AppModel: ObservableObject {
             message = "已停用的订阅不能更新；请先启用并保存配置"
             return
         }
-        let policyMode = isPolicySubscription(id)
+        // The saved node inventory can be updated independently of a missing
+        // or temporarily invalid draft. The backend checks the saved scope.
+        let item = draftItems(for: "subscriptions").first(where: { $0.identifier == id })
+        let scope = item.map(subscriptionScope) ?? SubscriptionScope(nodes: true, rules: subscriptionStatus(id)?.isPolicyMode == true)
+        guard item?.enabled != false, scope.nodes || scope.rules else {
+            message = "订阅已暂停，请先启用并选择要同步的内容"
+            return
+        }
+        if let item, let block = downloadBlock(item) {
+            message = block
+            return
+        }
+        let policyMode = scope.rules || subscriptionStatus(id)?.isPolicyMode == true
         if policyMode && isDirty {
             message = "同步完整策略订阅前，请先保存或丢弃工作副本中的未保存修改"
             return
         }
         guard activeSubscriptionOperationIDs.insert(operationID).inserted else { return }
-        message = policyMode ? "正在同步完整分流策略订阅…" : "正在更新订阅…"
+        message = "正在同步订阅…"
         Task {
             defer { activeSubscriptionOperationIDs.remove(operationID) }
             var failure: Error?
@@ -3291,9 +3994,9 @@ final class AppModel: ObservableObject {
                 failure = error
             }
             await refreshAfterSubscriptionStoreChange()
-            if policyMode && failure == nil && !isDirty {
+            if policyMode && !isDirty {
                 if let snapshot = try? await backend.loadConfiguration(),
-                   snapshot.revision != savedRevision {
+                   !isDirty, snapshot.revision != savedRevision {
                     replaceDraft(with: snapshot)
                     if overviewLifecycle.saved.available {
                         validation = overviewLifecycle.saved.validation
@@ -3302,25 +4005,24 @@ final class AppModel: ObservableObject {
                 }
             }
             if let failure {
-                let summary = subscriptionStatus(id)?.lastFailure?.summary ?? subscriptionNodeFailureText(failure)
+                let latest = subscriptionStatus(id)?.failureHint
+                let summary = latest ?? subscriptionNodeFailureText(failure)
                 message = "订阅更新失败：\(summary)"
                 return
             }
             let status = subscriptionStatus(id)
-            let updateSummary = status?.inventorySummary ?? "节点库存已更新"
-            if status?.isPolicyMode == true {
-                let policyDetail = status?.policySummary.map { "（\($0)）" } ?? ""
-                message = "完整分流策略已同步到已保存配置\(policyDetail)；点击「立即应用」或顶部开关即可生效。\(updateSummary)"
-            } else {
-                message = "订阅节点已更新，当前运行配置未改变；无引用的消失节点已自动删除，仍被路由使用的节点已自动保留并应尽快解除引用。\(updateSummary)"
+            let detail = [scope.nodes ? status?.inventorySummary : nil, scope.rules ? status?.policySummary : nil]
+                .compactMap { $0 }.joined(separator: " · ")
+            if !scope.rules && !isRunning {
+                message = "订阅节点已更新，当前运行配置未改变。仍被路由引用的失效节点已自动保留。" + detail
+                return
             }
+            let result = !isRunning ? "已保存，下次连接生效" :
+                overviewLifecycle.pendingApply ? "已保存，请检查待应用的变更" : "已同步，当前配置已生效"
+            message = detail.isEmpty ? result : result + " · " + detail
         }
     }
 
-    /// Subscription update, cleanup and node enable/disable write only the
-    /// subscription node store, never the configuration. The draft, its
-    /// revision and any unsaved change stay as they are: only the stored
-    /// nodes, the subscription statuses and the overview are read again.
     private func refreshAfterSubscriptionStoreChange(refreshNodes: Bool = true) async {
         if let statuses = try? await backend.subscriptionStatuses() {
             subscriptionRuntime = statuses
@@ -3499,6 +4201,129 @@ final class AppModel: ObservableObject {
         subscriptionRuntime.first { $0.id == id }
     }
 
+    func routeSelector(in object: [String: JSONValue]) -> RouteSelector? {
+        guard object["kind"]?.stringValue == "selector",
+              let id = object["id"]?.stringValue, !id.isEmpty else { return nil }
+        let routes = parseDraft()?.objectValue?["routes"]?.arrayValue ?? []
+        let members = (object["members"]?.arrayValue ?? []).map { value -> RouteSelector.Member in
+            let memberID = value.stringValue ?? ""
+            let tag = "steer-route-\(memberID)"
+            guard !memberID.isEmpty, memberID != id,
+                  let route = routes.first(where: { $0.objectValue?["id"]?.stringValue == memberID })?.objectValue else {
+                return .init(tag: tag, label: "不可用 · \(memberID)", enabled: false)
+            }
+            let name = route["name"]?.stringValue ?? ""
+            let label: String
+            switch route["kind"]?.stringValue {
+            case "direct":
+                label = "直连 (DIRECT)"
+            case "wireguard":
+                let tunnel = route["tunnel"]?.stringValue ?? ""
+                let title = name.isEmpty ? referencedTitle(key: "wireguard_tunnels", identifier: tunnel) : name
+                label = "WireGuard · \(title.isEmpty ? memberID : title)"
+            case "single":
+                let node = RouteNodePool.primaryNodeIDs(in: route).first
+                let title = name.isEmpty ? referencedTitle(key: "nodes", identifier: node) : name
+                label = "代理 · \(title.isEmpty ? memberID : title)"
+            default:
+                return .init(tag: tag, label: "不可用 · \(memberID)", enabled: false)
+            }
+            let enabled = route["enabled"]?.boolValue ?? true
+            return .init(tag: tag, label: label, enabled: enabled && RouteNodePool.udpNodeIDs(in: route).isEmpty)
+        }
+        let byName = Dictionary(grouping: members, by: \.label)
+        let distinct = members.map { member -> RouteSelector.Member in
+            guard (byName[member.label]?.count ?? 0) > 1 else { return member }
+            let id = member.tag.dropFirst("steer-route-".count)
+            return .init(tag: member.tag, label: "\(member.label) · \(id)", enabled: member.enabled)
+        }
+        return RouteSelector(group: "steer-route-\(id)", members: distinct)
+    }
+
+    var ruleOutlets: [RuleOutlet] {
+        let routes = draftItems(for: "routes")
+        var order: [String] = []
+        var rulesByRoute: [String: [DraftItem]] = [:]
+        for rule in draftItems(for: "rules") {
+            guard let id = draftItemObject(for: "rules", at: rule.index)?["route"]?.stringValue else { continue }
+            if rulesByRoute[id] == nil { order.append(id) }
+            rulesByRoute[id, default: []].append(rule)
+        }
+
+        // A proxy pool referenced only through a mixed selector is still switchable.
+        for parent in order {
+            guard let route = routes.first(where: { $0.identifier == parent && $0.enabled && $0.kind == "selector" }),
+                  let members = draftItemObject(for: "routes", at: route.index)?["members"]?.arrayValue else { continue }
+            for member in members {
+                guard let id = member.stringValue, routes.contains(where: { $0.identifier == id && $0.kind == "single" }) else { continue }
+                if rulesByRoute[id] == nil { order.append(id) }
+                for rule in rulesByRoute[parent] ?? [] where rulesByRoute[id]?.contains(rule) != true {
+                    rulesByRoute[id, default: []].append(rule)
+                }
+            }
+        }
+
+        let nodes = Dictionary(nodeItems.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
+        var controls: [RuleOutlet] = []
+        for id in order {
+            guard let route = routes.first(where: { $0.identifier == id }),
+                  let object = draftItemObject(for: "routes", at: route.index),
+                  let rules = rulesByRoute[id] else { continue }
+            let active = rules.filter(\.enabled)
+            let sameName = routes.filter { $0.title == route.title }
+            let ordinal = (sameName.firstIndex(of: route) ?? 0) + 1
+            let title = sameName.count > 1 ? "\(route.title) (\(ordinal))" : route.title
+            func add(_ selector: RouteSelector, suffix: String = "", auto: Bool = false) {
+                let initial = auto ? selector.members.last : selector.members.first
+                controls.append(RuleOutlet(
+                    title: title + suffix, rules: active.map(\.title), selector: selector,
+                    defaultTag: initial?.tag, defaultLabel: initial?.label ?? "未配置", enabled: route.enabled && !active.isEmpty
+                ))
+            }
+            if let selector = routeSelector(in: object) {
+                add(selector)
+            } else if route.kind == "single" {
+                let group = "steer-route-\(id)"
+                let auto = object["selection"]?.stringValue == "auto"
+                let primary = RouteNodePool.primaryNodeIDs(in: object)
+                let udp = RouteNodePool.udpNodeIDs(in: object)
+                if primary.count > 1 {
+                    add(.nodePool(group: group, ids: primary, nodes: nodes), auto: auto)
+                }
+                if udp.count > 1 {
+                    add(.nodePool(group: "\(group)-udp", ids: udp, nodes: nodes), suffix: " · UDP", auto: auto)
+                }
+            }
+        }
+        return controls
+    }
+
+    func selectorCandidates(excluding id: String) -> [DraftItem] {
+        draftItems(for: "routes").filter { item in
+            guard item.identifier != id, item.enabled, ["direct", "wireguard", "single"].contains(item.kind),
+                  let route = draftItemObject(for: "routes", at: item.index) else { return false }
+            return RouteNodePool.udpNodeIDs(in: route).isEmpty
+        }
+    }
+
+    func selectorProblem(in object: [String: JSONValue]) -> String? {
+        if let id = object["id"]?.stringValue, !RouteNodePool.udpNodeIDs(in: object).isEmpty,
+           isSelectorMember(id) {
+            return "出口组成员不能设置独立 UDP 节点"
+        }
+        guard object["kind"]?.stringValue == "selector" else { return nil }
+        guard let selector = routeSelector(in: object) else { return "出口组缺少标识" }
+        return selector.memberProblem
+    }
+
+    func isSelectorMember(_ id: String) -> Bool {
+        let routes = parseDraft()?.objectValue?["routes"]?.arrayValue ?? []
+        return routes.contains { value in
+            guard let route = value.objectValue, route["kind"]?.stringValue == "selector" else { return false }
+            return route["members"]?.arrayValue?.contains { $0.stringValue == id } == true
+        }
+    }
+
     func draftItems(for key: String) -> [DraftItem] {
         guard let root = parseDraft()?.objectValue else { return [] }
         if let cached = cachedDraftItems[key] { return cached }
@@ -3520,11 +4345,24 @@ final class AppModel: ObservableObject {
                 id: "\(key):\(identifier)", index: index, identifier: identifier,
                 title: name.isEmpty ? draftItemFallbackTitle(key: key, kind: kind) : name, kind: kind,
                 detail: detail, enabled: enabled,
-                subscriptionOwned: false, sourceSubscription: nil, pinnedStale: false
+                subscriptionOwned: false,
+                sourceSubscription: key == "nodes" ? nil : object["source_subscription"]?.stringValue,
+                pinnedStale: false,
+                serverIP: object["server"]?.stringValue.flatMap(IPRegion.literal),
+                nodeDomain: key == "nodes" ? NodeRegionCache.domain(object["server"]?.stringValue) : nil
             )
         }
         cachedDraftItems[key] = items
         return items
+    }
+
+    /// Policy ownership is independent from the read-only subscription node inventory.
+    func policySourceLabel(_ item: DraftItem) -> String? {
+        guard !item.subscriptionOwned, let source = item.sourceSubscription, !source.isEmpty else { return nil }
+        guard let sub = draftItems(for: "subscriptions").first(where: { $0.identifier == source }) else {
+            return "订阅已移除"
+        }
+        return "订阅 · " + sub.title
     }
 
     /// Read-only items for the stored nodes of the subscriptions in the draft,
@@ -3546,7 +4384,9 @@ final class AppModel: ObservableObject {
                         title: name.isEmpty ? draftItemFallbackTitle(key: "nodes", kind: kind) : name,
                         kind: kind, detail: draftItemDetail(key: "nodes", object: node.object),
                         enabled: node.enabled, subscriptionOwned: true,
-                        sourceSubscription: group.id, pinnedStale: node.pinnedStale
+                        sourceSubscription: group.id, pinnedStale: node.pinnedStale,
+                        serverIP: node.object["server"]?.stringValue.flatMap(IPRegion.literal),
+                        nodeDomain: NodeRegionCache.domain(node.object["server"]?.stringValue)
                     )
                 }
             }
@@ -3854,6 +4694,19 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func replaceDraftItem(in key: String, at index: Int, object: [String: JSONValue]) -> Bool {
+        if key == "routes", let original = draftItemObject(for: key, at: index) {
+            guard !RouteSelector.isManaged(original), !RouteSelector.isManaged(object),
+                  selectorProblem(in: object) == nil else { return false }
+            if let id = original["id"]?.stringValue, isSelectorMember(id) {
+                guard object["id"]?.stringValue == id, object["enabled"]?.boolValue != false,
+                      object["kind"]?.stringValue == original["kind"]?.stringValue else { return false }
+            }
+        }
+        if key == "subscriptions", object["mode"]?.stringValue != "policy",
+           draftItemObject(for: key, at: index)?["mode"]?.stringValue == "policy",
+           deletionReferences(for: key, at: index).contains(where: { $0.field == "members" }) {
+            return false
+        }
         var replaced = false
         var prunedSubscriptionID: String?
         mutateCollection(key) { values in
@@ -3875,6 +4728,9 @@ final class AppModel: ObservableObject {
                 }
                 values[index] = .object(object)
             }
+            if key == "subscriptions", SubscriptionScope(object).rules, let id = object["id"]?.stringValue {
+                SubscriptionScope.selectRuleSource(id, in: &values)
+            }
             replaced = true
         }
         if let prunedSubscriptionID {
@@ -3884,6 +4740,10 @@ final class AppModel: ObservableObject {
     }
 
     func setDraftItemEnabled(in key: String, at index: Int, enabled: Bool) {
+        if key == "routes", let route = draftItemObject(for: key, at: index) {
+            guard !RouteSelector.isManaged(route) else { return }
+            if !enabled, let id = route["id"]?.stringValue, isSelectorMember(id) { return }
+        }
         mutateCollection(key) { values in
             guard values.indices.contains(index), var object = values[index].objectValue else { return }
             if key == "rules", RuleDraftPolicy.isDefault(object) {
@@ -3906,6 +4766,10 @@ final class AppModel: ObservableObject {
     }
 
     func setDraftItemEnabled(in key: String, identifiedBy identifier: String, enabled: Bool) {
+        if key == "routes", let route = draftItems(for: key).first(where: { $0.identifier == identifier }) {
+            setDraftItemEnabled(in: key, at: route.index, enabled: enabled)
+            return
+        }
         mutateCollection(key) { values in
             guard let index = values.firstIndex(where: {
                 $0.objectValue?["id"]?.stringValue == identifier
@@ -3995,6 +4859,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func appendDraftItem(to key: String, object: [String: JSONValue]) -> Bool {
         if key == "rules", RuleDraftPolicy.isDefault(object) { return false }
+        if key == "routes", RouteSelector.isManaged(object) || selectorProblem(in: object) != nil { return false }
         var appended = false
         mutateCollection(key) { values in
             if key == "rules",
@@ -4004,6 +4869,9 @@ final class AppModel: ObservableObject {
                 values.insert(.object(object), at: defaultIndex)
             } else {
                 values.append(.object(object))
+            }
+            if key == "subscriptions", SubscriptionScope(object).rules, let id = object["id"]?.stringValue {
+                SubscriptionScope.selectRuleSource(id, in: &values)
             }
             appended = true
         }
@@ -4157,6 +5025,7 @@ final class AppModel: ObservableObject {
         case "routes":
             let kind = object["kind"]?.stringValue ?? ""
             if kind == "direct" || kind == "block" { return "Direct 和 Reject 是系统路由，不能删除" }
+            if RouteSelector.isManaged(object) { return "托管出口组由订阅维护，请在「分流与出口」切换出口" }
         case "rules":
             if object["default"]?.boolValue == true { return "Default 规则必须保留" }
         default:
@@ -4212,8 +5081,28 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func openDomainDiagnosis(_ input: DomainInput) {
+        navigation.openDiagnostics(.domain, input: input)
+    }
+
+    func diagnose(_ input: DomainInput, live: Bool) async throws -> DomainReport {
+        guard let client = backend as? NEBackendClient, !live || isRunning else {
+            throw BackendClientError.processFailed("连接状态已改变，请重试")
+        }
+        return try await client.diagnose(input, document: live ? nil : rawJSON)
+    }
+
+    func inspectConfiguration(loaded: Bool) async throws -> ConfigurationInspection {
+        guard let client = backend as? NEBackendClient, !loaded || isRunning else {
+            throw BackendClientError.processFailed("配置当前不可用")
+        }
+        return try await client.inspectConfiguration(document: loaded ? "" : rawJSON, loaded: loaded)
+    }
+
     private func replaceDraft(with snapshot: ConfigurationSnapshot) {
+        subscriptionSyncTarget = nil
         rawJSON = snapshot.document
+        savedDraftBaseline = snapshot.document
         savedRevision = snapshot.revision
         revisionConflict = nil
         isDirty = false
@@ -4222,17 +5111,34 @@ final class AppModel: ObservableObject {
     }
 
     private func updateComponentStatus(_ components: SystemComponentsStatus) {
-        systemComponentsInstalled = components.installed
-        embeddedInstallerAvailable = components.embeddedInstallerAvailable
-        embeddedUninstallerAvailable = components.embeddedUninstallerAvailable
-        systemComponentsUpdateAvailable = components.updateAvailable
-        systemComponentsHaveArtifacts = components.hasInstalledArtifacts
-        systemComponentFacts = components.facts
+        if systemComponentsInstalled != components.installed {
+            systemComponentsInstalled = components.installed
+        }
+        if embeddedInstallerAvailable != components.embeddedInstallerAvailable {
+            embeddedInstallerAvailable = components.embeddedInstallerAvailable
+        }
+        if embeddedUninstallerAvailable != components.embeddedUninstallerAvailable {
+            embeddedUninstallerAvailable = components.embeddedUninstallerAvailable
+        }
+        if systemComponentsUpdateAvailable != components.updateAvailable {
+            systemComponentsUpdateAvailable = components.updateAvailable
+        }
+        if systemComponentsHaveArtifacts != components.hasInstalledArtifacts {
+            systemComponentsHaveArtifacts = components.hasInstalledArtifacts
+        }
+        if systemComponentFacts != components.facts {
+            systemComponentFacts = components.facts
+        }
     }
 
     private func installOverviewLifecycle(_ lifecycle: OverviewLifecycleState) {
-        overviewLifecycle = lifecycle
-        runtime = lifecycle.active
+        refreshNextExits()
+        if overviewLifecycle != lifecycle {
+            overviewLifecycle = lifecycle
+        }
+        if runtime != lifecycle.active {
+            runtime = lifecycle.active
+        }
     }
 
     private func refreshOverviewLifecycleIfAvailable() async {
@@ -4308,6 +5214,8 @@ final class AppModel: ObservableObject {
         draftSequence: UInt64
     ) -> Bool {
         let draftStayedAtSavedVersion = draftMatches(document: document, sequence: draftSequence)
+        subscriptionSyncTarget = nil
+        savedDraftBaseline = document
         savedRevision = revision
         revisionConflict = nil
         isDirty = !draftStayedAtSavedVersion
@@ -4329,6 +5237,7 @@ final class AppModel: ObservableObject {
         await refreshOverviewLifecycleIfAvailable()
         await refreshProbeResultsIfAvailable()
         await refreshSubscriptionNodesIfAvailable()
+        if let statuses = try? await backend.subscriptionStatuses() { subscriptionRuntime = statuses }
         if draftStayedAtSavedVersion { validation = outcome.validation }
         message = draftStayedAtSavedVersion
             ? "配置已保存；运行配置未改变"
@@ -4426,6 +5335,7 @@ final class AppModel: ObservableObject {
     private func refreshDraftCache() {
         guard cachedDraftDocument != rawJSON else { return }
         cachedDraftDocument = rawJSON
+        cachedRoutingGraph = nil
         cachedDraftItems.removeAll(keepingCapacity: true)
         cachedSubscriptionNodeItems = nil
         cachedNodeItems = nil
@@ -4492,8 +5402,9 @@ final class AppModel: ObservableObject {
             let port = object["listen_port"]?.numberValue.map { String(Int($0)) } ?? ""
             return port.isEmpty ? listen : "\(listen):\(port)"
         }
-        if key == "rule_sets" {
-            let url = object["url"]?.stringValue ?? ""
+        if key == "subscriptions" || key == "rule_sets" {
+            // Keep path tokens, user info and signed queries out of the list and its tooltip.
+            let url = URLComponents(string: object["url"]?.stringValue ?? "")?.host ?? "—"
             let detour = object["detour"]?.stringValue ?? ""
             if !detour.isEmpty {
                 return "\(url) · 经 \(referencedTitle(key: "routes", identifier: detour))"
@@ -4504,6 +5415,7 @@ final class AppModel: ObservableObject {
         if key == "wireguard_tunnels" { return "\(object["peers"]?.arrayValue?.count ?? 0) Peers · \(object["access"]?.arrayValue?.count ?? 0) 个本机服务" }
         if key == "routes" {
             let kind = object["kind"]?.stringValue ?? ""
+            if let selector = routeSelector(in: object) { return selector.summary }
             if kind == "wireguard" { return referencedTitle(key:"wireguard_tunnels", identifier:object["tunnel"]?.stringValue) }
             if kind == "direct" { return "系统直连" }
             if kind == "block" { return "拒绝连接" }
@@ -4534,15 +5446,30 @@ final class AppModel: ObservableObject {
             var summary = SteerUISpec.ruleSummaryTokens(object).map { token -> String in
                 if token == "default" { return "Default" }
                 let parts = token.split(separator: ":", maxSplits: 1).map(String.init)
-                return "\(labels[parts[0]] ?? parts[0]) \(parts.count > 1 ? parts[1] : "")"
+                let field = parts[0]
+                let label = labels[field] ?? field
+                if ["rule_set", "domain_match", "ip_match", "source_ip_cidr"].contains(field),
+                   let values = object[field]?.arrayValue, !values.isEmpty {
+                    let sample = values.prefix(2).compactMap { value -> String? in
+                        guard let raw = value.stringValue else { return nil }
+                        return field == "rule_set" ? referencedTitle(key: "rule_sets", identifier: raw) : raw
+                    }
+                    if !sample.isEmpty {
+                        let more = values.count > 2 ? " 等 \(values.count) 项" : ""
+                        return label + " " + sample.joined(separator: "、") + more
+                    }
+                }
+                return "\(label) \(parts.count > 1 ? parts[1] : "")"
             }
             if summary.isEmpty { summary = ["无匹配条件"] }
-            if SteerUISpec.ruleDNSContinues(object) { summary.append("DNS 继续后续规则") }
-            let decision = [
-                object["dns_profile"]?.stringValue.map { "DNS \(referencedTitle(key: "dns_profiles", identifier: $0))" },
-                object["route"]?.stringValue.map { "路由 \(referencedTitle(key: "routes", identifier: $0))" },
-            ].compactMap { $0 }.joined(separator: " · ")
-            if !decision.isEmpty { summary.append(decision) }
+            if let route = object["route"]?.stringValue, !route.isEmpty {
+                summary.append("路由 \(referencedTitle(key: "routes", identifier: route))")
+            }
+            if SteerUISpec.ruleDNSContinues(object) {
+                summary.append("DNS 由后续规则决定")
+            } else if let dns = object["dns_profile"]?.stringValue, !dns.isEmpty {
+                summary.append("DNS \(referencedTitle(key: "dns_profiles", identifier: dns))")
+            }
             return summary.joined(separator: " · ")
         }
         let route = object["route"]?.stringValue
@@ -4582,6 +5509,7 @@ final class AppModel: ObservableObject {
         if key == "routes" {
             if kind == "direct" { return "Direct" }
             if kind == "block" { return "Reject" }
+            if kind == "selector" { return "未命名出口组" }
             return "未命名路由"
         }
         if key == "rules", kind == "default" { return "Default" }
@@ -4598,6 +5526,60 @@ final class AppModel: ObservableObject {
     }
 }
 
+/// One live control per route and transport, even when several rules point to it.
+struct RuleOutlet: Identifiable {
+    var id: String { selector.group }
+    let title: String
+    let rules: [String]
+    let selector: RouteSelector
+    let defaultTag: String?
+    let defaultLabel: String
+    let enabled: Bool
+}
+
+struct RouteSelector {
+    static func isManaged(_ route: [String: JSONValue]) -> Bool {
+        route["kind"]?.stringValue == "selector" && !(route["source_subscription"]?.stringValue ?? "").isEmpty
+    }
+
+    struct Member {
+        let tag: String
+        let label: String
+        let enabled: Bool
+    }
+
+    let group: String
+    let members: [Member]
+
+    // Keep compiler order. Reordering the menu for the default breaks live matching.
+    static func nodePool(group: String, ids: [String], nodes: [String: DraftItem]) -> RouteSelector {
+        let byName = Dictionary(grouping: ids, by: { nodes[$0]?.title ?? $0 })
+        var members = ids.map { id -> Member in
+            let node = nodes[id]
+            let name = node?.title ?? id
+            let duplicate = (byName[name]?.count ?? 0) > 1 || name == "自动选优"
+            let label = duplicate ? "\(name) · \(id)" : name
+            return .init(tag: "\(group)-node-\(id)", label: label, enabled: node?.enabled == true)
+        }
+        members.append(.init(tag: "\(group)-auto", label: "自动选优", enabled: true))
+        return RouteSelector(group: group, members: members)
+    }
+
+    var memberProblem: String? {
+        guard members.count >= 2 else { return "请至少添加两个出口" }
+        guard Set(members.map(\.tag)).count == members.count else { return "出口不能重复" }
+        guard members.allSatisfy(\.enabled) else { return "请选择已启用且没有独立 UDP 节点的直连、WireGuard 或代理路由" }
+        return nil
+    }
+
+    var summary: String {
+        guard !members.isEmpty else { return "未配置出口" }
+        return members.enumerated().map { index, member in
+            member.label + (index == 0 ? "（默认）" : "") + (member.enabled ? "" : "（不可用）")
+        }.joined(separator: " / ")
+    }
+}
+
 struct DraftItem: Identifiable, Equatable {
     let id: String
     let index: Int
@@ -4609,6 +5591,8 @@ struct DraftItem: Identifiable, Equatable {
     let subscriptionOwned: Bool
     let sourceSubscription: String?
     let pinnedStale: Bool
+    var serverIP: String? = nil
+    var nodeDomain: String? = nil
 }
 
 private extension JSONEncoder {

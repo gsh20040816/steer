@@ -2,6 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
 
+# Xcode registers the finished app even on Build without Run. When the bundle
+# identifiers match, PlugInKit can terminate the active provider at that point.
+# Only guard the extension build phase. Standalone core builds stay usable.
+if [ "${TARGET_NAME:-}" = SteerTunnel ] &&
+   [ "${PRODUCT_BUNDLE_IDENTIFIER:-}" = com.bovmelo.steer.packet-tunnel ] &&
+   [ "${STEER_ALLOW_VPN_INTERRUPTION:-NO}" != YES ] &&
+   { /usr/bin/pgrep -x -u "$(id -u)" SteerTunnel >/dev/null ||
+     /usr/sbin/scutil --nc status Steer | /usr/bin/grep -Eq '^(Connected|Connecting|Disconnecting|Reasserting)$'; }; then
+    echo 'error: Steer VPN 正在运行。Xcode 登记同名扩展可能中断连接。可单独运行核心和单元测试，或在维护窗口使用 STEER_ALLOW_VPN_INTERRUPTION=YES 构建。' >&2
+    exit 1
+fi
+
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin"
 
 script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -30,7 +42,7 @@ if [ "${STEER_FORCE_REBUILD:-0}" != "1" ] \
 	&& [ -f "$stamp_file" ] \
 	&& [ "$(cat "$stamp_file")" = "$stamp_value" ] \
 	&& [ ! "$0" -nt "$out_dir/libsteerne.a" ]; then
-	newer_files="$(find "$repo_root/go" \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -newer "$out_dir/libsteerne.a" -print -quit)"
+	newer_files="$(find "$repo_root/go" \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' -o -name 'ip-registration.gz' \) -newer "$out_dir/libsteerne.a" -print -quit)"
 	if [ -z "$newer_files" ]; then
 		exit 0
 	fi

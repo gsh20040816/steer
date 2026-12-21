@@ -10,11 +10,11 @@
 
 ## 基本规则
 
-1. 本仓库发布：源码 tag、x86_64/aarch64 的 Linux tar.zst、OpenWrt 25.12.5 x86_64 的 APK、Apple Silicon 的 macOS DMG。不打 deb、rpm、pkg.tar 或 Nix 包。
+1. 本仓库发布：源码 tag、x86_64/aarch64 的 Linux tar.zst、OpenWrt 25.12.5 x86_64 的 APK、Apple Silicon 的 macOS ZIP。不打 deb、rpm、pkg.tar 或 Nix 包。
 2. Geo 流程每 6 小时检查一次 Loyalsoldier 的最新版本，用固定版本的 geoview 和 sing-box 把完整的 GeoSite/GeoIP 转成 SRS。Pages 上只保留最新的 `geodata/latest`。
 3. 每份 Geo 数据都带一个清单（manifest），记录上游版本、DAT 文件的 SHA-256、转换工具的版本，以及每个分类对应 SRS 文件的路径、大小和 SHA-256。
 4. 应用配置时只检查实际用到的 Geo 文件是否存在；manifest 里的大小和 SHA-256 只做记录。sing-box 通过 `initial_path` 直接用本地文件启动，之后每 24 小时用直连去检查同名的远程 SRS 是否更新。
-5. 安装包只依赖 `sing-box` 这个包名，不限版本。应用配置时，Steer 让实际安装的 sing-box 检查生成的配置并读取它的编译选项，不兼容就报错，让用户换合适的版本。CI、Geo 转换、OpenWrt 软件源里的 sing-box 和 macOS DMG 目前都用官方 `1.14.4`（`tests/check-release-consistency.py` 保证几处版本一致）。Geo 数据的 manifest 只记录生成它的 geoview 和 sing-box 版本，读取时不要求和当前代码一致，所以升级转换工具不需要和 Pages 上的数据同步切换。这些都不是 Linux/Arch 上的最低版本要求，能不能用以实际检查为准。
+5. 安装包只依赖 `sing-box` 这个包名，不限版本。应用配置时，Steer 让实际安装的 sing-box 检查生成的配置并读取它的编译选项，不兼容就报错，让用户换合适的版本。CI、Geo 转换、OpenWrt 软件源里的 sing-box 和 macOS ZIP 目前都用官方 `1.14.4`（`tests/check-release-consistency.py` 保证几处版本一致）。Geo 数据的 manifest 只记录生成它的 geoview 和 sing-box 版本，读取时不要求和当前代码一致，所以升级转换工具不需要和 Pages 上的数据同步切换。这些都不是 Linux/Arch 上的最低版本要求，能不能用以实际检查为准。
 6. master 分支不构建、也不保存正式发布包。tag 必须指向 `origin/master` 上已有的提交；稳定版 tag 还要求同一个提交在 master 上的 CI 已经通过。GitHub Actions 出故障时，预发布版可以用完整的本地检查代替 master CI；tag 推送事件丢了的话，可以手动触发同一个 tag 的发布。两种方式都必须是 tag（`GITHUB_REF_TYPE=tag`），走完全相同的构建、检查、证明和发布流程。预发布不会覆盖稳定版的 OpenWrt 软件源。
 
 当前稳定版是 `v0.15.8`。OpenWrt APK、Arch 的 `pkgver`、Git tag、Linux 和 macOS 产物都用 `0.15.8`。
@@ -129,50 +129,9 @@ steer-linux-<arch>/
 
 压缩包里没有 sing-box、geoview 或 DAT 文件。目标系统需要自己装好 systemd、合适版本的 sing-box、nftables、iproute2 和 ca-certificates。发行版维护者请从固定的源码 tag 构建 `./go/cmd/steer-linux`，安装为 `/usr/bin/steer`，并原样安装发布的 Geo 数据。
 
-## macOS DMG（NEPacketTunnelProvider）
+## macOS Homebrew Cask
 
-GitHub Release 提供 Apple Silicon 版：
-
-```text
-steer-macos-arm64.dmg       # xcode-27 / arm64
-```
-
-构建脚本 `macos/scripts/package-ne-dmg.sh` 首先调用 `build-ne-core.sh` 将 Go 核心、`sing-box 1.14.4` 与 `cronet-go`（NaiveProxy）合并编译为静态库 `libsteerne.a`，再由 `xcodebuild` 构建完整应用包并封装 DMG。DMG 内的 `Steer.app` 结构为：
-
-```text
-Steer.app/
-└── Contents/
-    ├── MacOS/Steer
-    ├── Info.plist
-    ├── embedded.provisionprofile          （配置 Apple 签名 Secrets 时嵌入）
-    ├── PlugIns/
-    │   └── SteerTunnel.appex/
-    │       └── Contents/
-    │           ├── MacOS/SteerTunnel
-    │           ├── Info.plist
-    │           └── embedded.provisionprofile
-    └── Resources/
-        ├── AppIcon.icns / Assets.car
-        ├── payload/uninstall-embedded-payload.sh   （供旧版 LaunchDaemon 升级清理使用）
-        ├── geodata-seed/{manifest.json,rules/...}
-        └── LICENSES/{Steer-GPL-3.0.txt,sing-box-GPL-3.0.txt,cronet-go-BSD-3-Clause.txt}
-```
-
-### 签名与分发约束（Apple TN3134）
-
-- Network Extension 必须携带受 Provisioning Profile 授权的 `com.apple.developer.networking.networkextension`（`packet-tunnel-provider`）与 `com.apple.security.application-groups`（`group.com.bovmelo.steer`）Entitlements 才能被 macOS `nesessionmanager` 加载；无 Entitlements 的 ad-hoc 签名无法启动 VPN。
-- 在 `release.yml` 中：若仓库尚未配置 `APPLE_CERTIFICATE_P12_BASE64`、`APPLE_APP_PROVISION_PROFILE_BASE64`、`APPLE_TUNNEL_PROVISION_PROFILE_BASE64`，流水线会自动跳过 macOS DMG 构建并打印告警，使 OpenWrt 与 Linux 发版不受阻塞，同时杜绝发布无法激活 VPN 的 ad-hoc DMG；一旦配置了签名 Secrets，则以 `STEER_REQUIRE_APPLE_SIGNING=1` 严格校验证书与描述文件（本地无签名编译检查请使用 `ci.yml` 或 `STEER_UNSIGNED_BUILD=1 ./macos/scripts/build-ne-app.sh`）。
-- 根据 Apple TN3134，`.appex` 形态的 `packet-tunnel-provider` 使用 **`Apple Development`** 签名时可在 Provisioning Profile 已登记设备 UDID 的 Mac 上直接运行（不支持 `Developer ID Application` 直发 `.appex`，`package-ne-dmg.sh` 会显式拦截误传的 `Developer ID Application` 证书；Mac App Store `.pkg` 上架流未在此脚本实现）。各 Secret 配置方法详见 [`macos/README.md`](../macos/README.md)。
-
-DMG 和最终的 `SHA256SUMS` 附有 GitHub 构件证明，可以这样验证：
-
-```sh
-gh attestation verify steer-macos-arm64.dmg -R gsh20040816/steer
-```
-
-构件证明只说明文件来自对应的 GitHub 构建流程，不能代替 Developer ID、公证，也不会让 Gatekeeper 放行。
-
-macOS 的原始安装包只从 GitHub Release 获取。以后如果做 Homebrew Cask，也只是在第一个稳定版 DMG 发布后，引用 Release 的下载地址和准确的 SHA；Cask 本身不负责编译。在那之前不写 Cask。
+Apple Silicon 发布包为 `steer-macos-arm64.zip`。签名、公证、票据复验以及稳定版 tap 同步流程见 [macOS 发布说明](../macos/DISTRIBUTION.md)。
 
 ## Arch Linux（AUR）
 
@@ -215,7 +174,7 @@ v* tag 发布流程
   │     + 重签官方 sing-box APK
   │     + 签名 packages.adb
   ├── CGO_ENABLED=0 构建两个 Linux tar.zst
-  └── arm64 机器上构建 macOS DMG
+  └── arm64 机器上构建 macOS ZIP
         ↓
 汇总本次构建的产物，生成统一的构建信息和校验和，生成构件证明
         ↓
@@ -249,4 +208,4 @@ git diff --check
 4. 汇总任务只下载本次构建的 OpenWrt、Linux、macOS 产物，生成统一的构建信息和校验和。
 5. 构件证明完成后创建 GitHub Release。只有稳定版 tag 会更新 Pages 上的 OpenWrt 软件源；预发布只创建 prerelease。
 
-最终的 Release 包含四个 APK、两个 Linux tar.zst、一个 macOS arm64 DMG、`BUILD-METADATA.txt` 和 `SHA256SUMS`。发布任务不会下载 master 或其他构建的正式产物。
+最终的 Release 包含四个 APK、两个 Linux tar.zst、一个 macOS arm64 ZIP、`BUILD-METADATA.txt` 和 `SHA256SUMS`。发布任务不会下载 master 或其他构建的正式产物。

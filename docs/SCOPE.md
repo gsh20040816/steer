@@ -33,13 +33,13 @@
 
 **Linux**：JSON 配置、systemd、只监听本机的网页界面。详见 [Linux](LINUX.md)。
 
-**macOS**：JSON 配置（App Group 共享容器）、`NEPacketTunnelProvider` App Extension（`SteerTunnel.appex`）、`NEDNSSettings` 默认解析器与内嵌 `sing-box` 静态核心（`libsteerne.a`），以及 SwiftUI 图形界面。图形界面和 LuCI、Linux 网页界面是同一层的东西，只调用后端核心，不自己实现规则或转发流量。详见 [macOS](MACOS.md)。
+**macOS**：JSON 配置（App Group 共享容器）、`NEPacketTunnelProvider` System Extension（`com.bovmelo.steer.packet-tunnel.systemextension`）、`NEDNSSettings` 默认解析器与内嵌 `sing-box` 静态核心（`libsteerne.a`），以及 SwiftUI 图形界面。图形界面和 LuCI、Linux 网页界面是同一层的东西，只调用后端核心，不自己实现规则或转发流量。详见 [macOS](MACOS.md)。
 
 平台相关的东西不进共享配置格式。只要配置含义和 Apply 流程一致，各平台的目录、界面、接管网络的方式、权限和服务管理都可以不同。
 
 ## 交付和运行
 
-OpenWrt 提供签名的 APK 软件源，Linux 提供通用 tar.zst，macOS 提供由付费 Apple Developer 描述文件签名的 DMG（或用自有 Team 从源码构建；首次启用时由系统弹出原生 VPN 配置授权）。细节见[打包与发布](PACKAGING.md)。
+OpenWrt 提供签名的 APK 软件源，Linux 提供通用 tar.zst，macOS 通过 Homebrew Cask 分发经 Developer ID 签名和公证的应用。细节见[打包与发布](PACKAGING.md)。
 
 Apply 在切换之前做完配置和环境检查；切换之后才出错的，返回错误并保持现状，方便排查和重试。保存配置、应用配置、更新订阅是三件独立的事，界面分别显示结果。
 

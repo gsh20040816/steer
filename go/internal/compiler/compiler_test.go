@@ -81,11 +81,39 @@ func TestCompilePathIsolationAndProjection(t *testing.T) {
 	}
 }
 
+func TestDNSQueryRouteOnlyFollowsBusinessWhenExplicit(t *testing.T) {
+	intent := representativeIntent()
+	compiled := Compile(intent, testOptions()).SingBox["dns"].(map[string]any)
+	find := func(dns map[string]any, tag string) map[string]any {
+		for _, raw := range dns["servers"].([]any) {
+			server := raw.(map[string]any)
+			serverTag, _ := server["tag"].(string)
+			if serverTag == tag || strings.HasPrefix(serverTag, tag+"-pool-") {
+				return server
+			}
+		}
+		return nil
+	}
+	proxyPath := dnsPathTag("public", "proxy")
+	if server := find(compiled, proxyPath); server == nil || server["detour"] != nil {
+		t.Fatalf("business proxy route leaked into default DNS egress: %#v", server)
+	}
+	intent.Main.DNSGroups = []model.DNSGroup{{
+		Profile: "public", Route: "proxy", Members: []string{"public"}, Strategy: "manual",
+	}}
+	compiled = Compile(intent, testOptions()).SingBox["dns"].(map[string]any)
+	server := find(compiled, proxyPath)
+	if server == nil || server["detour"] != routeTag("proxy") {
+		t.Fatalf("explicit follow-business DNS group lost its proxy detour: %#v", server)
+	}
+}
+
 func TestCompileLocalProxyDomainsUseRuleDNSProfile(t *testing.T) {
 	for _, protocol := range []string{"socks", "http", "mixed"} {
 		for _, routeID := range []string{"direct", "proxy"} {
 			t.Run(protocol+"_via_"+routeID, func(t *testing.T) {
 				intent := representativeIntent()
+				intent.DNSProfiles[0].QueryRoute = "direct"
 				intent.LocalProxies[0].Protocol = protocol
 				intent.Rules = []model.Rule{
 					{ID: "local_rule", Enabled: true, DNSProfile: "public", Route: routeID, Inbound: []string{"local"}},
@@ -95,7 +123,7 @@ func TestCompileLocalProxyDomainsUseRuleDNSProfile(t *testing.T) {
 				bundle := Compile(intent, testOptions())
 				assertLocalProxyInboundProtocol(t, bundle, protocol)
 				assertLocalProxyResolveOrder(t, bundle, routeID)
-				assertLocalProxyDNSPath(t, bundle, routeID)
+				assertLocalProxyDNSPath(t, bundle, routeID, "direct")
 			})
 		}
 	}
@@ -149,7 +177,7 @@ func assertLocalProxyResolveOrder(t *testing.T, bundle Output, routeID string) {
 	}
 }
 
-func assertLocalProxyDNSPath(t *testing.T, bundle Output, routeID string) {
+func assertLocalProxyDNSPath(t *testing.T, bundle Output, routeID, queryRoute string) {
 	t.Helper()
 	expectedTag := dnsPathTag("public", routeID)
 	dns := bundle.SingBox["dns"].(map[string]any)
@@ -174,12 +202,12 @@ func assertLocalProxyDNSPath(t *testing.T, bundle Output, routeID string) {
 			continue
 		}
 		matchedServer = true
-		if routeID == "proxy" && server["detour"] != routeTag("proxy") {
-			t.Fatalf("proxy DNS path lost its Route detour: %#v", server)
+		if queryRoute != "direct" && server["detour"] != routeTag(queryRoute) {
+			t.Fatalf("DNS path lost its explicit query route: %#v", server)
 		}
-		if routeID == "direct" {
+		if queryRoute == "direct" {
 			if _, exists := server["detour"]; exists {
-				t.Fatalf("Direct DNS path unexpectedly has a detour: %#v", server)
+				t.Fatalf("direct DNS query unexpectedly has a detour: %#v", server)
 			}
 		}
 	}
@@ -361,6 +389,8 @@ func mustJSON(value any) []byte {
 
 func TestCompileDirectDNSWithoutDetourAndBlockAsReject(t *testing.T) {
 	intent := representativeIntent()
+	intent.DNSProfiles[0].QueryRoute = "proxy"
+	intent.Main.DNSGroups = []model.DNSGroup{{Profile: "public", Route: "direct", Members: []string{"public"}, Strategy: "manual", Exit: "direct"}}
 	blockRule := model.Rule{ID: "blocked", Enabled: true, DNSProfile: "public", Route: "block", DomainMatch: []string{"domain:blocked.example"}}
 	intent.Rules = append(intent.Rules[:len(intent.Rules)-1], blockRule, intent.Rules[len(intent.Rules)-1])
 	bundle := Compile(intent, testOptions())

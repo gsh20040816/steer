@@ -50,10 +50,11 @@ jobs:
         run: |
           sh -n macos/scripts/install-launchdaemon.sh
           sh -n macos/scripts/install-embedded-payload.sh
-          sh -n macos/scripts/build-app-bundle.sh
           sh -n macos/scripts/build-ne-core.sh
           sh -n macos/scripts/build-ne-app.sh
-          sh -n macos/scripts/package-ne-dmg.sh
+          bash -n macos/scripts/package-ne-zip.sh
+          bash -n macos/scripts/update-steer.command
+          python3 tests/check-macos-distribution.py
           sh -n tests/integration/run-openwrt-vm.sh
           sh -n tests/integration/run-linux-system.sh
           sh -n tests/integration/start-linux-system-container.sh
@@ -146,8 +147,6 @@ jobs:
   macos:
     name: Test macOS (arm64)
     runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

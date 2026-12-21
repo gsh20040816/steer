@@ -8,6 +8,10 @@ public struct NERouteIPv4Payload: Codable, Sendable, Equatable {
     public let destinationAddress: String
     public let subnetMask: String
 
+    // macOS owns lo0 and rejects 127/8 destinations in NEIPv4Settings.
+    // Filter only at the OS boundary, including previously saved plans.
+    public var isLoopback: Bool { destinationAddress.hasPrefix("127.") }
+
     enum CodingKeys: String, CodingKey {
         case destinationAddress = "destination_address"
         case subnetMask = "subnet_mask"
@@ -80,6 +84,7 @@ public struct NEOperationRequest: Codable, Sendable {
     public var operation: String
     public var paths: NEStoragePaths
     public var document: String?
+    public var downloadPath: String?
     public var expectedRevision: String?
     public var id: String?
     public var kind: String?
@@ -88,6 +93,9 @@ public struct NEOperationRequest: Codable, Sendable {
     public var connectionID: String?
     public var group: String?
     public var target: String?
+    public var addresses: [String]?
+    public var port: UInt16?
+    public var querySystem: Bool?
     public var timeoutMS: Int?
     public var download: Bool?
     public var enabled: Bool?
@@ -99,11 +107,14 @@ public struct NEOperationRequest: Codable, Sendable {
     public var candidateDir: String?
 
     enum CodingKeys: String, CodingKey {
-        case operation, paths, document, id, kind, group, target, download, enabled, applied, restarted, unchanged
+        case downloadPath = "download_path"
+        case operation, paths, document, id, kind, group, target, download, enabled, applied, restarted, unchanged, addresses
         case expectedRevision = "expected_revision"
         case nodeID = "node_id"
         case routeID = "route_id"
         case connectionID = "connection_id"
+        case port
+        case querySystem = "query_system"
         case timeoutMS = "timeout_ms"
         case tunnelConnected = "tunnel_connected"
         case tunnelError = "tunnel_error"

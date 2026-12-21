@@ -42,28 +42,12 @@ struct NEBackendClient: BackendClient {
         let fm = FileManager.default
         var facts: [SystemComponentFact] = []
 
-        let plugInURL = Bundle.main.builtInPlugInsURL?
-            .appendingPathComponent("SteerTunnel.appex", isDirectory: true)
-        if let plugInURL, fm.fileExists(atPath: plugInURL.path) {
-            facts.append(SystemComponentFact(
-                id: "ne_extension",
-                label: "Packet Tunnel 扩展包",
-                path: plugInURL.path,
-                state: .ready,
-                detail: "已内嵌",
-                requiredForInstallation: true
-            ))
-        } else {
-            facts.append(SystemComponentFact(
-                id: "ne_extension",
-                label: "Packet Tunnel 扩展包",
-                path: plugInURL?.path ?? "Contents/PlugIns/SteerTunnel.appex",
-                state: .ready,
-                detail: "内嵌核心就绪（开发模式）",
-                requiredForInstallation: true
-            ))
-        }
+        let plugInURL = Bundle.main.bundleURL.appendingPathComponent(SteerConstants.systemExtensionPath, isDirectory: true)
+        facts.append(Self.extensionFact(at: plugInURL, packaged: Bundle.main.bundleURL.pathExtension == "app"))
 
+        if Bundle.main.bundleURL.pathExtension == "app", facts.first?.ready == true {
+            facts.append(await TunnelActivation.status())
+        }
         // User container & config.json are retained user data, not removable system components.
         let rootExists = fm.fileExists(atPath: paths.rootDirectory)
         facts.append(SystemComponentFact(
@@ -85,38 +69,6 @@ struct NEBackendClient: BackendClient {
             requiredForInstallation: false
         ))
 
-        let targetManifest = URL(fileURLWithPath: paths.geoDataDirectory).appendingPathComponent("manifest.json")
-        let bundledManifest = Bundle.main.resourceURL?.appendingPathComponent("geodata-seed/manifest.json")
-        let hasBundledGeo = bundledManifest.map { fm.fileExists(atPath: $0.path) } ?? false
-        if fm.fileExists(atPath: targetManifest.path) {
-            var geoState: SystemComponentFact.State = .ready
-            var geoDetail = "就绪"
-            if let bundledManifest,
-               let bundledData = try? Data(contentsOf: bundledManifest),
-               let installedData = try? Data(contentsOf: targetManifest),
-               bundledData != installedData {
-                geoState = .outdated
-                geoDetail = "与 App 内置规则包版本不一致"
-            }
-            facts.append(SystemComponentFact(
-                id: "geo_seed",
-                label: "Geo 规则数据清单",
-                path: targetManifest.path,
-                state: geoState,
-                detail: geoDetail,
-                requiredForInstallation: false
-            ))
-        } else {
-            facts.append(SystemComponentFact(
-                id: "geo_seed",
-                label: "Geo 规则数据清单",
-                path: targetManifest.path,
-                state: .inactive,
-                detail: hasBundledGeo ? "首次加载自动同步" : "未附带内置 Geo 种子",
-                requiredForInstallation: false
-            ))
-        }
-
         let hasLegacyArtifacts = await hasLegacyLaunchDaemonArtifacts()
         if hasLegacyArtifacts {
             facts.append(SystemComponentFact(
@@ -129,7 +81,17 @@ struct NEBackendClient: BackendClient {
             ))
         }
 
-        let manager = try? await Self.loadTunnelManager()
+        let manager: NETunnelProviderManager?
+        do {
+            manager = try await Self.loadTunnelManager()
+        } catch {
+            manager = nil
+            if Bundle.main.bundleURL.pathExtension == "app" {
+                facts.append(SystemComponentFact(id: "vpn_read", label: "读取系统 VPN 配置",
+                    path: SteerConstants.tunnelBundleIdentifier, state: .invalid,
+                    detail: "无法读取系统 VPN 配置", requiredForInstallation: false))
+            }
+        }
         if let manager {
             let enabled = manager.isEnabled
             facts.append(SystemComponentFact(
@@ -144,11 +106,12 @@ struct NEBackendClient: BackendClient {
                 id: "tunnel_session",
                 label: "Packet Tunnel 会话",
                 path: SteerConstants.vpnLocalizedDescription,
-                state: manager.connection.status == .connected ? .ready : .inactive,
+                state: enabled && manager.connection.status == .invalid ? .invalid :
+                    (manager.connection.status == .connected ? .ready : .inactive),
                 detail: Self.describeVPNStatus(manager.connection.status),
                 requiredForInstallation: false
             ))
-        } else {
+        } else if !facts.contains(where: { $0.id == "vpn_read" }) {
             facts.append(SystemComponentFact(
                 id: "vpn_profile",
                 label: "系统 Network Extension 配置",
@@ -159,13 +122,34 @@ struct NEBackendClient: BackendClient {
             ))
         }
 
-        let hasArtifacts = (manager != nil) || hasLegacyArtifacts
+        let hasArtifacts = (manager != nil) || hasLegacyArtifacts || facts.contains { $0.id == "system_extension" && ($0.ready || $0.state == .outdated) }
         return SystemComponentsStatus(
             facts: facts,
-            embeddedInstallerAvailable: true,
+            embeddedInstallerAvailable: facts.first(where: { $0.id == "ne_extension" })?.ready == true,
             embeddedUninstallerAvailable: true,
             hasInstalledArtifacts: hasArtifacts
         )
+    }
+
+    static func extensionFact(at url: URL?, packaged: Bool) -> SystemComponentFact {
+        let state: SystemComponentFact.State
+        let detail: String
+        if !packaged {
+            state = .ready
+            detail = "内嵌核心就绪（开发模式）"
+        } else if let url, FileManager.default.fileExists(atPath: url.path) {
+            let bundle = Bundle(url: url)
+            let valid = bundle?.bundleIdentifier == SteerConstants.tunnelBundleIdentifier &&
+                bundle?.executableURL.map { FileManager.default.isExecutableFile(atPath: $0.path) } == true
+            state = valid ? .ready : .invalid
+            detail = valid ? "已内嵌" : "VPN 扩展损坏，请重新安装 Steer"
+        } else {
+            state = .missing
+            detail = "缺少 VPN 扩展，请重新安装 Steer"
+        }
+        return SystemComponentFact(id: "ne_extension", label: "Packet Tunnel 扩展包",
+                                   path: url?.path ?? SteerConstants.systemExtensionPath,
+                                   state: state, detail: detail)
     }
 
     func installSystemComponents() async throws {
@@ -178,8 +162,25 @@ struct NEBackendClient: BackendClient {
         _ = try await Self.ensureTunnelManager()
     }
 
+    func disconnectTunnelSession(timeout: TimeInterval = 10.0) async throws {
+        guard let manager = try await Self.loadTunnelManager(forceReload: true) else { return }
+        let status = manager.connection.status
+        if status == .disconnected || status == .invalid { return }
+
+        manager.connection.stopVPNTunnel()
+        let stopped = await Self.waitForVPNStatus(
+            manager: manager,
+            target: .disconnected,
+            timeout: timeout
+        )
+        let finalStatus = manager.connection.status
+        guard stopped || finalStatus == .disconnected || finalStatus == .invalid else {
+            throw BackendClientError.processFailed("等待 Network Extension 隧道完全断开超时")
+        }
+    }
+
     func uninstallSystemComponents(removeUserData: Bool) async throws {
-        if let manager = try await Self.loadTunnelManager() {
+        if let manager = try await Self.loadTunnelManager(forceReload: true) {
             if manager.connection.status != .disconnected && manager.connection.status != .invalid {
                 manager.connection.stopVPNTunnel()
                 let stopped = await Self.waitForVPNStatus(manager: manager, target: .disconnected, timeout: 8.0)
@@ -188,7 +189,9 @@ struct NEBackendClient: BackendClient {
                 }
             }
             try await manager.removeFromPreferences()
+            Self.tunnelManagerCache.update(nil)
         }
+        try await TunnelActivation.deactivate()
         if await hasLegacyLaunchDaemonArtifacts() {
             try await Self.cleanupLegacyLaunchDaemons(removeUserData: removeUserData)
         }
@@ -404,10 +407,13 @@ struct NEBackendClient: BackendClient {
            let session = manager.connection as? NETunnelProviderSession {
             do {
                 var reloadReq = NEOperationRequest(operation: "reload", paths: paths)
-                reloadReq.candidateDir = prepare.candidateGeneration
+                reloadReq.id = try await TunnelClient.stage(paths, digest: prepare.intentDigest).token
                 reloadReq.unchanged = prepare.unchanged
                 let replyData = try await Self.sendMessage(reloadReq, over: session)
                 let reply = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: replyData)
+                if reply.ok && reply.applied == true {
+                    try await confirm(prepare, restarted: !prepare.unchanged)
+                }
                 let st = await resolveStatus(reply.status, defaultError: reply.error ?? "")
                 return ApplyOutcome(
                     status: st,
@@ -434,13 +440,11 @@ struct NEBackendClient: BackendClient {
             }
         }
 
-        var startOptions: [String: NSObject]?
-        if let cand = prepare.candidateGeneration, !cand.isEmpty {
-            startOptions = [SteerConstants.candidateOptionKey: cand as NSString]
-        }
-
+        let selection: Data?
         do {
-            try manager.connection.startVPNTunnel(options: startOptions)
+            let staged = try await TunnelClient.stage(paths, digest: prepare.intentDigest, starting: true)
+            selection = staged.selection
+            try manager.connection.startVPNTunnel(options: [SteerConstants.candidateOptionKey: staged.token as NSString])
         } catch {
             return await recordFailedApply(
                 candidateDir: prepare.candidateGeneration,
@@ -465,8 +469,14 @@ struct NEBackendClient: BackendClient {
             )
         }
 
-        // TunnelManager.Start inside SteerTunnel.appex already promoted current.json,
-        // pruned old generations, and wrote last-apply.json.
+        try await confirm(prepare, restarted: true)
+        UserDefaults.standard.set(true, forKey: "tunnel.cacheImported")
+        if let selection {
+            let store = NextExitStore(paths: paths, disconnected: { true })
+            _ = try? store.update { entries in
+                if (try? Data(contentsOf: store.url)) == selection { entries.removeAll() }
+            }
+        }
         let st = try await status()
         return ApplyOutcome(
             status: st,
@@ -476,6 +486,17 @@ struct NEBackendClient: BackendClient {
             validation: validation,
             applyResult: st.lastApply?.result
         )
+    }
+
+    private func confirm(_ prepare: NEPreparePayload, restarted: Bool) async throws {
+        var record = NEOperationRequest(operation: "record-apply", paths: paths)
+        record.candidateDir = prepare.candidateGeneration
+        record.expectedRevision = prepare.intentDigest
+        record.applied = true
+        record.restarted = restarted
+        record.tunnelConnected = true
+        let result = try await invokeCore(record)
+        guard result.ok else { throw BackendClientError.processFailed(result.error ?? "本机状态同步失败") }
     }
 
     private func recordFailedApply(
@@ -543,7 +564,18 @@ struct NEBackendClient: BackendClient {
                 pendingApply: state.pendingApply
             )
         }
-        return state
+        return Self.reconcileOverview(state, confirmedDisconnected: manager?.connection.status == .disconnected)
+    }
+
+    // The saved enable flag describes a configuration, not a live VPN session.
+    static func reconcileOverview(_ state: OverviewLifecycleState, confirmedDisconnected: Bool) -> OverviewLifecycleState {
+        guard confirmedDisconnected, !state.active.healthy,
+              state.active.error.isEmpty || state.active.error == "Network Extension 隧道未连接" else { return state }
+        var result = state
+        result.active = RuntimeStatus()
+        result.active.lastApply = state.active.lastApply
+        if state.saved.available && !state.saved.enabled { result.pendingApply = false }
+        return result
     }
 
     func diff(document: String?) async throws -> IntentDiffPayload {
@@ -665,9 +697,48 @@ struct NEBackendClient: BackendClient {
     }
 
     func updateSubscription(id: String) async throws {
+        try await refreshSubscription(id: id)
+    }
+
+    func updateDueSubscriptions() async throws {
+        guard let manager = try await Self.loadTunnelManager(), manager.connection.status == .connected,
+              try await invokePayload(NEOperationRequest(operation: "subscription-due", paths: paths),
+                                      as: Bool.self, fallbackError: "无法检查订阅") else { return }
+        try await refreshSubscription(id: nil)
+    }
+
+    private func refreshSubscription(id: String?) async throws {
         var req = NEOperationRequest(operation: "subscription-update", paths: paths)
         req.id = id
-        let response = try await invokeCore(req)
+        let response: CoreResponseEnvelope<EmptyPayload>
+        if let session = try await Self.loadTunnelManager()?.connection as? NETunnelProviderSession,
+           session.status != .disconnected && session.status != .invalid {
+            guard session.status == .connected else {
+                throw BackendClientError.processFailed("Steer 正在切换连接，请稍后重试")
+            }
+            let before = try await overviewState()
+            let data = try await TunnelClient.refresh(paths, subscription: id)
+            response = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: data)
+            if response.ok, before.saved.enabled, before.saved.validation.ok, !before.pendingApply,
+               session.status == .connected {
+                let refreshed = try await invokeCore(NEOperationRequest(operation: "prepare-refreshed", paths: paths))
+                guard refreshed.ok else { throw BackendClientError.processFailed(refreshed.error ?? "同步后配置无效") }
+                if let prepare = refreshed.prepare, session.status == .connected {
+                    var reload = NEOperationRequest(operation: "reload", paths: paths)
+                    reload.id = try await TunnelClient.stage(paths, digest: prepare.intentDigest).token
+                    reload.unchanged = prepare.unchanged
+                    let result = try await Self.sendMessage(reload, over: session)
+                    let reply = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: result)
+                    guard reply.ok && reply.applied == true else {
+                        throw BackendClientError.processFailed(reply.error ?? "订阅已保存，应用失败")
+                    }
+                    try await confirm(prepare, restarted: !prepare.unchanged)
+                }
+            }
+        } else {
+            guard id != nil else { return }
+            response = try await invokeCore(req)
+        }
         guard response.ok else {
             throw Self.mapSubscriptionError(response, fallback: "订阅更新失败。")
         }
@@ -721,7 +792,101 @@ struct NEBackendClient: BackendClient {
         return try await invokePayload(req, as: CatalogPayload.self, fallbackError: "读取 Geo 分类失败").names
     }
 
+    func databaseStatus(_ kind: DatabaseKind) async throws -> DatabaseInfo {
+        var request = NEOperationRequest(operation: "database-status", paths: paths)
+        request.kind = kind.rawValue
+        return try await invokePayload(request, fallbackError: "无法读取本机数据版本")
+    }
+
+    func updateDatabase(_ kind: DatabaseKind) async throws -> DatabaseInfo {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 45
+        configuration.timeoutIntervalForResource = 240
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let (download, response) = try await session.download(from: kind.source)
+        defer { try? FileManager.default.removeItem(at: download) }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.scheme == "https", http.url?.host == kind.source.host else {
+            throw BackendClientError.processFailed("无法下载\(kind.title)，请检查网络后重试。")
+        }
+        var request = NEOperationRequest(operation: "database-install", paths: paths)
+        request.kind = kind.rawValue
+        request.downloadPath = download.path
+        return try await invokePayload(request, fallbackError: "无法更新本机数据")
+    }
+
+    func resolveNodeAddresses(_ host: String) async throws -> [String] {
+        var request = NEOperationRequest(operation: "node-resolve", paths: paths)
+        request.target = host
+        let answer: DomainAnswer = try await invokePayload(request, fallbackError: "节点域名解析失败")
+        return answer.addresses
+    }
+
+    func ipRegions(_ addresses: [String]) async throws -> IPRegionResult {
+        var request = NEOperationRequest(operation: "ip-regions", paths: paths)
+        request.addresses = addresses
+        return try await invokePayload(request, as: IPRegionResult.self, fallbackError: "读取 IP 地区失败")
+    }
+
     // MARK: - Live Telemetry via NE Provider Session
+
+    func diagnose(_ input: DomainInput, document: String?) async throws -> DomainReport {
+        guard let port = input.portNumber, input.validHost else {
+            throw BackendClientError.processFailed("请输入完整域名和 1–65535 的端口")
+        }
+        let live = document == nil
+        var request = NEOperationRequest(operation: live ? "domain-live" : "domain-preview", paths: paths)
+        request.target = input.host
+        request.kind = input.network
+        request.port = port
+        var report: DomainReport
+        if live {
+            let session = try await Self.requireConnectedSession()
+            let data = try await Self.sendMessage(request, over: session, timeout: 10)
+            let response = try JSONDecoder().decode(CoreResponseEnvelope<DomainReport>.self, from: data)
+            guard response.ok, let value = response.payload, value.loaded else {
+                throw BackendClientError.processFailed(response.error ?? "无法读取本次连接，请稍后重试")
+            }
+            report = value
+            // Only an explicit comparison can send this hostname to the Mac's resolver.
+            if input.querySystem {
+                try Task.checkCancellation()
+                var comparison = NEOperationRequest(operation: "domain-system", paths: paths)
+                comparison.target = report.host
+                let system = try await invokePayload(comparison, as: DomainAnswer.self, fallbackError: "系统查询失败")
+                report.answers = (report.answers ?? []) + [system]
+            }
+        } else {
+            request.document = document
+            request.querySystem = input.querySystem
+            report = try await invokePayload(request, as: DomainReport.self, fallbackError: "无法推演，请检查工作副本")
+        }
+        guard report.loaded == live, report.dns.count == 2, !report.routes.isEmpty else {
+            throw BackendClientError.invalidResponse
+        }
+        return report
+    }
+
+    func inspectConfiguration(document: String, loaded: Bool) async throws -> ConfigurationInspection {
+        let reply: CoreResponseEnvelope<ConfigurationInspection>
+        if loaded {
+            // No local fallback and no draft sent to the running tunnel.
+            let session = try await Self.requireConnectedSession()
+            let request = NEOperationRequest(operation: "loaded-configuration", paths: paths)
+            let data = try await Self.sendMessage(request, over: session)
+            reply = try JSONDecoder().decode(CoreResponseEnvelope<ConfigurationInspection>.self, from: data)
+        } else {
+            var request = NEOperationRequest(operation: "preview-configuration", paths: paths)
+            request.document = document
+            reply = try await invokeCore(request, payloadType: ConfigurationInspection.self)
+        }
+        guard reply.ok, let view = reply.payload, view.loaded == loaded, !view.configuration.isEmpty else {
+            throw BackendClientError.processFailed("无法读取配置")
+        }
+        return view
+    }
 
     static func fetchTelemetry() async throws -> TelemetrySnapshot {
         guard let manager = try await loadTunnelManager(),
@@ -766,6 +931,29 @@ struct NEBackendClient: BackendClient {
         guard response.ok else {
             throw BackendClientError.processFailed(response.error ?? "切换出口节点失败")
         }
+    }
+
+    static func testTunnel(_ probe: TunnelProbe) async throws -> String {
+        struct Result: Decodable {
+            let milliseconds: Int?
+            let bytes_per_second: Int64?
+        }
+        var request = NEOperationRequest(operation: "wireguard-probe", paths: .shared)
+        request.id = probe.tunnelID
+        request.routeID = probe.routeID
+        request.download = probe.download
+        request.target = probe.target
+        let session = try await requireConnectedSession()
+        let data = try await sendMessage(request, over: session, timeout: probe.download ? 24 : 12)
+        let response = try JSONDecoder().decode(CoreResponseEnvelope<Result>.self, from: data)
+        guard response.ok, let metric = response.payload else {
+            throw BackendClientError.processFailed(response.error ?? "隧道测速失败")
+        }
+        if probe.download, let speed = metric.bytes_per_second, speed > 0 {
+            return String(format: "%.1f Mbps", Double(speed) * 8 / 1_000_000)
+        }
+        if !probe.download, let ms = metric.milliseconds, ms > 0 { return "\(ms) ms" }
+        throw BackendClientError.invalidResponse
     }
 
     static func testTelemetryDelay(group: String?, target: String?) async throws -> [String: Int] {
@@ -883,18 +1071,105 @@ struct NEBackendClient: BackendClient {
         }.value
     }
 
-    private static func loadTunnelManager() async throws -> NETunnelProviderManager? {
-        let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-        return managers.first { manager in
-            guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol else {
-                return false
+    private final class TunnelManagerCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hasLoaded = false
+        private var manager: NETunnelProviderManager?
+        private var lastObservedStatus: NEVPNStatus?
+        private var inflightLoad: Task<NETunnelProviderManager?, Error>?
+
+        func load(forceReload: Bool) async throws -> NETunnelProviderManager? {
+            let task: Task<NETunnelProviderManager?, Error> = lock.withLock {
+                if !forceReload, hasLoaded {
+                    let cached = manager
+                    return Task { cached }
+                }
+                if !forceReload, let existingTask = inflightLoad {
+                    return existingTask
+                }
+                let newTask = Task<NETunnelProviderManager?, Error> {
+                    let managers = try await NETunnelProviderManager.loadAllFromPreferences()
+                    let matched = managers.first { item in
+                        guard let proto = item.protocolConfiguration as? NETunnelProviderProtocol else {
+                            return false
+                        }
+                        return proto.providerBundleIdentifier == SteerConstants.tunnelBundleIdentifier
+                    }
+                    self.update(matched)
+                    return matched
+                }
+                inflightLoad = newTask
+                return newTask
             }
-            return proto.providerBundleIdentifier == SteerConstants.tunnelBundleIdentifier
+            do {
+                let resolved = try await task.value
+                lock.withLock {
+                    if inflightLoad == task {
+                        inflightLoad = nil
+                    }
+                }
+                return resolved
+            } catch {
+                lock.withLock {
+                    if inflightLoad == task {
+                        inflightLoad = nil
+                    }
+                }
+                throw error
+            }
+        }
+
+        func update(_ next: NETunnelProviderManager?) {
+            lock.withLock {
+                hasLoaded = true
+                manager = next
+                lastObservedStatus = next?.connection.status
+            }
+        }
+
+        var confirmedDisconnected: Bool {
+            lock.withLock { manager?.connection.status == .disconnected }
+        }
+
+        func consumeStatusChange(from notification: Notification) -> NEVPNStatus? {
+            guard let connection = notification.object as? NEVPNConnection else {
+                return nil
+            }
+            return lock.withLock {
+                guard let manager, manager.connection === connection else {
+                    return nil
+                }
+                let status = connection.status
+                guard status != lastObservedStatus else {
+                    return nil
+                }
+                lastObservedStatus = status
+                return status
+            }
         }
     }
 
+    private static let tunnelManagerCache = TunnelManagerCache()
+
+    static var confirmedDisconnected: Bool { tunnelManagerCache.confirmedDisconnected }
+
+    static func consumeSteerVPNStatusChange(_ notification: Notification) -> NEVPNStatus? {
+        tunnelManagerCache.consumeStatusChange(from: notification)
+    }
+
+    static func invalidateCachedTunnelManager() {
+        _ = Task { try? await tunnelManagerCache.load(forceReload: true) }
+    }
+
+    private static func loadTunnelManager(forceReload: Bool = false) async throws -> NETunnelProviderManager? {
+        try await tunnelManagerCache.load(forceReload: forceReload)
+    }
+
     private static func ensureTunnelManager() async throws -> NETunnelProviderManager {
-        let existing = try await loadTunnelManager()
+        let existing = try await loadTunnelManager(forceReload: true)
+        if existing == nil || existing?.connection.status == .disconnected || existing?.connection.status == .invalid {
+            try await TunnelActivation.activate()
+        }
         let manager = existing ?? NETunnelProviderManager()
         let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
 
@@ -907,6 +1182,7 @@ struct NEBackendClient: BackendClient {
             && proto.excludeLocalNetworks
             && !proto.enforceRoutes
         if alreadyConfigured {
+            tunnelManagerCache.update(manager)
             return manager
         }
 
@@ -923,6 +1199,7 @@ struct NEBackendClient: BackendClient {
         manager.isEnabled = true
         try await manager.saveToPreferences()
         try await manager.loadFromPreferences()
+        tunnelManagerCache.update(manager)
         return manager
     }
 

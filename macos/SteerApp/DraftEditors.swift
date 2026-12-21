@@ -91,6 +91,10 @@ struct DraftItemEditor: View {
     @State private var object: [String: JSONValue]
     @State private var errorMessage = ""
 
+    private var isManagedSelector: Bool {
+        target.key == "routes" && RouteSelector.isManaged(target.object)
+    }
+
     init(model: AppModel, target: DraftEditorTarget) {
         self.model = model
         self.target = target
@@ -121,12 +125,24 @@ struct DraftItemEditor: View {
                 case "wireguard_tunnels":
                     WireGuardDraftForm(object:$object)
                 case "routes":
-                    RouteDraftForm(
-                        model: model,
-                        object: $object,
-                        editingIndex: target.index,
-                        originalKind: target.object["kind"]?.stringValue ?? ""
-                    )
+                    if isManagedSelector {
+                        Section("托管出口组") {
+                            if let selector = model.routeSelector(in: object) {
+                                ForEach(Array(selector.members.enumerated()), id: \.offset) { index, member in
+                                    LabeledContent(index == 0 ? "默认出口" : "可选出口", value: member.label)
+                                }
+                            }
+                            Label("成员由订阅维护。可在「分流与出口」预选或切换出口。", systemImage: "lock.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        RouteDraftForm(
+                            model: model,
+                            object: $object,
+                            editingIndex: target.index,
+                            originalKind: target.object["kind"]?.stringValue ?? ""
+                        )
+                    }
                 case "dns_profiles":
                     DNSDraftForm(object: $object)
                 case "local_proxies":
@@ -140,7 +156,7 @@ struct DraftItemEditor: View {
                 case "rule_sets":
                     RuleSetDraftForm(model: model, object: $object)
                 case "subscriptions":
-                    SubscriptionDraftForm(object: $object)
+                    SubscriptionDraftForm(object: $object, model: model)
                 default:
                     Section {
                         Label("该对象没有可用的原生编辑器。", systemImage: "exclamationmark.triangle")
@@ -157,19 +173,49 @@ struct DraftItemEditor: View {
                         .font(.callout)
                 }
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(isManagedSelector ? "关闭" : "取消") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("保存到工作副本") { save() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                if target.key == "subscriptions", model.canStartSubscriptionEdit {
+                    let scope = SubscriptionScope(object)
+                    let automatic = model.automaticDownloadID(id: draftString(object, "id"), url: draftString(object, "url"))
+                    let canSync = (object["enabled"]?.boolValue ?? true) && (scope.nodes || scope.rules)
+                        && model.downloadBlock(route: draftString(object, "download_route"), automatic: automatic) == nil
+                    if canSync { Button("仅保存") { save(sync: false, persist: true) } }
+                    Button(canSync ? "保存并同步" : "保存") { save(sync: canSync, persist: true) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                } else if !isManagedSelector {
+                    Button("保存到工作副本") { save() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
             .padding(16)
         }
-        .frame(minWidth: 760, minHeight: 680)
+        .frame(minWidth: isManagedSelector ? 480 : 760, minHeight: isManagedSelector ? 320 : 680)
     }
 
-    private func save() {
-        let value = normalizedObject(object, key: target.key)
+    private func save(sync: Bool = false, persist: Bool = false) {
+        var value = normalizedObject(object, key: target.key)
+        if target.key == "subscriptions" {
+            if persist && !model.canStartSubscriptionEdit { return }
+            let address = draftString(value, "url").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URLComponents(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let host = url.host, !host.isEmpty else {
+                errorMessage = "请输入完整的 HTTP 或 HTTPS 订阅地址"
+                return
+            }
+            value["url"] = .string(address)
+            if draftString(value, "name").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value["name"] = .string(host) }
+            if let index = target.index, model.draftItemObject(for: target.key, at: index) != target.object {
+                errorMessage = "订阅已更新，请关闭后重新编辑"
+                return
+            }
+        }
+        if target.key == "routes", let problem = model.selectorProblem(in: value) {
+            errorMessage = problem
+            return
+        }
         let saved: Bool
         if let index = target.index {
             saved = model.replaceDraftItem(in: target.key, at: index, object: value)
@@ -177,6 +223,10 @@ struct DraftItemEditor: View {
             saved = model.appendDraftItem(to: target.key, object: value)
         }
         if saved {
+            if sync, let id = value["id"]?.stringValue {
+                model.offerSubscriptionSync(id)
+                model.saveAndSyncSubscription()
+            } else if persist { model.saveDraft() }
             dismiss()
         } else {
             errorMessage = "无法更新工作副本"
@@ -538,6 +588,67 @@ private struct SharedNodeDraftForm: View {
     }
 }
 
+private struct SelectorMemberSection: View {
+    @ObservedObject var model: AppModel
+    @Binding var object: [String: JSONValue]
+
+    private var memberIDs: [String] { draftStringList(object, "members") }
+
+    private func update(_ change: (inout [String]) -> Void) {
+        var ids = memberIDs
+        change(&ids)
+        object["members"] = .array(ids.map(JSONValue.string))
+    }
+
+    var body: some View {
+        let members = model.routeSelector(in: object)?.members ?? []
+        let selected = Set(memberIDs)
+        let candidates = model.selectorCandidates(excluding: draftString(object, "id"))
+            .filter { !selected.contains($0.identifier) }
+        Section {
+            ForEach(Array(members.enumerated()), id: \.offset) { index, member in
+                HStack {
+                    Text(member.label)
+                    if index == 0 { Text("默认").font(.caption).foregroundStyle(.secondary) }
+                    if !member.enabled { Text("不可用").font(.caption).foregroundStyle(.red) }
+                    Spacer()
+                    Button {
+                        update { $0.swapAt(index, index - 1) }
+                    } label: { Label("上移", systemImage: "arrow.up") }
+                    .disabled(index == 0)
+                    Button {
+                        update { $0.swapAt(index, index + 1) }
+                    } label: { Label("下移", systemImage: "arrow.down") }
+                    .disabled(index + 1 >= members.count)
+                    Button(role: .destructive) {
+                        update { $0.remove(at: index) }
+                    } label: { Label("移除", systemImage: "trash") }
+                }
+                .buttonStyle(.borderless)
+                .labelStyle(.iconOnly)
+            }
+            Menu {
+                ForEach(candidates) { item in
+                    Button(model.draftReferenceLabel(item, in: "routes")) {
+                        update { $0.append(item.identifier) }
+                    }
+                }
+            } label: {
+                Label("添加出口", systemImage: "plus.circle.fill")
+            }
+            .disabled(candidates.isEmpty)
+            if let problem = model.selectorProblem(in: object) {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("出口组成员")
+        } footer: {
+            Text("可添加多个已启用的直连、WireGuard 或代理路由，首项为默认出口。代理路由需取消独立 UDP 节点。在分流规则中选择此组后，使用同一组的规则会一起切换。")
+        }
+    }
+}
+
 private struct RouteDraftForm: View {
     @ObservedObject var model: AppModel
     @Binding var object: [String: JSONValue]
@@ -547,6 +658,7 @@ private struct RouteDraftForm: View {
     private var kind: String { draftString(object, "kind") }
     private var isSystemRoute: Bool { ["direct", "block"].contains(originalKind) }
     private var routeID: String { draftString(object, "id") }
+    private var isSelectorMember: Bool { model.isSelectorMember(routeID) }
     private var primaryNodeIDs: [String] { RouteNodePool.primaryNodeIDs(in: object) }
     private var udpNodeIDs: [String] { RouteNodePool.udpNodeIDs(in: object) }
     private var poolUDPSet: Set<String> {
@@ -614,6 +726,7 @@ private struct RouteDraftForm: View {
                 }
             } else {
                 Toggle("启用路由", isOn: boolBinding($object, "enabled"))
+                    .disabled(isSelectorMember && draftBool(object, "enabled"))
             }
             TextField("名称", text: stringBinding($object, "name"))
             if isSystemRoute {
@@ -622,13 +735,20 @@ private struct RouteDraftForm: View {
                 Picker("类型", selection: stringBinding($object,"kind",required:true)) {
                     Text("Single 节点").tag("single")
                     Text("WireGuard 隧道").tag("wireguard")
+                    if draftString(object, "source_subscription").isEmpty {
+                        Text("出口组").tag("selector")
+                    }
                 }
+                .disabled(isSelectorMember)
             }
             if isSystemRoute {
                 Text("系统路由类型固定；可以修改显示名称。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+        if kind == "selector" {
+            SelectorMemberSection(model: model, object: $object)
         }
         if kind == "wireguard" {
             Section("WireGuard 出口") {
@@ -753,7 +873,8 @@ private struct RouteDraftForm: View {
 
             Toggle("UDP", isOn: udpToggleBinding(for: nodeID))
                 .toggleStyle(.checkbox)
-                .help("将该节点加入此路由的独立 UDP 节点池")
+                .disabled(isSelectorMember && !poolUDPSet.contains(nodeID))
+                .help(isSelectorMember ? "出口组成员不能设置独立 UDP 节点" : "将该节点加入此路由的独立 UDP 节点池")
 
             HStack(spacing: 4) {
                 Button {
@@ -869,7 +990,7 @@ private struct RouteDraftForm: View {
         nextPrimary.append(item.identifier)
         var nextUDP = poolUDPSet
         let promoteLegacy = item.identifier == legacyExternalUDPNodeID
-        if promoteLegacy || (legacyExternalUDPNodeID.isEmpty && RouteNodePool.shouldAutoEnableUDP(protocolType: item.kind)) {
+        if !isSelectorMember && (promoteLegacy || (legacyExternalUDPNodeID.isEmpty && RouteNodePool.shouldAutoEnableUDP(protocolType: item.kind))) {
             nextUDP.insert(item.identifier)
         }
         var updated = object
@@ -1178,7 +1299,8 @@ private struct RuleDecisionSection: View {
             Picker("路由", selection: stringBinding($object, "route", required: true)) {
                 Text("请选择路由").tag("")
                 ForEach(routes) { item in
-                    Text(model.draftReferenceLabel(item, in: "routes")).tag(item.identifier)
+                    let label = model.draftReferenceLabel(item, in: "routes")
+                    Text(item.kind == "selector" ? "出口组 · \(label)" : label).tag(item.identifier)
                 }
                 if !selectedRouteID.isEmpty,
                    !routes.contains(where: { $0.identifier == selectedRouteID }) {
@@ -1384,48 +1506,85 @@ private struct RuleSetDraftForm: View {
     }
 }
 
+struct SubscriptionScopeControls: View {
+    @Binding var scope: SubscriptionScope
+    var body: some View {
+        Toggle("自动应用节点", isOn: $scope.nodes).toggleStyle(.checkbox)
+        Toggle("设为唯一规则来源", isOn: $scope.rules).toggleStyle(.checkbox)
+        if !scope.nodes && !scope.rules {
+            Text("已暂停同步，保留上次导入的内容。").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct SubscriptionDownloadPicker: View {
+    @ObservedObject var model: AppModel
+    @Binding var selection: String
+    let automatic: String
+
+    var body: some View {
+        let options = model.subscriptionDownloadOptions
+        let auto = options.first { $0.id == automatic }
+        let offline = model.downloadBlock(route: selection, automatic: automatic)
+        Picker("下载出口", selection: $selection) {
+            Text(auto.map { "自动 · " + $0.label } ?? "自动").tag("")
+            if !selection.isEmpty && !options.contains(where: { $0.id == selection }) {
+                Text("出口不可用").tag(selection)
+            }
+            Divider()
+            ForEach(options) { option in Text(option.label).tag(option.id) }
+        }.pickerStyle(.menu)
+        if let offline {
+            Text(offline + "。可以先保存，出口不可用时不会改走直连。")
+                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(selection.isEmpty && auto == nil
+                 ? "连接时按分流规则下载，断开时使用本机网络。内网地址唯一匹配 WireGuard 时优先走该隧道。"
+                 : "只影响这条订阅的手动和定时下载，不改变日常分流。指定的出口不可用时会停止下载。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 private struct SubscriptionDraftForm: View {
     @Binding var object: [String: JSONValue]
+    @ObservedObject var model: AppModel
 
-    private var selectedMode: String {
-        let raw = draftString(object, "mode")
-        return raw.isEmpty ? "nodes" : raw
-    }
-    private var modeBinding: Binding<String> {
-        Binding(
-            get: { selectedMode },
-            set: { value in
-                var copy = object
-                if value.isEmpty || value == "nodes" {
-                    copy.removeValue(forKey: "mode")
-                } else {
-                    copy["mode"] = .string(value)
-                }
-                object = copy
-            }
-        )
+    private var scope: Binding<SubscriptionScope> {
+        Binding(get: { SubscriptionScope(object) }, set: { $0.write(to: &object) })
     }
 
     var body: some View {
         Section("订阅源") {
             Toggle("启用订阅", isOn: boolBinding($object, "enabled"))
             TextField("名称", text: stringBinding($object, "name"))
-            Picker("订阅模式", selection: modeBinding) {
-                ForEach(SteerUISpec.contract.subscriptionModes) { option in
-                    Text(option.displayLabel).tag(option.value)
+            TextField("订阅地址", text: stringBinding($object, "url", required: true), prompt: Text("https://example.com/subscription"))
+            SubscriptionDownloadPicker(model: model, selection: stringBinding($object, "download_route"),
+                automatic: model.automaticDownloadID(id: draftString(object, "id"), url: draftString(object, "url")))
+            HStack {
+                TextField("更新间隔", text: stringBinding($object, "update_interval"), prompt: Text("留空仅手动更新"))
+                Menu("常用间隔") {
+                    Button("仅手动") { object.removeValue(forKey: "update_interval") }
+                    ForEach([1, 6, 12, 24], id: \.self) { hours in
+                        Button("每 \(hours) 小时") { object["update_interval"] = .string("\(hours)h") }
+                    }
+                }.fixedSize()
+            }
+        }
+        Section("同步内容") {
+            SubscriptionScopeControls(scope: scope)
+            if scope.wrappedValue.rules {
+                if let currentSource = model.selectedRuleSource, currentSource != draftString(object, "id") {
+                    Text("同步成功后将替换原订阅的分流规则、路由、DNS 和 WireGuard。").foregroundStyle(.orange)
                 }
+                Text(scope.wrappedValue.nodes ? "使用完整策略链接，同时导入节点和分流规则。" : "仅更新规则。需要的节点必须已存在，且配置一致。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            TextField("URL", text: stringBinding($object, "url", required: true), prompt: Text("https://example.com/subscription"))
-            TextField("更新间隔", text: stringBinding($object, "update_interval"), prompt: Text(SteerUISpec.contract.subscriptionUpdateIntervalDefault))
-            if selectedMode == "policy" {
-                Text("完整分流策略模式支持 sing-box 完整配置（如 submelo nekobox-full.json）：点击“立即更新”会自动同步节点、远程规则集、路由组、WireGuard 隧道、DNS Profile 与顺序分流规则。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("仅节点模式只同步代理节点库存，不会改动现有的路由与分流规则。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if !scope.wrappedValue.rules && scope.wrappedValue.nodes {
+                Text("只添加节点，保留已有分流规则和出口组。").font(.caption).foregroundStyle(.secondary)
             }
+            Text("连接时按间隔更新。仅保存设置不会立即下载。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -1672,6 +1831,7 @@ func localizedFieldOptionLabel(_ key: String, fallback: String? = nil) -> String
         "pre_shared_key": "预共享密钥",
         "persistent_keepalive": "Keepalive 间隔",
         "source_subscription": "来源订阅",
+        "download_route": "下载出口",
         "source_fingerprint": "来源指纹",
         "pinned_stale": "订阅失效状态",
         "schema_version": "配置格式版本",

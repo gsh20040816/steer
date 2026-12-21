@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSSystemExtensionUsageDescription</key>
+	<string>Steer 使用系统网络扩展建立 VPN 隧道，按你的规则处理网络连接。</string>
 	<key>CFBundleDisplayName</key>
 	<string>Steer</string>
 	<key>CFBundleExecutable</key>
@@ -16,6 +18,19 @@
 	<string>Steer</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.bovmelo.steer.url</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>steer</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 </dict>

@@ -59,6 +59,12 @@ func ValidateWithGeoDataDirectory(value model.Intent, seedDirectory string) mode
 			})
 		}
 	}
+	if !value.HasSingleRuleSource() {
+		validation.Errors = append(validation.Errors, model.Issue{
+			Code: "MULTIPLE_RULE_SOURCES", ObjectType: "subscription", Option: "auto_apply_rules",
+			Message: "分流规则只能从一个订阅自动应用，请在「订阅」选择唯一来源。",
+		})
+	}
 	validation.OK = len(validation.Errors) == 0
 	return validation
 }

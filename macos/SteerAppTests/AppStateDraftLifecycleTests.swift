@@ -596,6 +596,38 @@ final class AppStateDraftLifecycleTests: XCTestCase {
         XCTAssertEqual(model.rawJSON, saved.document)
     }
 
+    func testConnectionSwitchReflectsRuntimeRatherThanSavedFlag() async throws {
+        let backend = DraftLifecycleBackend(document: savedDocument.replacingOccurrences(of: "false", with: "true"))
+        let model = AppModel(backend: backend)
+        model.refreshStatus()
+        try await waitUntil { !model.isBusy && model.overviewLifecycle.saved.available }
+        XCTAssertTrue(model.isRunning)
+        model.runtime = RuntimeStatus() // Session ended outside Steer.
+        XCTAssertTrue(model.savedEnabled)
+        XCTAssertFalse(model.isRunning)
+    }
+
+    func testInactiveProfileWithPreviousRunIsNormalButRealFailuresAreVisible() throws {
+        let model = AppModel()
+        model.runtime.generationID = "previous-run"
+        model.systemComponentFacts = [
+            NEBackendClient.extensionFact(at: nil, packaged: false),
+            SystemComponentFact(id: "vpn_profile", label: "VPN", path: "", state: .inactive,
+                                detail: "尚未启用", requiredForInstallation: false)
+        ]
+        XCTAssertFalse(model.runtimeHasProblem)
+        XCTAssertEqual(model.runtimeStatusText, "服务未运行")
+        model.systemComponentFacts = [NEBackendClient.extensionFact(at: nil, packaged: true)]
+        XCTAssertEqual(model.componentProblem?.state, .missing)
+        XCTAssertTrue(model.runtimeHasProblem)
+        let fake = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".systemextension")
+        try FileManager.default.createDirectory(at: fake, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: fake) }
+        model.systemComponentFacts = [NEBackendClient.extensionFact(at: fake, packaged: true)]
+        XCTAssertEqual(model.componentProblem?.state, .invalid)
+        XCTAssertEqual(model.runtimeStatusText, "服务状态异常")
+    }
+
     func testStatusReadErrorNeverDisplaysStopped() {
         let model = AppModel()
         model.runtime.error = "permission denied"
@@ -864,6 +896,47 @@ final class AppStateDraftLifecycleTests: XCTestCase {
         XCTAssertEqual(counts.saves, 1)
         XCTAssertEqual(counts.applies, 0)
         XCTAssertFalse(model.isDirty)
+    }
+
+    func testTerminationControllerWaitsForVPNDisconnectBeforeAllowingExit() async throws {
+        let gate = DraftOperationGate()
+        let controller = AppTerminationController {
+            await gate.pause()
+        }
+        var completionCalled = false
+        var completionError: Error?
+
+        XCTAssertTrue(controller.begin {
+            completionCalled = true
+            completionError = $0
+        })
+        await gate.waitUntilStarted()
+        XCTAssertFalse(completionCalled)
+        XCTAssertTrue(controller.isDisconnecting)
+        XCTAssertFalse(controller.begin { _ in
+            XCTFail("a second termination request must not start another disconnect")
+        })
+
+        await gate.release()
+        try await waitUntil { completionCalled }
+        XCTAssertNil(completionError)
+    }
+
+    func testTerminationControllerCancelsExitWhenVPNDisconnectFails() async throws {
+        let controller = AppTerminationController {
+            throw BackendClientError.processFailed("injected disconnect failure")
+        }
+        var completionCalled = false
+        var completionError: Error?
+
+        XCTAssertTrue(controller.begin {
+            completionCalled = true
+            completionError = $0
+        })
+        try await waitUntil { completionCalled }
+
+        XCTAssertNotNil(completionError)
+        XCTAssertFalse(controller.isDisconnecting)
     }
 
     func testTerminationSaveCancelsExitWhenNewEditsArriveInFlight() async throws {

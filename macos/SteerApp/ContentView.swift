@@ -72,7 +72,7 @@ private struct PrimaryToolbarActions: View {
             .accessibilityHidden(!model.isBusy)
 
         Toggle("Steer", isOn: Binding(
-            get: { model.savedEnabled },
+            get: { model.isRunning },
             set: { model.setEnabledAndApply($0) }
         ))
         .toggleStyle(.switch)
@@ -84,6 +84,7 @@ private struct PrimaryToolbarActions: View {
         }
         .help("刷新服务运行状态")
         .disabled(model.isBusy || model.pendingDraftAction != nil)
+        .onChange(of: model.runtime.generationID) { _ in TelemetryMonitor.shared.invalidateDelays() }
     }
 }
 
@@ -151,6 +152,162 @@ private struct DraftDialogModifier: ViewModifier {
             } message: {
                 Text(model.revisionConflictExplanation)
             }
+            .sheet(item: Binding(
+                get: { model.pendingSubscriptionImport },
+                set: { model.pendingSubscriptionImport = $0 }
+            )) { request in
+                IncomingSubscriptionImportSheet(model: model, request: request)
+            }
+    }
+}
+
+private struct IncomingSubscriptionImportSheet: View {
+    @ObservedObject var model: AppModel
+    let request: IncomingSubscriptionImport
+
+    @State private var name: String
+    @State private var scope: SubscriptionScope
+    @State private var updateExisting: Bool
+    @State private var downloadRoute: String
+
+    init(model: AppModel, request: IncomingSubscriptionImport) {
+        self.model = model
+        self.request = request
+        let initialName = request.matchedExistingName ?? request.suggestedName
+        _name = State(initialValue: initialName)
+        let owner = model.selectedRuleSource
+        let existing = model.draftItems(for: "subscriptions").first { $0.identifier == request.matchedExistingID }
+        _downloadRoute = State(initialValue: existing.map(model.subscriptionDownloadID) ?? "")
+        let previous = existing.map(model.subscriptionScope)
+        let useRules = request.mode == "policy" && (owner == nil || owner == request.matchedExistingID)
+        _scope = State(initialValue: SubscriptionScope(
+            nodes: previous?.nodes ?? true,
+            rules: useRules && (existing?.kind != "policy" || previous?.rules == true)
+        ))
+        _updateExisting = State(initialValue: request.matchedExistingID != nil)
+    }
+
+    private var automaticDownload: String {
+        model.automaticDownloadID(id: updateExisting ? request.matchedExistingID : nil, url: request.url)
+    }
+
+    private var canAutoSaveAndSync: Bool {
+        !model.isDirty && model.systemComponentsInstalled && !model.savedRevision.isEmpty && !model.isBusy
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("导入订阅到 Steer", systemImage: "square.and.arrow.down.on.square")
+                    .font(.title3.weight(.semibold))
+                Text("请确认来自外部链接（\(request.host)）的订阅信息。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            Form {
+                if let existingName = request.matchedExistingName {
+                    Picker("导入方式", selection: $updateExisting) {
+                        Text("更新现有订阅「\(existingName)」").tag(true)
+                        Text("新建独立订阅").tag(false)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .onChange(of: updateExisting) { useExisting in
+                        if !useExisting {
+                            downloadRoute = ""
+                            scope = SubscriptionScope(nodes: true, rules: request.mode == "policy" && model.selectedRuleSource == nil)
+                        } else if let item = model.draftItems(for: "subscriptions").first(where: { $0.identifier == request.matchedExistingID }) {
+                            downloadRoute = model.subscriptionDownloadID(item)
+                            scope = model.subscriptionScope(item)
+                            scope.rules = request.mode == "policy" && (scope.rules || (item.kind != "policy" && model.selectedRuleSource == nil))
+                        }
+                        if !useExisting && name == existingName {
+                            name = request.suggestedName
+                        } else if useExisting {
+                            name = existingName
+                        }
+                    }
+                }
+
+                TextField("订阅名称", text: $name)
+
+                SubscriptionDownloadPicker(model: model, selection: $downloadRoute, automatic: automaticDownload)
+                SubscriptionScopeControls(scope: $scope)
+                if scope.rules, let current = model.selectedRuleSource,
+                   !updateExisting || current != request.matchedExistingID {
+                    Text("同步成功后将替换原订阅的分流规则、路由、DNS 与 WireGuard。")
+                        .foregroundStyle(.orange).font(.caption)
+                }
+
+                LabeledContent("订阅地址") {
+                    Text(request.url)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            .formStyle(.grouped)
+
+            if model.isDirty {
+                Label("当前工作副本已有未保存修改；为避免误保存其他改动，此次仅写入工作副本。", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if scope.rules {
+                Label("规则来自完整策略链接。只同步规则时需要已有的配套节点。", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                Button("取消", role: .cancel) {
+                    model.pendingSubscriptionImport = nil
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Spacer()
+
+                if canAutoSaveAndSync {
+                    Button("仅写入工作副本") {
+                        model.confirmIncomingSubscriptionImport(
+                            request: request,
+                            name: name,
+                            mode: scope.rules ? "policy" : "nodes",
+                            replaceExistingID: updateExisting ? request.matchedExistingID : nil,
+                            saveAndSyncImmediately: false, applyNodes: scope.nodes, downloadRoute: downloadRoute
+                        )
+                    }
+                    Button("导入并立即同步") {
+                        model.confirmIncomingSubscriptionImport(
+                            request: request,
+                            name: name,
+                            mode: scope.rules ? "policy" : "nodes",
+                            replaceExistingID: updateExisting ? request.matchedExistingID : nil,
+                            saveAndSyncImmediately: true, applyNodes: scope.nodes, downloadRoute: downloadRoute
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled((!scope.nodes && !scope.rules) || model.downloadBlock(route: downloadRoute, automatic: automaticDownload) != nil)
+                } else {
+                    Button("写入工作副本") {
+                        model.confirmIncomingSubscriptionImport(
+                            request: request,
+                            name: name,
+                            mode: scope.rules ? "policy" : "nodes",
+                            replaceExistingID: updateExisting ? request.matchedExistingID : nil,
+                            saveAndSyncImmediately: false, applyNodes: scope.nodes, downloadRoute: downloadRoute
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canEditDraft)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 540).frame(minHeight: 520)
     }
 }
 
@@ -200,7 +357,12 @@ private struct PendingChangesBar: View {
                 Button("仅保存") { model.saveDraft() }
                     .disabled(model.isBusy)
             }
-            if model.canSaveAndApplyDraft {
+            if model.canSaveDraft, let id = model.subscriptionSyncTarget,
+               let source = model.draftItems(for: "subscriptions").first(where: { $0.identifier == id }) {
+                Button("保存并同步") { model.saveAndSyncSubscription() }
+                    .buttonStyle(.borderedProminent)
+                    .help("只下载「\(source.title)」的所选内容，已断开时不会自动连接")
+            } else if model.canSaveAndApplyDraft {
                 Button("保存并应用") { model.saveAndApplyDraft() }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isBusy)
@@ -342,27 +504,51 @@ private struct SubTabToolbarPicker: View {
 
     var body: some View {
         switch navigation.selectedPage {
-        case .nodes:
-            Picker("节点与路由", selection: $navigation.nodesSubTab) {
-                ForEach(NodesSubTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         case .rules:
-            Picker("规则与旁路", selection: $navigation.rulesSubTab) {
-                ForEach(RulesSubTab.allCases) { tab in
+            HStack(spacing: 10) {
+                if navigation.rulesSubTab != .flow {
+                    Button { navigation.rulesSubTab = .flow } label: {
+                        Label("返回分流图", systemImage: "chevron.left")
+                    }.labelStyle(.titleAndIcon)
+                }
+                Menu("规则设置") {
+                    Button("编辑规则") { navigation.rulesSubTab = .rules }
+                    Button("远程规则集") { navigation.rulesSubTab = .ruleSets }
+                    Divider()
+                    Button("DNS 设置…") {
+                        navigation.dnsSubTab = .flow
+                        navigation.selectedPage = .dns
+                    }
+                    Button("测速地址与直连域名…") {
+                        navigation.coreSubTab = .general
+                        navigation.selectedPage = .core
+                    }
+                }
+                Menu("管理出口") {
+                    Button("出口与分组") { navigation.rulesSubTab = .routes }
+                    Button("节点库") { navigation.rulesSubTab = .nodes }
+                    Button("WireGuard") { navigation.rulesSubTab = .wireguard }
+                }
+            }
+        case .diagnostics:
+            Picker("连接与诊断", selection: $navigation.diagnosticsSubTab) {
+                ForEach(DiagnosticsSubTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-        case .connections:
-            Picker("连接与日志", selection: $navigation.connectionsSubTab) {
-                ForEach(ConnectionsSubTab.allCases) { tab in
+        case .dns:
+            Picker("DNS", selection: $navigation.dnsSubTab) {
+                ForEach(DNSSubTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        case .core:
+            Picker("内核配置", selection: $navigation.coreSubTab) {
+                ForEach(CoreSubTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -374,7 +560,7 @@ private struct SubTabToolbarPicker: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-        case .overview:
+        case .overview, .subscriptions:
             EmptyView()
         }
     }
@@ -387,7 +573,10 @@ private struct SidebarView: View {
     var body: some View {
         List(selection: Binding<AppPage?>(
             get: { navigation.selectedPage },
-            set: { if let page = $0 { navigation.selectedPage = page } }
+            set: { page in
+                guard let page else { return }
+                navigation.selectSidebarPage(page)
+            }
         )) {
             ForEach(AppPage.allCases) { page in
                 HStack {
@@ -410,11 +599,11 @@ private struct SidebarView: View {
 @ViewBuilder
 private func SidebarPageBadge(model: AppModel, page: AppPage) -> some View {
     switch page {
-    case .nodes, .rules:
+    case .subscriptions, .rules, .dns:
         SidebarDraftCountBadge(model: model, page: page)
-    case .connections:
+    case .diagnostics:
         SidebarConnectionsBadge()
-    case .overview, .settings:
+    case .overview, .settings, .core:
         EmptyView()
     }
 }
@@ -425,8 +614,9 @@ private struct SidebarDraftCountBadge: View {
 
     private var badge: Int {
         switch page {
-        case .nodes: return model.nodeCount
+        case .subscriptions: return model.itemCount(for: "subscriptions")
         case .rules: return model.itemCount(for: "rules")
+        case .dns: return model.itemCount(for: "dns_profiles")
         default: return 0
         }
     }
@@ -446,6 +636,8 @@ private struct SidebarConnectionsBadge: View {
     var body: some View {
         if monitor.available, !monitor.connections.isEmpty {
             Text(monitor.connections.count, format: .number)
+                .help("活跃连接数")
+                .accessibilityLabel("\(monitor.connections.count) 条活跃连接")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
@@ -456,9 +648,8 @@ private struct SidebarStatusFooter: View {
     @ObservedObject var model: AppModel
 
     private var statusColor: Color {
-        if model.runtime.healthy && model.runtime.error.isEmpty { return .green }
-        if model.runtime.generationID.isEmpty && model.runtime.error.isEmpty { return .secondary }
-        return .orange
+        if model.runtimeHasProblem { return .orange }
+        return model.isRunning ? .green : .secondary
     }
 
     var body: some View {
@@ -491,14 +682,36 @@ struct PageView: View {
             switch navigation.selectedPage {
             case .overview:
                 OverviewView(model: model)
-            case .nodes:
-                NodesAndRoutesPage(model: model, navigation: navigation)
+            case .subscriptions:
+                DraftCollectionView(model: model, descriptor: .subscriptions)
+                    .task {
+                        while !Task.isCancelled {
+                            await model.refreshSubscriptionPage()
+                            try? await Task.sleep(nanoseconds: 30_000_000_000)
+                        }
+                    }
             case .rules:
-                RulesAndRuleSetsPage(model: model, navigation: navigation)
-            case .connections:
-                ConnectionsAndLogsPage(model: model, navigation: navigation)
+                RoutingPage(model: model, navigation: navigation)
+            case .diagnostics:
+                DiagnosticsPage(model: model, navigation: navigation)
+            case .dns:
+                switch navigation.dnsSubTab {
+                case .flow: DNSFlowView(model: model, navigation: navigation)
+                case .profiles: DraftCollectionView(model: model, descriptor: .dns)
+                case .bootstrap: ConfigurationFormView(model: model, section: .dns)
+                case .hosts: DNSHostMappingsView(model: model)
+                }
+            case .core:
+                switch navigation.coreSubTab {
+                case .general: ConfigurationFormView(model: model)
+                case .proxies: DraftCollectionView(model: model, descriptor: .proxies)
+                case .raw: ConfigurationView(model: model)
+                }
             case .settings:
-                SettingsAndNetworkPage(model: model, navigation: navigation)
+                switch navigation.settingsSubTab {
+                case .ip: IPSettingsView()
+                case .system: SystemView(model: model)
+                }
             }
         }
         .navigationTitle(navigation.selectedPage.navigationLabel)
@@ -534,85 +747,47 @@ private struct LazyTabHost<Tab: Hashable, Content: View>: View {
     }
 }
 
-private struct NodesAndRoutesPage: View {
+private struct RoutingPage: View {
     let model: AppModel
     @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
-        LazyTabHost(activeTab: navigation.nodesSubTab, allTabs: NodesSubTab.allCases) { tab in
-            switch tab {
-            case .routes:
-                DraftCollectionView(model: model, descriptor: .routes)
-            case .nodes:
-                DraftCollectionView(model: model, descriptor: .nodes)
-            case .subscriptions:
-                DraftCollectionView(model: model, descriptor: .subscriptions)
-            case .wireguard:
-                WireGuardPage(model: model)
-            }
-        }
-        .onAppear {
-            if navigation.nodesSubTab == .nodes {
-                model.refreshSubscriptionNodes()
-            }
-        }
-        .onChange(of: navigation.nodesSubTab) { newTab in
-            if newTab == .nodes {
-                model.refreshSubscriptionNodes()
-            }
+        switch navigation.rulesSubTab {
+        case .flow:
+            RoutingFlowView(model: model, monitor: .shared, focus: $navigation.flowFocus)
+                .onAppear {
+                    TelemetryMonitor.shared.start()
+                    model.refreshSubscriptionNodes()
+                }
+        case .routes:
+            DraftCollectionView(model: model, descriptor: .routes)
+        case .nodes:
+            DraftCollectionView(model: model, descriptor: .nodes)
+                .onAppear { model.refreshSubscriptionNodes() }
+        case .wireguard:
+            WireGuardPage(model: model)
+        case .rules:
+            DraftCollectionView(model: model, descriptor: .rules)
+        case .ruleSets:
+            DraftCollectionView(model: model, descriptor: .ruleSets)
         }
     }
 }
 
-private struct RulesAndRuleSetsPage: View {
+private struct DiagnosticsPage: View {
     let model: AppModel
     @ObservedObject var navigation: AppNavigationState
 
     var body: some View {
-        LazyTabHost(activeTab: navigation.rulesSubTab, allTabs: RulesSubTab.allCases) { tab in
+        LazyTabHost(activeTab: navigation.diagnosticsSubTab, allTabs: DiagnosticsSubTab.allCases) { tab in
             switch tab {
-            case .rules:
-                DraftCollectionView(model: model, descriptor: .rules)
-            case .ruleSets:
-                DraftCollectionView(model: model, descriptor: .ruleSets)
-            }
-        }
-    }
-}
-
-private struct ConnectionsAndLogsPage: View {
-    let model: AppModel
-    @ObservedObject var navigation: AppNavigationState
-
-    var body: some View {
-        LazyTabHost(activeTab: navigation.connectionsSubTab, allTabs: ConnectionsSubTab.allCases) { tab in
-            switch tab {
-            case .live:
-                LiveConnectionsView(monitor: TelemetryMonitor.shared, model: model)
-            case .diagnostics:
+            case .connections:
+                LiveConnectionsView(monitor: .shared, model: model, isActive: navigation.diagnosticsSubTab == .connections)
+            case .domain:
+                DomainDiagnosisView(model: model, isActive: navigation.diagnosticsSubTab == .domain)
+                    .id(navigation.domainLaunchID)
+            case .network:
                 DiagnosticsView(model: model)
-            }
-        }
-    }
-}
-
-private struct SettingsAndNetworkPage: View {
-    let model: AppModel
-    @ObservedObject var navigation: AppNavigationState
-
-    var body: some View {
-        LazyTabHost(activeTab: navigation.settingsSubTab, allTabs: SettingsSubTab.allCases) { tab in
-            switch tab {
-            case .general:
-                ConfigurationFormView(model: model)
-            case .dns:
-                DraftCollectionView(model: model, descriptor: .dns)
-            case .proxies:
-                DraftCollectionView(model: model, descriptor: .proxies)
-            case .system:
-                SystemView(model: model)
-            case .raw:
-                ConfigurationView(model: model)
             }
         }
     }
@@ -620,309 +795,217 @@ private struct SettingsAndNetworkPage: View {
 
 struct OverviewView: View {
     @ObservedObject var model: AppModel
-    @ObservedObject private var monitor = TelemetryMonitor.shared
+    @ObservedObject var monitor: TelemetryMonitor = .shared
+    @ObservedObject var pins: OverviewPins = .shared
+
+    private var live: Bool { model.isRunning && monitor.available }
+    private var hasProblem: Bool { model.runtimeHasProblem }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                kpiStrip
-
-                GroupBox {
-                    TelemetryOverviewCard(monitor: monitor)
-                        .padding(4)
-                } label: {
-                    Label("实时吞吐与流量", systemImage: "waveform.path.ecg")
-                        .font(.headline)
-                }
-
-                if !enabledSingleRoutes.isEmpty {
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(Array(enabledSingleRoutes.enumerated()), id: \.element.id) { index, route in
-                                if index > 0 { Divider() }
-                                activeRouteSwitchRow(route)
-                            }
-                        }
-                        .padding(4)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Label("活跃路由与节点切换", systemImage: "arrow.left.arrow.right")
-                                .font(.headline)
-                            Spacer()
-                            if monitor.available {
-                                Button {
-                                    testActiveRouteDelays()
-                                } label: {
-                                    if monitor.isTestingDelay {
-                                        HStack(spacing: 4) {
-                                            ProgressView().controlSize(.small)
-                                            Text("测速中…")
-                                        }
-                                    } else {
-                                        Label("实时测速", systemImage: "speedometer")
-                                    }
-                                }
-                                .controlSize(.small)
-                                .disabled(monitor.isTestingDelay)
-                                .help("通过运行中的 Clash API 实时测试活跃路由及候选节点延迟")
-                            }
-                        }
-                    }
-                }
-
+            VStack(alignment: .leading, spacing: 20) {
+                status
                 if let validation = model.validation, !validation.errors.isEmpty || !validation.warningGroups.isEmpty {
+                    reminders(validation)
+                }
+                shortcuts
+                if live {
                     GroupBox {
-                        VStack(alignment: .leading, spacing: 10) {
-                            if !validation.errors.isEmpty {
-                                Label("发现 \(validation.errors.count) 个配置错误，请点击下方「校验」定位修复。", systemImage: "xmark.octagon.fill")
-                                    .foregroundStyle(.red)
-                            }
-                            ForEach(validation.warningGroups) { group in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(warningGroupLabel(group)).font(.callout.weight(.medium))
-                                        Text("\(group.count) 处涉及\(warningGroupScope(group))")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    if let dest = group.destination {
-                                        Button("查看") { model.navigateToDestination(dest) }
-                                            .controlSize(.small)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(4)
+                        TelemetryOverviewCard(monitor: monitor).padding(5)
                     } label: {
-                        Label("配置提醒", systemImage: "exclamationmark.triangle")
-                            .font(.headline)
+                        Label("实时流量", systemImage: "waveform.path.ecg").font(.headline)
                     }
                 }
-
-                GroupBox {
-                    HStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(safeLastApplySummary)
-                                .font(.callout)
-                            Text("最近应用：\(localizedLastApplyTime)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("网络诊断") { model.navigateToDestination("diagnostics") }
-                        Button("系统组件") { model.navigateToDestination("system") }
+                Divider()
+                HStack(spacing: 14) {
+                    if model.runtime.lastApply != nil {
+                        Text(safeLastApplySummary)
+                            .foregroundStyle(model.runtime.lastApply?.result.ok == false ? Color.orange : Color.secondary)
+                        Text(localizedLastApplyTime).foregroundStyle(.secondary)
                     }
-                    .padding(4)
-                } label: {
-                    Label("服务与系统", systemImage: "server.rack")
-                        .font(.headline)
-                }
-            }
-            .padding(20)
+                    Spacer()
+                    Button("配置详情") { model.navigateToDestination("configuration") }
+                    Button("网络与日志") { model.navigateToDestination("diagnostics") }
+                    Button("系统组件") { model.navigateToDestination("system") }
+                }.font(.callout).buttonStyle(.link)
+            }.padding(22)
         }
         .onAppear {
             monitor.start()
+            model.refreshNextExits()
             model.validateCleanInitialDraftIfNeeded()
         }
     }
 
-    private var kpiStrip: some View {
+    private var status: some View {
         HStack(spacing: 12) {
-            kpiCard(
-                title: "运行状态",
-                value: model.runtime.healthy ? "运行正常" : (model.runtime.generationID.isEmpty ? "已停止" : "异常"),
-                accent: model.runtime.healthy ? .green : (model.runtime.generationID.isEmpty ? .secondary : .orange),
-                symbol: model.runtime.healthy ? "checkmark.circle.fill" : "pause.circle"
-            )
-            kpiCard(
-                title: "活跃连接",
-                value: monitor.available ? "\(monitor.connections.count)" : "—",
-                accent: .primary,
-                symbol: "arrow.up.arrow.down.circle"
-            )
-            kpiCard(
-                title: "路由 / 节点",
-                value: "\(model.itemCount(for: "routes")) / \(model.nodeCount)",
-                accent: .primary,
-                symbol: "point.3.connected.trianglepath.dotted"
-            )
-            kpiCard(
-                title: "分流规则",
-                value: "\(model.itemCount(for: "rules"))",
-                accent: .primary,
-                symbol: "list.bullet.rectangle"
-            )
+            Image(systemName: hasProblem ? "exclamationmark.triangle.fill" : (model.isRunning ? "checkmark.circle.fill" : "pause.circle"))
+                .font(.system(size: 28))
+                .foregroundStyle(hasProblem ? Color.orange : (model.isRunning ? .green : .secondary))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(hasProblem ? "Steer 状态异常" : (model.isRunning ? "Steer 已连接" : "Steer 未连接"))
+                    .font(.title2.weight(.semibold))
+                Text(statusHint).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if live {
+                Button {
+                    model.navigateToDestination("connections")
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("\(monitor.connections.count)").font(.title3.weight(.semibold).monospacedDigit())
+                        Text("条活跃连接")
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                }.buttonStyle(.link)
+            }
         }
     }
 
-    private func kpiCard(title: String, value: String, accent: Color, symbol: String) -> some View {
+    private var statusHint: String {
+        if let problem = model.componentProblem { return problem.detail + "。请查看「网络与设置 → 系统组件」。" }
+        if hasProblem { return "请在「连接与诊断 → 网络与日志」查看当前运行状态。" }
+        if model.draftSyntaxError != nil { return "工作副本有语法错误，已暂停切换。" }
+        if model.isDirty { return "正在查看未保存的修改，已暂停切换。" }
+        if !model.isRunning {
+            if !model.canPreselect { return "连接或配置状态尚未就绪，暂时无法预选。" }
+            return "点选出口，在下次连接时生效。未预选的组会沿用上次选择或配置默认值。"
+        }
+        if model.overviewLifecycle.pendingApply { return "配置待应用，已暂停切换。" }
+        if !monitor.available { return "正在读取运行中的出口和流量…" }
+        return "切换出口只影响新连接。"
+    }
+
+    // Keep an unpinned request visible until consumed or explicitly cancelled.
+    // On a fresh install offer a few groups immediately, without auto-pinning.
+    private func overviewRows(_ groups: [RoutingGraph.Group]) -> [OverviewPin] {
+        var rows = pins.items
+        if rows.isEmpty {
+            rows = groups.filter(\.canPin).prefix(3).map { OverviewPin(id: $0.pinKey, label: $0.title) }
+        }
+        if !model.isRunning {
+            for request in model.nextExits where !rows.contains(where: { $0.id == request.id }) {
+                let name = groups.first { $0.pinKey == request.id }?.title ?? request.id.route
+                rows.append(OverviewPin(id: request.id, label: name))
+            }
+        }
+        return rows
+    }
+
+    private var shortcuts: some View {
+        let groups = model.routingGraph.groups
+        let available = groups.filter { $0.canPin && !pins.contains($0.pinKey) }
+        let rows = overviewRows(groups)
+        return GroupBox {
+            VStack(spacing: 0) {
+                if !model.isRunning, let error = model.nextExitError {
+                    HStack {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Spacer()
+                        if model.unreadableNextExits {
+                            Button("清除预选") { model.clearUnreadablePreselections() }
+                                .disabled(!model.canCancelPreselection)
+                        } else {
+                            Button("刷新") { model.refreshNextExits() }
+                        }
+                    }.font(.callout).padding(.vertical, 8)
+                }
+                if rows.isEmpty {
+                    Text("当前配置没有可切换的出口组。").foregroundStyle(.secondary).padding(.vertical, 16)
+                } else if pins.items.isEmpty {
+                    Text("点图钉固定常用组。待生效的预选会一直显示在这里。")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                }
+                ForEach(rows) { pin in
+                    if pin.id != rows.first?.id { Divider() }
+                    let matched = groups.first { $0.pinKey == pin.id }
+                    let request = model.nextExits.first { $0.id == pin.id }
+                    HStack(spacing: 14) {
+                        if let group = matched {
+                            PinnedGroupRow(model: model, monitor: monitor, group: group)
+                        } else {
+                            Label(pin.label, systemImage: "pin.slash").lineLimit(1)
+                            Spacer()
+                            Text("当前配置中未找到此组").font(.callout).foregroundStyle(.secondary)
+                        }
+                        if matched == nil, !model.isRunning, let request {
+                            CancelPreselection(model: model, request: request, title: pin.label)
+                        }
+                        if pins.contains(pin.id) {
+                            pinActions(pin)
+                        } else if let group = matched, group.canPin {
+                            Button { pins.toggle(group) } label: { Image(systemName: "pin") }
+                                .buttonStyle(.borderless)
+                                .help("固定到概览").accessibilityLabel("固定到概览 · " + group.title)
+                        }
+                    }.padding(.vertical, 12)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10)
+        } label: {
+            HStack(spacing: 12) {
+                Label("常用出口", systemImage: "pin.fill").font(.headline)
+                Spacer()
+                if !available.isEmpty {
+                    Menu {
+                        ForEach(available) { group in
+                            Button(group.title) { pins.toggle(group) }
+                        }
+                    } label: {
+                        Label("添加", systemImage: "plus")
+                    }.fixedSize().controlSize(.small)
+                }
+                Button("分流与出口") { model.navigateToDestination("flow") }.controlSize(.small)
+            }
+        }
+    }
+
+    private func pinActions(_ pin: OverviewPin) -> some View {
+        Menu {
+            if pins.items.count > 1 {
+                Button("上移") { pins.move(pin.id, by: -1) }.disabled(pin.id == pins.items.first?.id)
+                Button("下移") { pins.move(pin.id, by: 1) }.disabled(pin.id == pins.items.last?.id)
+                Divider()
+            }
+            Button(model.nextExits.contains(where: { $0.id == pin.id }) ? "取消固定，保留预选" : "取消固定") { pins.remove(pin.id) }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.body)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("调整顺序或从概览移除").accessibilityLabel("管理常用出口 · " + pin.label)
+    }
+
+    private func reminders(_ validation: ValidationResult) -> some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 6) {
-                Label(title, systemImage: symbol)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(value)
-                    .font(.title3.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(accent)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-        }
-    }
-
-    private var enabledSingleRoutes: [DraftItem] {
-        model.draftItems(for: "routes").filter { $0.enabled && $0.kind == "single" }
-    }
-
-    @ViewBuilder
-    private func activeRouteSwitchRow(_ route: DraftItem) -> some View {
-        let primaryGroup = "steer-route-\(route.identifier)"
-        let udpGroup = "\(primaryGroup)-udp"
-        let primaryProxy = monitor.proxies[primaryGroup]
-        let udpProxy = monitor.proxies[udpGroup]
-        let resolvedCaption = activeAutoResolvedCaption(primaryProxy: primaryProxy, udpProxy: udpProxy)
-
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(route.title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                if let resolvedCaption {
-                    Text(resolvedCaption)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 12)
-
-            if let primaryProxy, primaryProxy.all.count > 1 {
-                Picker(route.title, selection: proxySelectionBinding(group: primaryGroup, proxy: primaryProxy)) {
-                    if !primaryProxy.now.isEmpty, !primaryProxy.all.contains(primaryProxy.now) {
-                        Text(memberOptionLabel(tag: primaryProxy.now)).tag(primaryProxy.now)
-                    }
-                    ForEach(primaryProxy.all, id: \.self) { tag in
-                        Text(memberOptionLabel(tag: tag)).tag(tag)
+            VStack(alignment: .leading, spacing: 8) {
+                if let first = validation.errors.first {
+                    HStack {
+                        Label("\(validation.errors.count) 个配置错误", systemImage: "xmark.octagon.fill")
+                            .foregroundStyle(.red)
+                        Spacer()
+                        Button("查看错误") { model.focusValidationIssue(first) }.controlSize(.small)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: 260)
-            } else {
-                HStack(spacing: 6) {
-                    Text(singleRouteNodeSummary(route))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if let ms = monitor.delayMS(for: primaryGroup) {
-                        Text("\(ms) ms")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(delayColor(ms))
-                    }
-                }
-            }
-
-            if let udpProxy, udpProxy.all.count > 1 {
-                HStack(spacing: 6) {
-                    Text("UDP")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Picker("UDP", selection: proxySelectionBinding(group: udpGroup, proxy: udpProxy)) {
-                        if !udpProxy.now.isEmpty, !udpProxy.all.contains(udpProxy.now) {
-                            Text(memberOptionLabel(tag: udpProxy.now)).tag(udpProxy.now)
-                        }
-                        ForEach(udpProxy.all, id: \.self) { tag in
-                            Text(memberOptionLabel(tag: tag)).tag(tag)
+                ForEach(validation.warningGroups) { group in
+                    HStack {
+                        Text(warningGroupLabel(group)).font(.callout.weight(.medium))
+                        Text("\(group.count) 处涉及\(warningGroupScope(group))").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        if let dest = group.destination {
+                            Button("查看") { model.navigateToDestination(dest) }.controlSize(.small)
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: 240)
                 }
-            }
+            }.padding(5)
+        } label: {
+            Label("配置提醒", systemImage: "exclamationmark.triangle").font(.headline)
         }
-        .padding(.vertical, 2)
-    }
-
-    private func memberOptionLabel(tag: String) -> String {
-        let base = model.displayMemberName(forSelectorMemberTag: tag)
-        if let ms = monitor.delayMS(for: tag) {
-            return "\(base) · \(ms) ms"
-        }
-        return base
-    }
-
-    private func delayColor(_ ms: Int) -> Color {
-        if ms <= 150 { return .green }
-        if ms <= 350 { return .orange }
-        return .red
-    }
-
-    private func testActiveRouteDelays() {
-        var groups: [String] = []
-        var targets: [String] = []
-        for route in enabledSingleRoutes {
-            let primaryGroup = "steer-route-\(route.identifier)"
-            let udpGroup = "\(primaryGroup)-udp"
-            if let p = monitor.proxies[primaryGroup], p.all.count > 1 {
-                groups.append(primaryGroup)
-            } else if monitor.proxies[primaryGroup] != nil {
-                targets.append(primaryGroup)
-            }
-            if let u = monitor.proxies[udpGroup], u.all.count > 1 {
-                groups.append(udpGroup)
-            } else if monitor.proxies[udpGroup] != nil {
-                targets.append(udpGroup)
-            }
-        }
-        monitor.testRouteDelays(groups: groups, targets: targets)
-    }
-
-    private func proxySelectionBinding(group: String, proxy: TelemetryProxyInfo) -> Binding<String> {
-        let current = !proxy.now.isEmpty ? proxy.now : (proxy.all.first ?? "")
-        return Binding(
-            get: { current },
-            set: { newTarget in
-                guard !newTarget.isEmpty, newTarget != current else { return }
-                monitor.selectProxy(group: group, target: newTarget)
-            }
-        )
-    }
-
-    private func singleRouteNodeSummary(_ route: DraftItem) -> String {
-        guard let object = model.draftItemObject(for: "routes", at: route.index) else {
-            return route.detail.isEmpty ? "—" : route.detail
-        }
-        let primaryIDs = RouteNodePool.primaryNodeIDs(in: object)
-        if primaryIDs.count == 1 {
-            return model.nodeDisplayTitle(forID: primaryIDs[0])
-        }
-        return route.detail.isEmpty ? "—" : route.detail
-    }
-
-    private func activeAutoResolvedCaption(
-        primaryProxy: TelemetryProxyInfo?,
-        udpProxy: TelemetryProxyInfo?
-    ) -> String? {
-        var parts: [String] = []
-        if let primaryProxy, primaryProxy.now.hasSuffix("-auto"),
-           let resolved = monitor.proxies[primaryProxy.now]?.now, !resolved.isEmpty {
-            parts.append("自动选优 → \(model.displayMemberName(forSelectorMemberTag: resolved))")
-        }
-        if let udpProxy, udpProxy.now.hasSuffix("-udp-auto"),
-           let resolved = monitor.proxies[udpProxy.now]?.now, !resolved.isEmpty {
-            parts.append("UDP 自动 → \(model.displayMemberName(forSelectorMemberTag: resolved))")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var safeLastApplySummary: String {
         guard let result = model.runtime.lastApply?.result else { return "尚无应用记录" }
-        if result.ok { return "已保存配置已生效" }
+        if result.ok { return "上次应用成功" }
         if result.activated == true { return "运行配置已变更但应用未完成，请前往诊断排查" }
-        return "上次应用失败，当前配置仍可重试"
+        return "上次应用失败，详见「连接与诊断 → 网络与日志」"
     }
 
     private var localizedLastApplyTime: String {
@@ -942,13 +1025,141 @@ struct OverviewView: View {
     }
 }
 
-struct ConfigurationView: View {
+private struct CancelPreselection: View {
+    @ObservedObject var model: AppModel
+    let request: NextExit
+    let title: String
+
+    var body: some View {
+        Button("取消预选") { model.cancelPreselection(request) }
+            .buttonStyle(.link).controlSize(.small).fixedSize()
+            .disabled(!model.canCancelPreselection)
+            .accessibilityLabel("取消预选 · " + title)
+            .help("恢复沿用上次选择或配置默认值")
+    }
+}
+
+private struct PinnedGroupRow: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var monitor: TelemetryMonitor
+    let group: RoutingGraph.Group
+
+    private var selected: String? {
+        model.isRunning ? group.displayedChoice(model, monitor) : group.preselected(model)
+    }
+    private var choice: RoutingGraph.Choice? { group.choices.first { $0.id == selected } }
+
+    private func title(_ item: RoutingGraph.Choice) -> String {
+        item.site?.name ?? item.title
+    }
+
+    private var caption: String {
+        if !group.enabled { return "出口组不可用" }
+        if model.isRunning && monitor.pendingSelections.contains(group.id) { return "正在切换…" }
+        if group.selector == nil { return "当前仅有一个出口" }
+        if !model.isRunning {
+            if let choice { return "下次连接 · " + title(choice) }
+            if model.isDirty { return "有未保存的修改" }
+            if model.nextExits.contains(where: { $0.id == group.pinKey }) { return "预选已失效，请重新选择" }
+            let initial = group.choices.first { $0.id == group.defaultTag }
+            return "配置默认 · " + (initial.map(title) ?? "未指定")
+        }
+        guard let choice else { return "未确认当前出口" }
+        if choice.automatic, let tag = monitor.proxies[choice.id]?.now,
+           let actual = group.choices.first(where: { $0.id == tag && !$0.automatic }) {
+            return "自动选优 → " + actual.title
+        }
+        if let child = choice.child, let nested = model.routingGraph.groups.first(where: { $0.id == child }),
+           let tag = nested.displayedChoice(model, monitor), let picked = nested.choices.first(where: { $0.id == tag }) {
+            return "组内选择 · " + title(picked)
+        }
+        return "\(group.ruleIDs.count) 条规则" + (choice.tunnel ? " · WireGuard" : "")
+    }
+
+    var body: some View {
+        let offline = !model.isRunning
+        let canSelect = group.canChoose(model, monitor)
+        let failure = model.isRunning ? monitor.selectionErrors[group.id] : nil
+        HStack(spacing: 12) {
+            Button {
+                model.navigation.flowFocus = .group(group.id)
+                model.navigateToDestination("flow")
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        Text(group.title).font(.body.weight(.semibold)).lineLimit(1)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Text(failure ?? caption).font(.caption).lineLimit(2)
+                        .foregroundStyle(failure != nil || !group.enabled ? Color.orange : (offline && selected != nil ? Color.accentColor : Color.secondary))
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help("在分流图中查看「\(group.title)」和相关规则")
+            Spacer(minLength: 0)
+            if offline, let request = model.nextExits.first(where: { $0.id == group.pinKey }) {
+                CancelPreselection(model: model, request: request, title: group.title)
+            }
+            if let choice, model.isRunning, !choice.tunnel,
+               let tag = choice.automatic ? monitor.proxies[choice.id]?.now : choice.id,
+               let delay = monitor.delayMS(for: tag) {
+                Text("\(delay) ms").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            if group.selector == nil {
+                Text(group.choices.first.map(title) ?? "不可用").lineLimit(1).foregroundStyle(.secondary)
+            } else if (2...3).contains(group.choices.count) && group.choices.allSatisfy({ title($0).count <= 14 }) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(group.choices) { option in
+                            Button {
+                                group.pick(option.id, offline: offline, model: model, monitor: monitor)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "checkmark").font(.caption.bold())
+                                        .opacity(selected == option.id ? 1 : 0).accessibilityHidden(true)
+                                    Text(title(option)).lineLimit(1)
+                                }.padding(.vertical, 3).padding(.horizontal, 4)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(selected == option.id ? Color.accentColor : Color.secondary)
+                            .disabled(!canSelect || !option.enabled)
+                            .accessibilityValue(selected == option.id ? (offline ? "下次连接" : "已选") : "未选")
+                            .help((offline ? "下次连接使用" : "切换到") + title(option))
+                        }
+                    }.fixedSize()
+                    choicesMenu(offline: offline).disabled(!canSelect)
+                }
+            } else {
+                choicesMenu(offline: offline).disabled(!canSelect)
+            }
+        }
+    }
+
+    private func choicesMenu(offline: Bool) -> some View {
+        Menu {
+            ForEach(group.choices) { item in
+                Button {
+                    group.pick(item.id, offline: offline, model: model, monitor: monitor)
+                } label: {
+                    let delay = (model.isRunning && selected != nil && !item.tunnel) ? monitor.delayMS(for: item.id) : nil
+                    let name = title(item) + (delay.map { "  ·  \($0) ms" } ?? "")
+                    if item.id == selected { Label(name, systemImage: "checkmark") }
+                    else { Text(name) }
+                }.disabled(!item.enabled)
+            }
+        } label: {
+            Text(choice.map(title) ?? (offline ? "预选出口…" : "暂不可用")).lineLimit(1)
+        }.frame(minWidth: 140, idealWidth: 205, maxWidth: 270, alignment: .trailing)
+        .accessibilityLabel((offline ? "预选" : "切换") + "「\(group.title)」")
+        .accessibilityValue(choice.map(title) ?? (offline ? "预选出口…" : "暂不可用"))
+    }
+}
+
+struct DraftConfigurationEditor: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Label("原始 JSON 配置", systemImage: "doc.plaintext")
+                Label("原始 JSON · 含凭据，请勿分享", systemImage: "doc.plaintext")
                     .font(.headline)
                 Spacer()
                 Button("重新载入") { model.loadDraft() }
@@ -975,7 +1186,6 @@ struct ConfigurationView: View {
             )
             .disabled(!model.canEditDraft)
         }
-        .padding(20)
     }
 }
 
@@ -985,13 +1195,13 @@ struct DraftCollectionDescriptor {
     let emptyMessage: String
     let addLabel: String
     let symbol: String
-    var ordered: Bool { SteerUISpec.orderingPolicy(for: key) != nil }
+    var ordered: Bool { key != "subscriptions" && SteerUISpec.orderingPolicy(for: key) != nil }
 
     static let nodes = Self(key: "nodes", title: "节点库", emptyMessage: "尚未添加节点", addLabel: "添加节点", symbol: "point.3.connected.trianglepath.dotted")
     static let wireguard = Self(key:"wireguard_tunnels",title:"WireGuard 隧道",emptyMessage:"尚未添加隧道",addLabel:"添加隧道",symbol:"lock.shield")
     static let routes = Self(key: "routes", title: "路由", emptyMessage: "尚未添加路由", addLabel: "添加路由", symbol: "arrow.triangle.branch")
-    static let dns = Self(key: "dns_profiles", title: "DNS Profile", emptyMessage: "尚未添加 DNS Profile", addLabel: "添加 Profile", symbol: "network")
-    static let ruleSets = Self(key: "rule_sets", title: "远程规则集", emptyMessage: "尚未添加远程规则集", addLabel: "添加规则集", symbol: "tray.and.arrow.down")
+    static let dns = Self(key: "dns_profiles", title: "DNS 解析配置", emptyMessage: "尚未添加 DNS 解析配置", addLabel: "添加配置", symbol: "network")
+    static let ruleSets = Self(key: "rule_sets", title: "远程规则集", emptyMessage: "尚未添加自定义远程规则集", addLabel: "添加规则集", symbol: "tray.and.arrow.down")
     static let rules = Self(key: "rules", title: "顺序规则", emptyMessage: "尚未添加规则", addLabel: "添加规则", symbol: "list.number")
     static let subscriptions = Self(key: "subscriptions", title: "订阅", emptyMessage: "尚未添加订阅", addLabel: "添加订阅", symbol: "arrow.down.circle")
     static let proxies = Self(key: "local_proxies", title: "本地代理", emptyMessage: "尚未添加本地代理", addLabel: "添加入口", symbol: "rectangle.connected.to.line.below")
@@ -1056,6 +1266,82 @@ private struct SubscriptionStaleList: View {
     }
 }
 
+private struct SubscriptionSourcePanel: View {
+    @ObservedObject var model: AppModel
+    let items: [DraftItem]
+
+    @State private var showGuide = false
+
+    private var guide: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("什么时候改订阅？").font(.headline)
+            guideRow("增加节点", "添加订阅，只勾选「自动应用节点」。在节点库查看全部来源，已有出口组保持原样。")
+            guideRow("更换整套规则", "选择完整策略订阅，点「保存并同步」。同步成功后才会替换原来的托管规则、路由、DNS 和 WireGuard。")
+            guideRow("订阅在内网", "编辑订阅的「下载出口」，选择对应的 WireGuard。先连接 Steer，再同步。其他流量仍按分流规则处理。")
+            guideRow("临时换出口", "去「分流与出口」切换对应组，新连接立即使用所选出口。无需修改订阅。")
+            guideRow("暂停更新", "取消节点勾选或暂停规则更新，已导入内容会保留。删除订阅会清理它管理的内容。")
+        }.padding(18).frame(width: 336, alignment: .leading)
+    }
+
+    private func guideRow(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).fontWeight(.medium)
+            Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    var body: some View {
+        let selected = model.selectedRuleSource
+        let imported = model.importedRuleSource
+        let source = items.first { $0.identifier == selected }
+        let owner = items.first { $0.identifier == imported }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Picker("自动应用规则", selection: Binding(
+                    get: { selected ?? "" },
+                    set: { model.selectRuleSource($0.isEmpty ? nil : $0) }
+                )) {
+                    Text("暂停更新，保留已有规则").tag("")
+                    Divider()
+                    ForEach(items) { item in
+                        Text(item.title + (item.enabled ? "" : "（已停用）"))
+                            .tag(item.identifier).disabled(!item.enabled)
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(maxWidth: 340)
+                .disabled(items.isEmpty || !model.canEditDraft || !model.activeSubscriptionOperationIDs.isEmpty)
+                Spacer()
+                Button("节点库") { model.navigateToDestination("nodes") }
+                Button("分流与出口") { model.navigateToDestination("flow") }
+                Button("怎么选？") { showGuide.toggle() }
+                    .popover(isPresented: $showGuide, arrowEdge: .bottom) { guide }
+            }.buttonStyle(.link)
+            if let source, !source.enabled {
+                Text("「\(source.title)」已停用，规则暂停更新。").foregroundStyle(.orange)
+            } else if let selected, selected != imported {
+                Text("同步成功后将替换\(owner.map { "「" + $0.title + "」的" } ?? "")托管规则、路由、DNS 和 WireGuard。其他来源的节点保留。")
+                    .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            } else if selected == nil, let owner {
+                Text("规则已暂停更新，继续使用「\(owner.title)」上次导入的规则。").foregroundStyle(.secondary)
+            } else {
+                Text(owner.map { "已导入「" + $0.title + "」的规则。节点可多选，规则只选一个来源。" }
+                    ?? "只增加节点时，保留当前规则来源。").foregroundStyle(.secondary)
+            }
+            if model.isDirty {
+                Text(model.subscriptionSyncTarget == nil
+                     ? "先保存修改，再同步需要更新的订阅。取消勾选会保留已导入的内容。"
+                     : "点「保存并同步」立即更新。仅保存会等到下次同步。")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .padding(12)
+        .background(.background, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+    }
+}
+
 private struct DefaultRuleCard: View {
     let item: DraftItem
     let detail: String
@@ -1065,25 +1351,23 @@ private struct DefaultRuleCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Label("Default", systemImage: "pin.fill")
+                Label("默认规则", systemImage: "pin.fill")
                     .font(.headline)
-                Text(item.title)
-                    .foregroundStyle(.secondary)
+                if item.title != "Default" {
+                    Text(item.title).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Label("始终启用 · 固定在最后", systemImage: "lock.fill")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.green)
                 Button(action: edit) {
-                    Label("编辑决策", systemImage: "square.and.pencil")
+                    Label("编辑规则", systemImage: "square.and.pencil")
                 }
                 .buttonStyle(.borderless)
                 .disabled(isBusy)
             }
             Text(detail)
                 .font(.callout.monospaced())
-                .foregroundStyle(.secondary)
-            Text("只能修改显示名称、DNS Profile 与路由")
-                .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .padding(14)
@@ -1123,6 +1407,8 @@ func collectionDragPreviewOrder(_ ids: [String], moving sourceID: String, over t
 struct DraftCollectionView: View {
     @ObservedObject var model: AppModel
     let descriptor: DraftCollectionDescriptor
+    private var regions = IPRegionDisplay()
+    @State private var nodeRegions: [String: NodeRegionCache.Entry] = [:]
     @State private var selection: DraftItem.ID?
     @State private var editorTarget: DraftEditorTarget?
     @State private var pendingDeletion: DraftItem?
@@ -1153,6 +1439,9 @@ struct DraftCollectionView: View {
             }
         }
         var groups = [NodeCollectionGroup(id: "_manual", label: "手动节点", count: manualCount)]
+        if subscriptionCounts.count > 1 {
+            groups.append(NodeCollectionGroup(id: ":subscriptions", label: "全部订阅", count: allItems.count - manualCount))
+        }
         for subscription in model.draftItems(for: "subscriptions") {
             groups.append(NodeCollectionGroup(
                 id: subscription.identifier,
@@ -1173,7 +1462,9 @@ struct DraftCollectionView: View {
     }
     private func configuredItems(from allItems: [DraftItem], activeGroup: String) -> [DraftItem] {
         if descriptor.key == "nodes" {
-            let visible = allItems.filter { ($0.sourceSubscription ?? "_manual") == activeGroup }
+            let visible = allItems.filter {
+                activeGroup == ":subscriptions" ? $0.subscriptionOwned : ($0.sourceSubscription ?? "_manual") == activeGroup
+            }
             return model.nodeItemsSortedForDisplay(visible, mode: nodeSortMode, direction: nodeSortDirection)
         }
         if descriptor.key == "rules" {
@@ -1205,12 +1496,14 @@ struct DraftCollectionView: View {
         let defaultRule = descriptor.key == "rules" ? currentAllItems.first(where: isDefaultRule) : nil
         let selectedItem = selection.flatMap { id in currentItems.first(where: { $0.id == id }) }
         let enabledVisibleIDs = descriptor.key == "nodes" ? currentItems.filter(\.enabled).map(\.identifier) : []
+        let addresses: Set<String> = regions.enabled ? Set(currentItems.compactMap(\.serverIP)) : []
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(descriptor.title, systemImage: descriptor.symbol)
                     .font(.headline)
-                Text(descriptor.key == "nodes" ? "\(currentItems.count) / \(currentAllItems.count) 项" : "\(currentAllItems.count) 项")
+                Text(descriptor.key == "rule_sets" ? "1 项固定订阅 · \(currentAllItems.count) 项自定义" :
+                     descriptor.key == "nodes" ? "\(currentItems.count) / \(currentAllItems.count) 项" : "\(currentAllItems.count) 项")
                     .foregroundStyle(.secondary)
                 if descriptor.key == "nodes" {
                     Picker("节点分组", selection: Binding(
@@ -1257,22 +1550,20 @@ struct DraftCollectionView: View {
                             model.runAllNodeProbes(download: true, nodeIDs: enabledVisibleIDs)
                         }
                     }
-                    .disabled(model.isBusy || model.isDirty || model.isBatchNodeProbeRunning || enabledVisibleIDs.isEmpty)
-                }
-                if descriptor.key == "subscriptions", let selectedItem {
-                    Button("立即更新") { model.updateSubscription(selectedItem.identifier) }
-                        .disabled(model.isBusy
-                                  || model.subscriptionOperationInProgress(selectedItem.identifier)
-                                  || model.subscriptionStatus(selectedItem.identifier)?.enabled == false)
-                        .help(model.subscriptionStatus(selectedItem.identifier)?.enabled == false
-                              ? "已停用的订阅不能更新；请先启用并保存"
-                              : "更新已保存的节点列表，不改变当前运行配置")
+                    .disabled(model.isBusy || model.isDirty || model.stoppingBatchNodeProbes || enabledVisibleIDs.isEmpty)
                 }
                 Button { addItem() } label: {
                     Label(descriptor.addLabel, systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isBusy || model.draftSyntaxError != nil)
+            }
+
+            if descriptor.key == "rule_sets" {
+                DatabaseSubscriptionView(kind: .geo)
+            }
+            if descriptor.key == "subscriptions", !currentItems.isEmpty {
+                SubscriptionSourcePanel(model: model, items: currentItems)
             }
 
             Group {
@@ -1296,7 +1587,7 @@ struct DraftCollectionView: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .lineLimit(4)
-                        Text("请先在“网络与设置 → 原始 JSON”中修复后再继续。")
+                        Text("请先在“内核配置 → 配置详情 → 工作副本”中修复后再继续。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1337,8 +1628,8 @@ struct DraftCollectionView: View {
                     if item.subscriptionOwned {
                         subscriptionNodeMenuItems(item)
                     } else {
-                        Button("编辑") { edit(item) }
-                        if !isSystemRoute(item) && !isDefaultRule(item) {
+                        Button(isManagedRouteSelector(item) ? "查看出口" : "编辑") { edit(item) }
+                        if !isSystemRoute(item) && !isDefaultRule(item) && !isManagedRouteSelector(item) {
                             Button("删除", role: .destructive) {
                                 requestDeletion(item)
                             }
@@ -1363,7 +1654,8 @@ struct DraftCollectionView: View {
             if let defaultRule {
                 DefaultRuleCard(
                     item: defaultRule,
-                    detail: runtimeDetail(defaultRule),
+                    detail: [model.policySourceLabel(defaultRule), runtimeDetail(defaultRule)]
+                        .compactMap { $0 }.joined(separator: " · "),
                     isBusy: model.isBusy
                 ) {
                     edit(defaultRule)
@@ -1379,7 +1671,7 @@ struct DraftCollectionView: View {
                         Label(model.subscriptionNodeError, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.red)
                     } else if descriptor.key == "rules" {
-                        Label("从上到下严格匹配；Default 必须位于最后。", systemImage: "info.circle")
+                        Label("从上到下匹配，未命中时使用默认规则。编辑规则或调整顺序后，需保存并应用。", systemImage: "info.circle")
                             .foregroundStyle(.secondary)
                     } else if isSubNodeGroup {
                         Label(SteerUISpec.subscriptionNodeMessage("read_only_note"), systemImage: "info.circle")
@@ -1410,6 +1702,7 @@ struct DraftCollectionView: View {
             }
         }
         .padding(24)
+        .task(id: regions.revisionKey(addresses)) { await regions.load(addresses) }
         .sheet(item: $editorTarget) { target in
             DraftItemEditor(model: model, target: target)
         }
@@ -1449,7 +1742,9 @@ struct DraftCollectionView: View {
     }
 
     private func nodeTable(items: [DraftItem], isSubscriptionNodeGroup: Bool) -> some View {
-        VStack(spacing: 0) {
+        let hosts = regions.enabled ? Set(items.compactMap(\.nodeDomain)) : []
+        let key = regions.revisionKey(hosts)
+        return VStack(spacing: 0) {
             nodeListHeader(isSubscriptionNodeGroup: isSubscriptionNodeGroup)
             Divider()
             collectionList(items: items) { item in
@@ -1458,6 +1753,41 @@ struct DraftCollectionView: View {
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: key) { await loadNodeRegions(key) }
+    }
+
+    @MainActor
+    private func loadNodeRegions(_ key: IPRegionDisplay.LookupKey) async {
+        guard key.enabled, !key.addresses.isEmpty else {
+            nodeRegions = [:]
+            return
+        }
+        let cache = NodeRegionCache.shared
+        let cached = await cache.cached(key.addresses)
+        guard !Task.isCancelled else { return }
+        nodeRegions = cached
+        repeat {
+            await withTaskGroup(of: (String, NodeRegionCache.Entry?).self) { group in
+                let now = Date()
+                var pending = key.addresses.filter {
+                    guard let entry = nodeRegions[$0] else { return true }
+                    return entry.revision != key.revision || !entry.fresh(at: now)
+                }.makeIterator()
+                func enqueue(_ host: String) {
+                    group.addTask { (host, await cache.refresh(host, revision: key.revision)) }
+                }
+                for _ in 0..<4 {
+                    if let host = pending.next() { enqueue(host) }
+                }
+                for await (host, entry) in group {
+                    guard !Task.isCancelled else { return }
+                    nodeRegions[host] = entry
+                    if let host = pending.next() { enqueue(host) }
+                }
+            }
+            await cache.save()
+            do { try await Task.sleep(for: .seconds(300)) } catch { return }
+        } while !Task.isCancelled
     }
 
     private func standardTable(items: [DraftItem]) -> some View {
@@ -1492,20 +1822,20 @@ struct DraftCollectionView: View {
     }
 
     private var nodeStatusWidth: CGFloat { 44 }
-    private var nodeNameWidth: CGFloat { 128 }
+    private var nodeNameWidth: CGFloat { regions.enabled ? 152 : 128 }
     private var nodeKindWidth: CGFloat { 96 }
     private var nodeProbeWidth: CGFloat { 136 }
     private var nodeActionsWidth: CGFloat { 76 }
     private var nodeOrderWidth: CGFloat { 58 }
 
     private var standardStatusWidth: CGFloat { 44 }
-    private var standardNameWidth: CGFloat { 172 }
+    private var standardNameWidth: CGFloat { descriptor.key == "subscriptions" ? 144 : 172 }
     private var standardKindWidth: CGFloat { 96 }
     private var standardOrderWidth: CGFloat { 58 }
     private var standardActionsWidth: CGFloat {
         switch descriptor.key {
         case "routes": return 148
-        case "subscriptions": return 76
+        case "subscriptions": return 112
         default: return 56
         }
     }
@@ -1531,11 +1861,16 @@ struct DraftCollectionView: View {
 
     private var standardListHeader: some View {
         HStack(spacing: 10) {
-            headerLabel("状态", width: standardStatusWidth)
+            headerLabel(descriptor.key == "subscriptions" ? "启用" : "状态", width: standardStatusWidth)
             headerLabel("名称", width: standardNameWidth, alignment: .leading)
-            headerLabel("类型", width: standardKindWidth, alignment: .leading)
-            headerLabel("操作", width: standardActionsWidth, alignment: .leading)
-            headerLabel("详情", alignment: .leading)
+            if descriptor.key == "rules" {
+                headerLabel("匹配条件与去向", alignment: .leading)
+                headerLabel("编辑", width: standardActionsWidth, alignment: .leading)
+            } else {
+                headerLabel(descriptor.key == "subscriptions" ? "自动应用节点" : "类型", width: standardKindWidth, alignment: descriptor.key == "subscriptions" ? .center : .leading)
+                headerLabel("操作", width: standardActionsWidth, alignment: .leading)
+                headerLabel("详情", alignment: .leading)
+            }
             if descriptor.ordered {
                 headerLabel("顺序", width: standardOrderWidth)
             }
@@ -1610,10 +1945,38 @@ struct DraftCollectionView: View {
     private func standardListRow(_ item: DraftItem) -> some View {
         HStack(spacing: 10) {
             statusCell(item).frame(width: standardStatusWidth)
-            nameCell(item).frame(width: standardNameWidth, alignment: .leading)
-            kindCell(item).frame(width: standardKindWidth, alignment: .leading)
-            collectionActions(item).frame(width: standardActionsWidth, alignment: .leading)
-            detailCell(item).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                nameCell(item)
+                if let source = model.policySourceLabel(item) {
+                    Text(source)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                        .help(source + "。再次同步时会更新这条配置。")
+                } else if descriptor.key == "rules" || descriptor.key == "rule_sets" {
+                    Text("本地").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: standardNameWidth, alignment: .leading)
+            if descriptor.key == "rules" {
+                detailCell(item).frame(maxWidth: .infinity, alignment: .leading)
+                collectionActions(item).frame(width: standardActionsWidth, alignment: .leading)
+            } else {
+                if descriptor.key == "subscriptions" {
+                    Toggle("自动应用节点", isOn: Binding(
+                        get: { model.subscriptionScope(item).nodes },
+                        set: { model.setSubscriptionNodes(item, enabled: $0) }
+                    ))
+                    .labelsHidden().toggleStyle(.checkbox)
+                    .accessibilityLabel("自动应用 " + item.title + " 的节点")
+                    .disabled(!item.enabled || !model.activeSubscriptionOperationIDs.isEmpty)
+                    .frame(width: standardKindWidth)
+                } else {
+                    kindCell(item).frame(width: standardKindWidth, alignment: .leading)
+                }
+                collectionActions(item).frame(width: standardActionsWidth, alignment: .leading)
+                detailCell(item).frame(maxWidth: .infinity, alignment: .leading)
+            }
             if descriptor.ordered {
                 orderingCell(item).frame(width: standardOrderWidth)
             }
@@ -1911,17 +2274,22 @@ struct DraftCollectionView: View {
         descriptor.key == "routes" && item.kind.caseInsensitiveCompare("direct") == .orderedSame
     }
 
+    private func isRouteSelector(_ item: DraftItem) -> Bool {
+        descriptor.key == "routes" && item.kind == "selector"
+    }
+
+    private func isManagedRouteSelector(_ item: DraftItem) -> Bool {
+        isRouteSelector(item) && item.sourceSubscription?.isEmpty == false
+    }
+
     private func kindLabel(_ item: DraftItem) -> String {
+        if isRouteSelector(item) { return "出口组" }
         if descriptor.key == "routes", item.kind.caseInsensitiveCompare("block") == .orderedSame {
             return "REJECT"
         }
         if descriptor.key == "rule_sets" {
             if item.kind.caseInsensitiveCompare("binary") == .orderedSame { return "SRS" }
             if item.kind.caseInsensitiveCompare("source") == .orderedSame { return "JSON" }
-        }
-        if descriptor.key == "subscriptions" {
-            if item.kind.caseInsensitiveCompare("policy") == .orderedSame { return "完整策略" }
-            return "仅节点"
         }
         return item.kind.isEmpty ? "—" : item.kind.uppercased()
     }
@@ -1936,13 +2304,14 @@ struct DraftCollectionView: View {
 
     @ViewBuilder
     private func statusCell(_ item: DraftItem) -> some View {
-        if item.subscriptionOwned || isRequiredDirect(item) {
+        let memberLocked = descriptor.key == "routes" && item.enabled && model.isSelectorMember(item.identifier)
+        if item.subscriptionOwned || isRequiredDirect(item) || isManagedRouteSelector(item) || memberLocked {
             Label(item.enabled ? "启用" : "停用", systemImage: "lock.fill")
                 .labelStyle(.iconOnly)
                 .foregroundStyle(item.enabled ? Color.green : Color.secondary)
                 .help(item.subscriptionOwned
                       ? SteerUISpec.subscriptionNodeMessage("read_only_note")
-                      : "系统直连路由始终启用")
+                      : isRequiredDirect(item) ? "系统直连路由始终启用" : "出口组及其成员受保护，请在「分流与出口」中切换出口")
         } else {
             let enabled = Binding(
                 get: {
@@ -1958,16 +2327,38 @@ struct DraftCollectionView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .disabled(descriptor.key == "subscriptions" && !model.activeSubscriptionOperationIDs.isEmpty)
                 .id("\(item.id):enabled")
         }
     }
 
+    private func nodeRegion(_ item: DraftItem) -> IPRegion? {
+        guard regions.enabled, descriptor.key == "nodes" else { return nil }
+        if let ip = item.serverIP { return regions[ip] }
+        return item.nodeDomain.flatMap { nodeRegions[$0]?.region }
+    }
+
+    private func nodeFlagHelp(_ item: DraftItem, _ region: IPRegion) -> String {
+        if let host = item.nodeDomain, let entry = nodeRegions[host] {
+            return "\(host) → \(entry.ip)\n\(region.summary)\n上次解析：\(entry.resolved.formatted())"
+        }
+        return (item.serverIP ?? "") + "\n" + region.summary
+    }
+
     private func nameCell(_ item: DraftItem) -> some View {
-        HStack(spacing: 6) {
-            Text(item.title)
+        let info = nodeRegion(item)
+        return HStack(spacing: 6) {
+            if let info {
+                Text(info.location.flag)
+                    .fixedSize()
+                    .help(nodeFlagHelp(item, info))
+                    .accessibilityLabel(info.summary)
+            }
+            Text(info?.nodeTitle(item.title) ?? item.title)
                 .fontWeight(.medium)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .help(item.title)
             if descriptor.key == "nodes", item.pinnedStale {
                 Label(SteerUISpec.subscriptionNodeMessage("stale_marker"), systemImage: "pin.fill")
                     .font(.caption)
@@ -1990,11 +2381,50 @@ struct DraftCollectionView: View {
     private func detailCell(_ item: DraftItem) -> some View {
         let detail = runtimeDetail(item)
         return VStack(alignment: .leading, spacing: 2) {
-            Text(detail)
-                .font(.callout.monospaced())
-                .lineLimit(descriptor.key == "rules" ? 3 : 1)
-                .foregroundStyle(.secondary)
-                .help(detail)
+            if descriptor.key == "nodes", let source = item.sourceSubscription,
+               let sub = model.draftItems(for: "subscriptions").first(where: { $0.identifier == source }) {
+                Text(sub.title).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+            }
+            if descriptor.key == "subscriptions" {
+                let status = model.subscriptionStatus(item.identifier)
+                let scope = model.subscriptionScope(item)
+                let paused = !item.enabled || (!scope.nodes && !scope.rules)
+                Text(detail).font(.callout).lineLimit(2).help(detail)
+                let path = "下载 · " + model.subscriptionDownloadLabel(item)
+                Text(path).font(.caption).lineLimit(1).help(path)
+                if model.subscriptionOperationInProgress(item.identifier) {
+                    Text("正在同步…").foregroundStyle(.secondary).font(.caption)
+                } else if paused {
+                    Text("暂停更新，保留已导入内容").foregroundStyle(.secondary).font(.caption)
+                } else if let block = model.downloadBlock(item) {
+                    Text(block).foregroundStyle(.secondary).font(.caption)
+                } else if let hint = status?.failureHint {
+                    Label(hint, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).font(.caption).lineLimit(2).help(hint)
+                    if let last = status?.lastSuccessLabel {
+                        Text("沿用 " + last + " 的内容").foregroundStyle(.secondary).font(.caption)
+                    }
+                } else if let last = status?.lastSuccessLabel {
+                    Text("上次同步 " + last + (status?.skipped ?? 0 > 0 ? " · 跳过 \(status?.skipped ?? 0) 项" : ""))
+                        .foregroundStyle(.secondary).font(.caption)
+                } else {
+                    Text("尚未同步").foregroundStyle(.secondary).font(.caption)
+                }
+            } else {
+                HStack(spacing: 5) {
+                    if descriptor.key == "nodes" {
+                        if let info = nodeRegion(item), info.isBroadcast {
+                            Text("广播 IP").font(.caption2.weight(.medium))
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                                .fixedSize().help(nodeFlagHelp(item, info))
+                        }
+                    } else if let ip = item.serverIP { regions.badge(ip) }
+                    Text(detail).font(.callout.monospaced())
+                        .lineLimit(descriptor.key == "rules" ? 3 : 1)
+                        .foregroundStyle(.secondary).help(detail)
+                }
+            }
             if descriptor.key != "nodes" {
                 let probes = probePresentations(item)
                 if !probes.isEmpty {
@@ -2063,15 +2493,14 @@ struct DraftCollectionView: View {
                     if model.subscriptionOperationInProgress(item.identifier) {
                         ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: "arrow.clockwise")
+                        Text(model.subscriptionStatus(item.identifier)?.lastFailureIsLatest == true ? "重试" : "同步")
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
                 .buttonStyle(.borderless)
-                .disabled(model.subscriptionOperationInProgress(item.identifier)
-                          || model.subscriptionStatus(item.identifier)?.enabled == false)
-                .help(model.subscriptionStatus(item.identifier)?.enabled == false
-                      ? "已停用的订阅不能更新"
-                      : "更新已保存的节点列表，不改变当前运行配置")
+                .disabled(model.subscriptionUpdateBlock(item) != nil)
+                .help(model.subscriptionUpdateBlock(item) ?? "立即同步所选内容，连接中会自动应用")
+                .accessibilityLabel("立即同步 " + item.title)
             }
             if item.subscriptionOwned {
                 Menu {
@@ -2089,10 +2518,11 @@ struct DraftCollectionView: View {
                 }
             } else {
                 Button { edit(item) } label: {
-                    Image(systemName: "square.and.pencil")
+                    Image(systemName: isManagedRouteSelector(item) ? "info.circle" : "square.and.pencil")
                 }
                 .buttonStyle(.borderless)
-                if !isSystemRoute(item) && !isDefaultRule(item) {
+                .help(isManagedRouteSelector(item) ? "查看订阅中的出口" : "编辑工作副本")
+                if !isSystemRoute(item) && !isDefaultRule(item) && !isManagedRouteSelector(item) {
                     Button(role: .destructive) {
                         requestDeletion(item)
                     } label: {
@@ -2158,10 +2588,11 @@ struct DraftCollectionView: View {
             return item.detail.isEmpty ? "—" : item.detail
         }
         var parts = ["\(status.current) 个节点"]
-        if let policy = status.policySummary { parts.append(policy) }
-        parts.append(status.stateLabel)
+        if status.ruleCount > 0 { parts.append("\(status.ruleCount) 条规则") }
+        if let interval = status.updateInterval, !interval.isEmpty {
+            parts.append(interval.last == "h" && Int(interval.dropLast()) != nil ? "每 " + interval.dropLast() + " 小时" : "每 " + interval)
+        } else { parts.append("仅手动") }
         if !status.stale.isEmpty { parts.append("\(status.stale.count) 失效") }
-        if let failure = status.lastFailure { parts.append("失败：\(failure.summary)") }
         return parts.joined(separator: " · ")
     }
 }
@@ -2220,7 +2651,7 @@ struct DiagnosticsView: View {
                 }
             }
             Section("服务状态") {
-                LabeledContent("运行状态", value: model.runtime.healthy ? "正常" : (model.runtime.generationID.isEmpty ? "未运行" : "异常"))
+                LabeledContent("运行状态", value: model.runtimeHasProblem ? "异常" : (model.isRunning ? "正常" : "未连接"))
                 if !model.runtime.error.isEmpty {
                     LabeledContent("错误", value: model.runtime.error)
                 }
@@ -2357,6 +2788,7 @@ struct DiagnosticsView: View {
         case "INVALID_PORT": return "端口号必须在 1 到 65535 之间"
         case "INVALID_PROBE_URL": return "探测地址必须是有效的 HTTPS URL，且不能包含凭据或 # 片段"
         case "INVALID_SUBSCRIPTION_URL": return "订阅地址必须是有效的 HTTP 或 HTTPS URL"
+        case "MULTIPLE_RULE_SOURCES": return "请在订阅页选择唯一的分流规则来源"
         case "INVALID_SUBSCRIPTION_MODE": return "订阅模式无效（仅支持仅节点或完整分流策略）"
         case "INVALID_RULESET_FORMAT": return "远程规则集格式无效（仅支持 binary 或 source）"
         case "INVALID_RULESET_URL": return "远程规则集地址必须是有效的 HTTP 或 HTTPS URL"
@@ -2405,18 +2837,20 @@ struct SystemView: View {
 
     private var statusTitle: String {
         if model.systemComponentsUpdateAvailable { return "有可用更新" }
+        if let problem = model.componentProblem { return problem.detail }
         if model.systemComponentsNeedRepair { return "安装不完整" }
         return model.systemComponentsInstalled ? "已安装并就绪" : "未安装"
     }
 
     private var statusSymbol: String {
+        if model.componentProblem != nil { return "exclamationmark.triangle.fill" }
         if model.systemComponentsUpdateAvailable { return "arrow.down.circle.fill" }
         if model.systemComponentsNeedRepair { return "wrench.and.screwdriver.fill" }
         return model.systemComponentsInstalled ? "checkmark.seal.fill" : "shippingbox"
     }
 
     private var statusColor: Color {
-        model.systemComponentsInstalled && !model.systemComponentsUpdateAvailable ? .green : .orange
+        model.componentProblem == nil && model.systemComponentsInstalled && !model.systemComponentsUpdateAvailable ? .green : .orange
     }
 
     var body: some View {
@@ -2441,6 +2875,15 @@ struct SystemView: View {
                         }
                     }
                 }
+                if model.systemComponentsInstalled, model.embeddedInstallerAvailable,
+                   let vpn = model.systemComponentFacts.first(where: { $0.id == "vpn_profile" }),
+                   vpn.state == .inactive, !model.systemComponentsUpdateAvailable, !model.systemComponentsNeedRepair {
+                    LabeledContent("VPN 配置") {
+                        Text("仅添加配置，保持断开").foregroundStyle(.secondary)
+                        Button("准备 VPN 配置…") { model.installSystemComponents() }
+                            .disabled(model.isBusy)
+                    }
+                }
                 if model.systemComponentsHaveArtifacts, model.embeddedUninstallerAvailable {
                     LabeledContent("卸载后台服务") {
                         Button("卸载系统组件…", role: .destructive) { showingUninstall = true }
@@ -2453,14 +2896,8 @@ struct SystemView: View {
                 Text("更新或修复后台组件会保留现有配置。")
             }
 
-            Section("版本与规则数据") {
+            Section("应用版本") {
                 LabeledContent("Steer 版本", value: model.versions.helper)
-                LabeledContent("sing-box 核心", value: model.versions.singBox)
-                LabeledContent("规则数据", value: {
-                    let count = model.versions.geoRuleCount.map { " · \($0.formatted()) 条规则" } ?? ""
-                    return "\(model.versions.geoVersion)\(count)"
-                }())
-                LabeledContent("GeoSite / GeoIP", value: "\(model.geositeNames.count.formatted()) / \(model.geoipNames.count.formatted())")
             }
 
             Section("高级详情") {
@@ -2491,7 +2928,6 @@ struct SystemView: View {
                     pathRow("配置", paths.configPath)
                     pathRow("运行目录", paths.runDirectory)
                     pathRow("状态目录", paths.stateDirectory)
-                    pathRow("规则数据", paths.geoDataDirectory)
                     pathRow("隧道日志", paths.logPath)
                 }
             }
@@ -2550,9 +2986,11 @@ private extension AppPage {
     var navigationLabel: String {
         switch self {
         case .overview: return "概览"
-        case .nodes: return "节点与路由"
-        case .rules: return "规则与旁路"
-        case .connections: return "连接与日志"
+        case .subscriptions: return "订阅"
+        case .rules: return "分流与出口"
+        case .dns: return "DNS"
+        case .diagnostics: return "连接与诊断"
+        case .core: return "内核配置"
         case .settings: return "网络与设置"
         }
     }
@@ -2560,10 +2998,11 @@ private extension AppPage {
 
 private extension ValidationIssue {
     var destinationPage: AppPage? {
+        if dnsTab != nil { return .dns }
         switch objectType {
-        case "steer", "bootstrap", "dns_profile", "local_proxy": return .settings
-        case "node", "wireguard_tunnel", "route", "subscription": return .nodes
-        case "rule", "rule_set": return .rules
+        case "steer", "local_proxy": return .core
+        case "subscription": return .subscriptions
+        case "node", "wireguard_tunnel", "route", "rule", "rule_set": return .rules
         default: return nil
         }
     }

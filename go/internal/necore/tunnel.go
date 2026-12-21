@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -32,7 +31,6 @@ type TunnelManager struct {
 	platform        *NEPlatformInterface
 	engine          *boxEngine
 	wgCancel        context.CancelFunc
-	subCancel       context.CancelFunc
 	wgStatus        []macosplatform.WireGuardPeerStatus
 	clashAddr       string
 	activeRuntime   string
@@ -66,11 +64,16 @@ func (m *TunnelManager) Start(req TunnelStartRequest) OperationResponse {
 	m.logs = newLogBuffer(defaultLogRingCapacity, paths.LogPath)
 	m.platform = NewNEPlatformInterface()
 
-	if err := m.activatePreparedOrSavedLocked(paths, req.CandidateDir); err != nil {
+	if err := withNextExits(paths.StateDirectory, m.logs, func(pending nextExits) error {
+		if err := m.activatePreparedOrSavedLocked(paths, req.CandidateDir, pending); err != nil {
+			return err
+		}
+		m.engine.confirmExits(m.logs)
+		return nil
+	}); err != nil {
 		m.lastError = err.Error()
 		return errResp(err.Error())
 	}
-	m.startSubscriptionSchedulerLocked(paths)
 
 	status := readNERuntimeStatus(paths, true, "", m.wgStatus)
 	return OperationResponse{
@@ -125,6 +128,13 @@ func (m *TunnelManager) commitReload(candidateDir string, unchangedHint bool) Op
 		removeUnpublishedCandidate(paths, candidateDir)
 		return errResp(err.Error())
 	}
+	// Another save may have won the race while macOS installed the routes.
+	// Reject stale candidates so the provider restores the previous settings.
+	saved, _, loadErr := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
+	if loadErr != nil || compiler.IntentDigest(saved) != meta.IntentDigest {
+		removeUnpublishedCandidate(paths, candidateDir)
+		return errResp("配置已变化，请重新应用最新版本")
+	}
 	var parsedSingBox map[string]any
 	if err := json.Unmarshal(rawSingBox, &parsedSingBox); err != nil {
 		removeUnpublishedCandidate(paths, candidateDir)
@@ -142,7 +152,7 @@ func (m *TunnelManager) commitReload(candidateDir string, unchangedHint bool) Op
 		_ = pruneNEGenerations(paths.RunDirectory, candidateDir)
 	} else {
 		restarted = true
-		if swapErr := m.swapBoxLocked(paths, value, parsedSingBox, rawSingBox, runtimeDigest); swapErr != nil {
+		if swapErr := m.swapBoxLocked(paths, value, parsedSingBox, rawSingBox, runtimeDigest, nil); swapErr != nil {
 			removeUnpublishedCandidate(paths, candidateDir)
 			res := coreapply.Result{
 				OK:                  false,
@@ -251,6 +261,10 @@ func (m *TunnelManager) UpdateDefaultInterface(name string, index int) {
 
 func (m *TunnelManager) HandleControl(req OperationRequest) OperationResponse {
 	switch req.Operation {
+	case "domain-live":
+		return m.diagnoseDomain(req)
+	case "loaded-configuration":
+		return m.inspectLoadedConfiguration()
 	case "commit-reload":
 		return m.commitReload(req.CandidateDir, req.Unchanged)
 	case "fail-reload":
@@ -277,6 +291,8 @@ func (m *TunnelManager) HandleControl(req OperationRequest) OperationResponse {
 			lines = readBoundedLogTail(logPath, 200)
 		}
 		return okPayload(map[string]string{"logs": strings.Join(lines, "\n")})
+	case "wireguard-probe":
+		return m.probeTunnel(req)
 	case "telemetry", "close-connection", "select-proxy", "delay-test":
 		return m.handleTelemetry(req)
 	default:
@@ -288,6 +304,7 @@ func (m *TunnelManager) handleTelemetry(req OperationRequest) OperationResponse 
 	m.mu.Lock()
 	running := m.engine != nil
 	clashAddr := m.clashAddr
+	proxies := m.activeValue.LocalProxies
 	paths := m.paths
 	m.mu.Unlock()
 
@@ -317,6 +334,17 @@ func (m *TunnelManager) handleTelemetry(req OperationRequest) OperationResponse 
 	switch req.Operation {
 	case "telemetry":
 		snap := telemetry.Collect(ctx, clashAddr)
+		// For mixed proxy connections the client socket ends at the local
+		// listener. Keep this distinct from the final website's port.
+		listeners := make(map[string]int, len(proxies))
+		for _, p := range proxies {
+			if p.Enabled {
+				listeners[p.Protocol+"/"+compiler.LocalProxyInboundTag(p.ID)] = p.ListenPort
+			}
+		}
+		for i, c := range snap.Connections {
+			snap.Connections[i].ListenerPort = listeners[c.Type]
+		}
 		return OperationResponse{OK: true, Telemetry: &snap}
 	case "close-connection":
 		if err := telemetry.CloseConnection(ctx, clashAddr, req.ConnectionID); err != nil {
@@ -358,7 +386,7 @@ func (m *TunnelManager) handleTelemetry(req OperationRequest) OperationResponse 
 	}
 }
 
-func (m *TunnelManager) activatePreparedOrSavedLocked(paths EnvironmentPaths, candidateDir string) error {
+func (m *TunnelManager) activatePreparedOrSavedLocked(paths EnvironmentPaths, candidateDir string, pending nextExits) error {
 	if err := ensureDefaultConfigAndMigrate(paths); err != nil {
 		return err
 	}
@@ -372,7 +400,7 @@ func (m *TunnelManager) activatePreparedOrSavedLocked(paths EnvironmentPaths, ca
 			jErr := json.Unmarshal(rawSingBox, &parsed)
 			if decErr == nil && jErr == nil {
 				rtDigest := compiler.RuntimeDigest(value, parsed)
-				if err := m.swapBoxLocked(paths, value, parsed, rawSingBox, rtDigest); err != nil {
+				if err := m.swapBoxLocked(paths, value, parsed, rawSingBox, rtDigest, pending.resolve(value)); err != nil {
 					removeUnpublishedCandidate(paths, candidateDir)
 					return err
 				}
@@ -400,7 +428,7 @@ func (m *TunnelManager) activatePreparedOrSavedLocked(paths EnvironmentPaths, ca
 			var parsed map[string]any
 			if json.Unmarshal(rawSingBox, &parsed) == nil {
 				rtDigest := compiler.RuntimeDigest(value, parsed)
-				return m.swapBoxLocked(paths, value, parsed, rawSingBox, rtDigest)
+				return m.swapBoxLocked(paths, value, parsed, rawSingBox, rtDigest, pending.resolve(value))
 			}
 		}
 	}
@@ -426,7 +454,7 @@ func (m *TunnelManager) activatePreparedOrSavedLocked(paths EnvironmentPaths, ca
 		removeUnpublishedCandidate(paths, prep.candidate.Directory)
 		return err
 	}
-	if err := m.swapBoxLocked(paths, value, parsed, rawSingBox, prep.compiled.RuntimeDigest); err != nil {
+	if err := m.swapBoxLocked(paths, value, parsed, rawSingBox, prep.compiled.RuntimeDigest, pending.resolve(value)); err != nil {
 		removeUnpublishedCandidate(paths, prep.candidate.Directory)
 		return err
 	}
@@ -490,6 +518,7 @@ func (m *TunnelManager) swapBoxLocked(
 	parsedDoc map[string]any,
 	rawSingBox []byte,
 	runtimeDigest string,
+	initialExits map[string]string,
 ) error {
 	prevRaw := append([]byte(nil), m.activeConfigRaw...)
 	prevValue := m.activeValue
@@ -506,12 +535,16 @@ func (m *TunnelManager) swapBoxLocked(
 
 	clashAddr, finalBytes, wgPeers, err := buildRuntimeSingBoxBytes(paths, value, parsedDoc)
 	if err != nil {
+		if m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime) {
+			m.startWireGuardMonitorIfNeededLocked(paths, prevValue, prevRaw, m.wgStatus)
+			return err
+		}
 		m.clashAddr = ""
 		m.lastError = err.Error()
 		return err
 	}
 
-	engine, startErr := startSingBoxEngine(finalBytes, paths.StateDirectory, m.platform, m.logs)
+	engine, startErr := startSingBoxWithExits(finalBytes, paths.StateDirectory, m.platform, m.logs, initialExits)
 	if startErr != nil {
 		if m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime) {
 			m.startWireGuardMonitorIfNeededLocked(paths, prevValue, prevRaw, m.wgStatus)
@@ -551,57 +584,6 @@ func (m *TunnelManager) startWireGuardMonitorIfNeededLocked(
 	go m.monitorWireGuardEndpoints(wgCtx, paths, value.Bootstrap, append([]byte(nil), rawSingBox...), directTag)
 }
 
-func (m *TunnelManager) startSubscriptionSchedulerLocked(paths EnvironmentPaths) {
-	if m.subCancel != nil {
-		m.subCancel()
-		m.subCancel = nil
-	}
-	subCtx, subCancel := context.WithCancel(context.Background())
-	m.subCancel = subCancel
-	go m.runDueSubscriptionLoop(subCtx, paths)
-}
-
-func (m *TunnelManager) runDueSubscriptionLoop(ctx context.Context, paths EnvironmentPaths) {
-	timer := time.NewTimer(20 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			m.mu.Lock()
-			running := m.engine != nil
-			m.mu.Unlock()
-			if running {
-				m.checkDueSubscriptionsOnce(ctx, paths)
-			}
-			timer.Reset(5 * time.Minute)
-		}
-	}
-}
-
-func (m *TunnelManager) checkDueSubscriptionsOnce(ctx context.Context, paths EnvironmentPaths) {
-	if !anySubscriptionUpdateDue(paths) {
-		return
-	}
-	lock, err := acquireOperationLock(paths.RunDirectory)
-	if err != nil {
-		return
-	}
-	defer lock.Close()
-
-	updateCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	_, _ = macosplatform.UpdateConfiguredSubscriptionsWithGeoData(
-		updateCtx,
-		&http.Client{Timeout: 30 * time.Second},
-		paths.ConfigPath,
-		paths.StateDirectory,
-		paths.GeoDataDirectory,
-		"",
-	)
-}
-
 func anySubscriptionUpdateDue(paths EnvironmentPaths) bool {
 	saved, _, err := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).Load()
 	if err != nil {
@@ -616,7 +598,7 @@ func anySubscriptionUpdateDue(paths EnvironmentPaths) bool {
 	}
 	now := time.Now().UTC()
 	for _, sub := range saved.Subscriptions {
-		if !sub.Enabled || sub.UpdateInterval == "" {
+		if !sub.SyncEnabled() || sub.UpdateInterval == "" {
 			continue
 		}
 		if due, dueErr := subscription.AutomaticUpdateDue(sub.UpdateInterval, fetchedByID[sub.ID], now); dueErr == nil && due {
@@ -627,10 +609,6 @@ func anySubscriptionUpdateDue(paths EnvironmentPaths) bool {
 }
 
 func (m *TunnelManager) stopLocked() {
-	if m.subCancel != nil {
-		m.subCancel()
-		m.subCancel = nil
-	}
 	if m.wgCancel != nil {
 		m.wgCancel()
 		m.wgCancel = nil

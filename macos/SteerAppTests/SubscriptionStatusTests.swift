@@ -63,3 +63,21 @@ final class SubscriptionStatusTests: XCTestCase {
         }
     }
 }
+
+extension SubscriptionStatusTests {
+    func testFractionalStatusDatesAcrossRetry() throws {
+        func status(_ success: String, _ failure: String) throws -> SubscriptionRuntimeStatus {
+            let input = #"{"id":"test","enabled":true,"url":"https://example.org","never_fetched":false,"last_success":"\#(success)","last_failure":{"at":"\#(failure)","summary":"subscription request timed out"}}"#
+            return try JSONDecoder().decode(SubscriptionRuntimeStatus.self, from: Data(input.utf8))
+        }
+        let recovered = try status("2026-12-17T04:38:57.91017Z", "2026-12-17T04:38:57.606736Z")
+        XCTAssertFalse(recovered.lastFailureIsLatest)
+        XCTAssertEqual(recovered.stateLabel, "成功")
+        XCTAssertNotNil(recovered.lastSuccessLabel)
+        XCTAssertNil(recovered.failureHint)
+        let failed = try status("2026-12-17T12:38:57.123456780+08:00", "2026-12-17T04:38:57.123456789Z")
+        XCTAssertTrue(failed.lastFailureIsLatest)
+        XCTAssertTrue(failed.failureHint?.contains("超时") == true)
+        XCTAssertFalse(try status("2026-12-17T04:38:58Z", "2026-12-17T04:38:57.99Z").lastFailureIsLatest)
+    }
+}

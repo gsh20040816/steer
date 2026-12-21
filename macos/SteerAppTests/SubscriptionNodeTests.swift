@@ -42,6 +42,9 @@ private actor SubscriptionNodeBackend: BackendClient {
     private var nextApplyResult: RuntimeApplyResult?
     private var documents: [String] = []
     private var nodeReads = 0
+    private(set) var probeCalls: [String] = []
+    private var holdDownloads = false
+    func setDownloadHold(_ value: Bool) { holdDownloads = value }
     private var nodeSets: [String] = []
     private var cleans: [String] = []
     private var statuses: [SubscriptionRuntimeStatus] = []
@@ -79,6 +82,8 @@ private actor SubscriptionNodeBackend: BackendClient {
     func versions() async throws -> RuntimeVersions { RuntimeVersions() }
     func parseNodes(document: String) async throws -> NodeImportResult { NodeImportResult(nodes: [], skipped: 0) }
     func probe(kind: String, nodeID: String?, routeID: String?, download: Bool) async throws -> ProbeLatestResult {
+        probeCalls.append("\(nodeID ?? "unknown"):\(download)")
+        for _ in 0..<200 where download && holdDownloads { try await Task.sleep(nanoseconds: 5_000_000) }
         throw BackendClientError.helperUnavailable
     }
     func subscriptionStatuses() async throws -> [SubscriptionRuntimeStatus] { statuses }
@@ -165,6 +170,103 @@ private actor SubscriptionNodeBackend: BackendClient {
 
 @MainActor
 final class SubscriptionNodeTests: XCTestCase {
+    func testClickBurstQueuesDownloadsAndKeepsNavigationAndConnectResponsive() async throws {
+        let (model, backend) = try await loadedModel()
+        let saved = model.rawJSON
+        await backend.setDownloadHold(true)
+        model.runProbe(kind: "speedtest", nodeID: "manual-1", download: true)
+        model.runProbe(kind: "speedtest", nodeID: "jdub-a1", download: true)
+        model.runProbe(kind: "speedtest", nodeID: "jdub-a1", download: true)
+        model.runProbe(kind: "speedtest", nodeID: "manual-1", download: false)
+        XCTAssertEqual(model.activeProbeKeys.count, 3)
+        model.navigateToDestination("wireguard")
+        XCTAssertEqual(model.rulesSubTab, .wireguard)
+        for _ in 0..<100 where model.probeInProgress(scope: "nodes", objectID: "manual-1", download: false) {
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        let started = await backend.probeCalls
+        XCTAssertEqual(Set(started), ["manual-1:true","manual-1:false"])
+        XCTAssertTrue(model.canEditDraft)
+        XCTAssertFalse(model.isBusy)
+        XCTAssertEqual(model.runningProbeKeys, ["nodes:manual-1:download"])
+        XCTAssertEqual(model.activeProbeKeys.count, 2)
+        model.navigateToDestination("flow")
+        XCTAssertEqual(model.rulesSubTab, .flow)
+        await backend.setDownloadHold(false)
+        for _ in 0..<100 where !model.activeProbeKeys.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        let finished = await backend.probeCalls
+        XCTAssertEqual(finished.filter { $0.hasSuffix(":true") }, ["manual-1:true","jdub-a1:true"])
+        XCTAssertTrue(model.activeProbeKeys.isEmpty)
+        XCTAssertEqual(model.rawJSON, saved)
+    }
+
+    func testStopBatchSkipsQueuedDownloadsAndAllowsRetry() async throws {
+        let (model, backend) = try await loadedModel()
+        model.runAllNodeProbes(download: true, nodeIDs: ["jdub-a1", "manual-1"])
+        model.stopRemainingNodeProbes()
+        XCTAssertTrue(model.stoppingBatchNodeProbes)
+        for _ in 0..<100 where model.isBatchNodeProbeRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(model.stoppingBatchNodeProbes)
+        let cancelled = await backend.probeCalls
+        XCTAssertTrue(cancelled.isEmpty)
+        model.runAllNodeProbes(download: false, nodeIDs: ["manual-1"])
+        for _ in 0..<100 where model.isBatchNodeProbeRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+        let retried = await backend.probeCalls
+        XCTAssertEqual(retried, ["manual-1:false"])
+    }
+
+    func testBatchOnlyTestsDistinctEnabledNodesAndReportsFailures() async throws {
+        let (model, backend) = try await loadedModel()
+        let saved = model.rawJSON
+        model.runAllNodeProbes(download: true, nodeIDs: ["jdub-a1","jdub-a1","jdub-off","missing","manual-1"])
+        for _ in 0..<100 where model.isBatchNodeProbeRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+        let first = await backend.probeCalls
+        XCTAssertEqual(first, ["jdub-a1:true", "manual-1:true"])
+        XCTAssertEqual(model.latestProbePresentation(scope: "nodes", objectID: "jdub-a1", download: true)?.compact, "失败")
+        XCTAssertEqual(model.rawJSON, saved)
+        XCTAssertTrue(model.activeProbeKeys.isEmpty)
+        model.isDirty = true
+        model.runAllNodeProbes(download: false, nodeIDs: ["manual-1"])
+        let after = await backend.probeCalls
+        XCTAssertEqual(first, after)
+    }
+
+    func testIndependentNodeSourcesAndSingleRuleSource() async throws {
+        let (model, _) = try await loadedModel()
+        model.navigateToDestination("subscriptions")
+        XCTAssertEqual(model.selectedPage, .subscriptions)
+        XCTAssertFalse(RulesSubTab.allCases.contains { $0.rawValue == "订阅" })
+        let items = model.draftItems(for: "subscriptions")
+        XCTAssertTrue(items.allSatisfy { model.subscriptionScope($0).nodes })
+        XCTAssertNil(model.selectedRuleSource)
+        model.selectRuleSource("jdub")
+        XCTAssertEqual(model.selectedRuleSource, "jdub")
+        model.selectRuleSource("spare")
+        XCTAssertEqual(items.map { model.subscriptionScope($0).rules }, [false, true])
+        XCTAssertTrue(items.allSatisfy { model.subscriptionScope($0).nodes })
+        model.setSubscriptionNodes(items[1], enabled: false)
+        XCTAssertEqual(model.subscriptionScope(items[1]), SubscriptionScope(nodes: false, rules: true))
+        model.selectRuleSource(nil)
+        XCTAssertNil(model.selectedRuleSource)
+        XCTAssertEqual(model.subscriptionScope(items[1]), SubscriptionScope(nodes: false, rules: false))
+        XCTAssertEqual(model.draftItemObject(for: "subscriptions", at: 1)?["mode"]?.stringValue, "policy")
+        XCTAssertNotNil(model.subscriptionUpdateBlock(items[1]))
+        XCTAssertTrue(model.isDirty)
+    }
+
+    func testLegacyPolicyKeepsBothFlagsAndNewSourceDoesNotDeleteLocalData() async throws {
+        let (model, _) = try await loadedModel()
+        let object: [String: JSONValue] = ["id": .string("full"), "enabled": .bool(true),
+            "mode": .string("policy"), "url": .string("https://example.org/full.json")]
+        XCTAssertEqual(SubscriptionScope(object), SubscriptionScope(nodes: true, rules: true))
+        model.selectRuleSource("jdub")
+        XCTAssertTrue(model.appendDraftItem(to: "subscriptions", object: object))
+        XCTAssertEqual(model.selectedRuleSource, "full")
+        XCTAssertEqual(model.draftItems(for: "subscriptions").filter { model.subscriptionScope($0).rules }.count, 1)
+        XCTAssertEqual(model.draftItems(for: "routes").map(\.identifier), ["direct", "route-jp"])
+        XCTAssertTrue(model.subscriptionNodeItems.contains { $0.identifier == "jdub-a1" })
+    }
+
     func testSubscriptionNodePayloadDecodesNodesCredentialsAndManualCopy() throws {
         let payload = Data(#"""
         {"subscriptions":[
@@ -602,6 +704,17 @@ final class SubscriptionNodeTests: XCTestCase {
         XCTAssertEqual(model.draftItems(for: "rule_sets").map(\.identifier), ["rs-policy"])
         XCTAssertEqual(model.draftItems(for: "routes").map(\.identifier), ["direct", "route-jp", "route-policy"])
 
+        let rule = try XCTUnwrap(model.draftItems(for: "rules").first)
+        XCTAssertEqual(model.policySourceLabel(rule), "订阅 · Submelo Policy")
+        XCTAssertFalse(rule.subscriptionOwned, "Do not give a policy rule node-only actions")
+        XCTAssertTrue(rule.detail.contains("规则集 Ads"))
+        XCTAssertTrue(rule.detail.contains("路由 Auto Select"))
+        XCTAssertNil(model.policySourceLabel(try XCTUnwrap(model.draftItems(for: "rules").last)))
+        let ruleSet = try XCTUnwrap(model.draftItems(for: "rule_sets").first)
+        XCTAssertEqual(model.policySourceLabel(ruleSet), "订阅 · Submelo Policy")
+        XCTAssertEqual(ruleSet.detail, "sub.example")
+        XCTAssertEqual(model.draftItems(for: "subscriptions").last?.detail, "sub.example")
+
         // Deleting the policy subscription is allowed (its own synced routes/rules don't self-block)
         // and prunes all policy-owned objects while restoring Default rule targets.
         XCTAssertNil(model.deletionBlockReason(for: "subscriptions", at: 1))
@@ -613,6 +726,61 @@ final class SubscriptionNodeTests: XCTestCase {
         XCTAssertEqual(remainingRules.count, 1)
         XCTAssertEqual(remainingRules[0]["route"]?.stringValue, "direct")
         XCTAssertEqual(remainingRules[0]["dns_profile"]?.stringValue, "dns-local")
+    }
+
+    func testSteerURLSchemeOneClickImportParsingAndTokenUpgrade() async throws {
+        // Reject non-http(s) targets and unknown actions/modes.
+        if case .success = IncomingSubscriptionImport.parse(URL(string: "steer://import?url=file:///etc/passwd")!) {
+            XCTFail("file:// URL must be rejected")
+        }
+        if case .success = IncomingSubscriptionImport.parse(URL(string: "steer://import?url=https%3A%2F%2Fsub.example%2Fa%23frag")!) {
+            XCTFail("URL with fragment must be rejected")
+        }
+        if case .success = IncomingSubscriptionImport.parse(URL(string: "steer://import?url=https://sub.example/a&mode=evil")!) {
+            XCTFail("unknown mode must be rejected")
+        }
+
+        // Valid policy import URL with auto-inferred policy mode from nekobox-full.json.
+        let token = "test-subscription-token-for-policy-upgrade-1"
+        let fullURL = "https://sub.example.test/current/\(token)/nekobox-full.json"
+        let nodesURL = "https://sub.example.test/current/\(token)/nekobox-nodes.json"
+        let deepLink = URL(string: "steer://import?name=MacBook%20%C2%B7%20Steer&url=\(fullURL.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)")!
+        guard case let .success(parsed) = IncomingSubscriptionImport.parse(deepLink) else {
+            return XCTFail("expected valid steer://import deep link to parse")
+        }
+        XCTAssertEqual(parsed.url, fullURL)
+        XCTAssertEqual(parsed.mode, "policy")
+        XCTAssertEqual(parsed.suggestedName, "MacBook · Steer")
+
+        // Existing nodes-only subscription sharing the same submelo token directory is detected for in-place upgrade.
+        let (model, _) = try await loadedModel()
+        var root = try JSONDecoder().decode(JSONValue.self, from: Data(model.rawJSON.utf8)).objectValue!
+        root["subscriptions"] = .array([
+            .object(["id": .string("sub-existing"), "enabled": .bool(true), "name": .string("submelo"), "url": .string(nodesURL)]),
+        ])
+        let encoded = try JSONEncoder().encode(JSONValue.object(root))
+        model.rawJSON = String(decoding: encoded, as: UTF8.self)
+        model.isDirty = false
+
+        model.handleIncomingURL(deepLink)
+        let pending = try XCTUnwrap(model.pendingSubscriptionImport)
+        XCTAssertEqual(pending.matchedExistingID, "sub-existing")
+        XCTAssertEqual(pending.matchedExistingName, "submelo")
+        XCTAssertEqual(model.selectedPage, .subscriptions)
+
+        model.confirmIncomingSubscriptionImport(
+            request: pending,
+            name: "submelo",
+            mode: "policy",
+            replaceExistingID: pending.matchedExistingID,
+            saveAndSyncImmediately: false
+        )
+        XCTAssertNil(model.pendingSubscriptionImport)
+        let updatedSubs = model.draftItems(for: "subscriptions").compactMap { model.draftItemObject(for: "subscriptions", at: $0.index) }
+        XCTAssertEqual(updatedSubs.count, 1)
+        XCTAssertEqual(updatedSubs[0]["id"]?.stringValue, "sub-existing")
+        XCTAssertEqual(updatedSubs[0]["mode"]?.stringValue, "policy")
+        XCTAssertEqual(updatedSubs[0]["url"]?.stringValue, fullURL)
     }
 
     private func status(
@@ -660,5 +828,34 @@ final class SubscriptionNodeTests: XCTestCase {
             }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+}
+
+extension SubscriptionNodeTests {
+    func testSaveAndSyncAfterSelectingRulesDoesNotSyncOtherSources() async throws {
+        let (model, backend) = try await loadedModel()
+        model.selectRuleSource("spare")
+        XCTAssertEqual(model.subscriptionSyncTarget, "spare")
+        model.saveAndSyncSubscription()
+        try await waitUntil { !model.isBusy && !model.subscriptionOperationInProgress("spare") }
+        let docs = await backend.sentDocuments()
+        XCTAssertEqual(docs.count, 1)
+        XCTAssertFalse(model.isDirty)
+        XCTAssertNil(model.subscriptionSyncTarget)
+        XCTAssertTrue(model.subscriptionNodeItems.contains { $0.identifier == "spare-new" })
+        XCTAssertFalse(model.subscriptionNodeItems.contains { $0.identifier == "jdub-new" })
+    }
+
+    func testUnrelatedEditsDisableQuickSubscriptionSave() async throws {
+        let (model, backend) = try await loadedModel()
+        model.selectRuleSource("spare")
+        model.markDirty()
+        XCTAssertNil(model.subscriptionSyncTarget)
+        model.selectRuleSource("jdub")
+        XCTAssertNil(model.subscriptionSyncTarget)
+        model.saveAndSyncSubscription()
+        let docs = await backend.sentDocuments()
+        XCTAssertTrue(docs.isEmpty)
+        XCTAssertTrue(model.isDirty)
     }
 }

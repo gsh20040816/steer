@@ -18,15 +18,19 @@ import (
 
 	"github.com/gsh20040816/steer/go/internal/geodata"
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"go4.org/netipx"
 )
 
 // UpdateOptions extends subscription.Update with full policy synchronization
 // capabilities while keeping node-only subscriptions side-effect-free on the
 // Saved configuration file.
 type UpdateOptions struct {
-	AllowWireGuard bool
-	AvailableGeo   map[string]bool
-	SaveConfig     func(config model.Intent) error
+	DownloadClient  DownloadClient
+	ExclusivePolicy bool
+	AllowWireGuard  bool
+	AllowDNSHosts   bool
+	AvailableGeo    map[string]bool
+	SaveConfig      func(config model.Intent) error
 }
 
 // AvailableGeoFromDirectory reads the installed geodata manifest when present
@@ -83,6 +87,15 @@ func PruneOrphanPolicyObjects(config model.Intent) (model.Intent, bool) {
 
 	changed := false
 	out := config
+	for i, sub := range config.Subscriptions {
+		if sub.Mode != "policy" && len(sub.DNSHosts) != 0 {
+			if !changed {
+				out.Subscriptions = slices.Clone(config.Subscriptions)
+			}
+			out.Subscriptions[i].DNSHosts = nil
+			changed = true
+		}
+	}
 
 	if len(config.WireGuardTunnels) > 0 {
 		wgs := make([]model.WireGuardTunnel, 0, len(config.WireGuardTunnels))
@@ -135,6 +148,10 @@ func PruneOrphanPolicyObjects(config model.Intent) (model.Intent, bool) {
 	firstEnabledDNS := ""
 	for _, item := range config.DNSProfiles {
 		if keepOwner(item.SourceSubscription) {
+			if removedRouteIDs[item.QueryRoute] {
+				item.QueryRoute = directRouteID
+				changed = true
+			}
 			dnsProfiles = append(dnsProfiles, item)
 			if item.Enabled && firstEnabledDNS == "" {
 				firstEnabledDNS = item.ID
@@ -232,9 +249,12 @@ type singBoxDNSServer struct {
 	Strategy        string      `json:"strategy"`
 	AddressStrategy string      `json:"address_strategy"`
 	TLS             *singBoxTLS `json:"tls"`
+
+	Predefined json.RawMessage `json:"predefined"`
 }
 
 type singBoxDNSRule struct {
+	IPAcceptAny      bool             `json:"-"`
 	Type             string           `json:"type"`
 	Mode             string           `json:"mode"`
 	Rules            []singBoxDNSRule `json:"rules"`
@@ -268,6 +288,10 @@ func (r *singBoxDNSRule) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	for k, rawVal := range rawFields {
+		if k == "ip_accept_any" && string(rawVal) == "true" {
+			decoded.IPAcceptAny = true
+			continue
+		}
 		if allowedSingBoxDNSRuleKeys[k] {
 			continue
 		}
@@ -371,10 +395,10 @@ type singBoxWireGuardEndpoint struct {
 	MTU        int                    `json:"mtu"`
 	Peers      []singBoxWireGuardPeer `json:"peers"`
 	// Legacy sing-box wireguard outbound single-peer fields:
-	Server        string        `json:"server"`
-	ServerPort    int           `json:"server_port"`
-	PeerPublicKey string        `json:"peer_public_key"`
-	PreSharedKey  string        `json:"pre_shared_key"`
+	Server        string          `json:"server"`
+	ServerPort    int             `json:"server_port"`
+	PeerPublicKey string          `json:"peer_public_key"`
+	PreSharedKey  string          `json:"pre_shared_key"`
 	Reserved      json.RawMessage `json:"reserved"`
 }
 
@@ -390,10 +414,10 @@ type singBoxWireGuardPeer struct {
 }
 
 type singBoxGroupOutbound struct {
-	Type      string        `json:"type"`
-	Tag       string        `json:"tag"`
-	Outbounds []string      `json:"outbounds"`
-	Default   string        `json:"default"`
+	Type      string   `json:"type"`
+	Tag       string   `json:"tag"`
+	Outbounds []string `json:"outbounds"`
+	Default   string   `json:"default"`
 }
 
 type stringOrSlice []string
@@ -505,6 +529,20 @@ func applyPolicySubscription(
 	// Build base candidate with this subscription's previous policy objects removed,
 	// so usedIDs reflects only manual objects and other subscriptions' objects.
 	stripped := removeSubscriptionPolicyObjects(base, configured.ID)
+	if opts.ExclusivePolicy {
+		if doc.Route == nil || (len(doc.Route.Rules) == 0 && doc.Route.Final == "") {
+			return policySyncResult{}, fmt.Errorf("missing rule source route section")
+		}
+		// Transfer ownership only inside this candidate. A failed download,
+		// dependency check or validation leaves the last working policy intact.
+		stripped.Subscriptions = slices.Clone(stripped.Subscriptions)
+		for i, sub := range stripped.Subscriptions {
+			if sub.ID != configured.ID && sub.Mode == "policy" {
+				stripped = removeSubscriptionPolicyObjects(stripped, sub.ID)
+				stripped.Subscriptions[i].DNSHosts = nil
+			}
+		}
+	}
 	usedIDs := collectUsedIDs(stripped)
 
 	directRouteID := findRouteByKind(stripped.Routes, "direct")
@@ -617,7 +655,10 @@ func applyPolicySubscription(
 
 	// Merge nodes against manual/other-subscription routes (stripped.Routes has
 	// already removed this subscription's previous policy routes).
-	mergedNodes := Merge(configured.ID, oldNodes, parsed.Nodes, stripped.Routes)
+	mergedNodes := oldNodes
+	if configured.AppliesNodes() {
+		mergedNodes = Merge(configured.ID, oldNodes, parsed.Nodes, stripped.Routes)
+	}
 	for _, node := range mergedNodes {
 		usedIDs[node.ID] = true
 	}
@@ -627,7 +668,26 @@ func applyPolicySubscription(
 			nodeIDByFingerprint[node.SourceFingerprint] = node.ID
 		}
 	}
+	if !configured.AppliesNodes() {
+		// Prefer this feed's nodes. For separately maintained rules, reuse
+		// matching nodes by exact configuration, never by display name.
+		for _, node := range base.Nodes {
+			if !node.Enabled || node.PinnedStale || node.SourceSubscription == configured.ID {
+				continue
+			}
+			fp := Fingerprint(node)
+			if nodeIDByFingerprint[fp] == "" {
+				nodeIDByFingerprint[fp] = node.ID
+			}
+		}
+		for _, n := range parsed.Nodes {
+			if nodeIDByFingerprint[Fingerprint(n)] == "" {
+				return policySyncResult{}, fmt.Errorf("policy needs unavailable subscription nodes")
+			}
+		}
+	}
 	concreteNodeIDByTag := make(map[string]string, len(concreteEntries))
+	disabledNodeTags := map[string]bool{}
 	concreteNameByTag := make(map[string]string, len(concreteEntries))
 	concreteDetourByTag := make(map[string]string, len(concreteEntries))
 	concreteSchemeByTag := make(map[string]string, len(concreteEntries))
@@ -640,16 +700,26 @@ func applyPolicySubscription(
 			}
 			continue
 		}
+		concreteDetourByTag[entry.tag] = entry.detour
 		if id != "" {
 			concreteNodeIDByTag[entry.tag] = id
 			concreteNameByTag[entry.tag] = entry.node.Name
-			concreteDetourByTag[entry.tag] = entry.detour
 			concreteSchemeByTag[entry.tag] = entry.scheme
+		} else {
+			// Merge keeps the local enabled flag of a parsed, fresh node.
+			// An unknown or malformed outbound must not qualify as disabled.
+			disabledNodeTags[entry.tag] = true
 		}
 	}
 
 	// 2. Parse WireGuard endpoints (on platforms supporting WireGuard).
 	var syncedWGTunnels []model.WireGuardTunnel
+	localWGAccess := make(map[string]model.WireGuardTunnel)
+	for _, old := range base.WireGuardTunnels {
+		if old.SourceSubscription == configured.ID && len(old.Access) > 0 {
+			localWGAccess[old.ID] = old
+		}
+	}
 	skippedWGTags := map[string]bool{}
 	var allRawEndpoints []legacyWGEntry
 	for epIdx, rawEP := range doc.Endpoints {
@@ -683,6 +753,12 @@ func applyPolicySubscription(
 			recordPolicySkip("wireguard", "INVALID_PAYLOAD", "Invalid WireGuard endpoint configuration")
 			continue
 		}
+		if old, ok := localWGAccess[wgTunnel.ID]; ok {
+			wgTunnel.Access = retainedWireGuardAccess(old, wgTunnel)
+			if len(wgTunnel.Access) < len(old.Access) {
+				recordPolicySkip("wireguard", "LOCAL_ACCESS_REVIEW", "Local access requires review after a tunnel identity or source routing change")
+			}
+		}
 		wgRouteID := policyObjectID(configured.ID, "rt", "wg:"+tag, usedIDs)
 		syncedWGTunnels = append(syncedWGTunnels, wgTunnel)
 		syncedRoutes = append(syncedRoutes, model.Route{
@@ -714,10 +790,10 @@ func applyPolicySubscription(
 		}
 	}
 
-	if len(parsed.Nodes) == 0 && len(syncedWGTunnels) == 0 {
+	if configured.AppliesNodes() && len(parsed.Nodes) == 0 && len(syncedWGTunnels) == 0 {
 		return policySyncResult{}, fmt.Errorf("subscription contains no valid nodes")
 	}
-	if len(nodeIDByFingerprint) == 0 && len(syncedWGTunnels) == 0 {
+	if len(parsed.Nodes) > 0 && len(nodeIDByFingerprint) == 0 && len(syncedWGTunnels) == 0 {
 		return policySyncResult{}, fmt.Errorf("all proxy nodes in subscription are disabled")
 	}
 
@@ -725,6 +801,132 @@ func applyPolicySubscription(
 	groupsByTag := make(map[string]singBoxGroupOutbound, len(rawGroups))
 	for _, grp := range rawGroups {
 		groupsByTag[grp.Tag] = grp
+	}
+	// A manual group with an explicit direct or WireGuard member needs a
+	// route selector. Pure proxy groups retain node-pool and URL-test behavior.
+	// Classify against declared leaves, before any aliases are flattened.
+	routeSelectors := map[string]bool{}
+	for _, grp := range rawGroups {
+		// Only the macOS policy adapter currently persists route members.
+		if !opts.AllowWireGuard || !strings.EqualFold(strings.TrimSpace(grp.Type), "selector") || len(grp.Outbounds) < 2 {
+			continue
+		}
+		if _, claimed := outboundTagToRouteID[grp.Tag]; claimed {
+			continue
+		}
+		mixed := false
+		for _, raw := range grp.Outbounds {
+			tag := strings.TrimSpace(raw)
+			kind := routeKindByID[outboundTagToRouteID[tag]]
+			// Block is an action, not an outbound. Preserve the existing
+			// fallback for groups unavailable on the target platform.
+			if kind == "block" || skippedWGTags[tag] {
+				mixed = false
+				break
+			}
+			if kind == "direct" || kind == "wireguard" {
+				mixed = true
+			}
+		}
+		routeSelectors[grp.Tag] = mixed
+	}
+
+	// A selector may only contain leaf routes and proxy pools. Before using
+	// the declared default of an unrepresentable group, check every branch,
+	// including alternatives the legacy default resolver would never visit.
+	type selectorPlan struct {
+		target   string // empty only for a locally disabled target
+		hasRoute bool
+	}
+	plans := map[string]selectorPlan{}
+	planning := map[string]bool{}
+	fixedSelectors := map[string]string{}
+	var planSelector func(string) (selectorPlan, bool)
+	planSelector = func(tag string) (selectorPlan, bool) {
+		if plan, ok := plans[tag]; ok {
+			return plan, true
+		}
+		if planning[tag] {
+			return selectorPlan{}, false
+		}
+		planning[tag] = true
+		defer delete(planning, tag)
+		grp, group := groupsByTag[tag]
+		if !group {
+			if detour := concreteDetourByTag[tag]; detour != "" {
+				if _, ok := planSelector(detour); !ok {
+					return selectorPlan{}, false
+				}
+			}
+			if disabledNodeTags[tag] {
+				return selectorPlan{}, true
+			}
+			leaf := outboundTagToRouteID[tag] != ""
+			if !leaf && concreteNodeIDByTag[tag] == "" {
+				return selectorPlan{}, false
+			}
+			plans[tag] = selectorPlan{target: tag, hasRoute: leaf}
+			return plans[tag], true
+		}
+		if len(grp.Outbounds) == 0 {
+			return selectorPlan{}, false
+		}
+		selected := firstNonEmptyText(grp.Default, grp.Outbounds[0])
+		var plan selectorPlan
+		seen := map[string]bool{}
+		seenRoutes := map[string]bool{}
+		nested, unavailable, anyEnabled := false, false, false
+		for _, raw := range grp.Outbounds {
+			member := strings.TrimSpace(raw)
+			if member == "" || seen[member] {
+				return selectorPlan{}, false
+			}
+			seen[member] = true
+			if id := outboundTagToRouteID[member]; id != "" {
+				if seenRoutes[id] {
+					return selectorPlan{}, false
+				}
+				seenRoutes[id] = true
+			}
+			child, ok := planSelector(member)
+			if !ok {
+				return selectorPlan{}, false
+			}
+			if member == selected {
+				plan.target = child.target
+			}
+			if _, isGroup := groupsByTag[member]; isGroup && child.hasRoute {
+				nested = true
+			}
+			plan.hasRoute = plan.hasRoute || child.hasRoute
+			unavailable = unavailable || child.target == ""
+			anyEnabled = anyEnabled || child.target != ""
+		}
+		if !seen[selected] {
+			return selectorPlan{}, false
+		}
+		if strings.EqualFold(strings.TrimSpace(grp.Type), "urltest") {
+			if anyEnabled {
+				plan.target = tag
+			}
+		} else if plan.target != "" && !plan.hasRoute {
+			plan.target = tag // preserve the proxy pool, including auto selection
+		}
+		if routeSelectors[tag] && (nested || unavailable) {
+			if plan.target == "" {
+				return selectorPlan{}, false
+			}
+			fixedSelectors[tag] = plan.target
+		}
+		plans[tag] = plan
+		return plan, true
+	}
+	for _, grp := range rawGroups {
+		if routeSelectors[grp.Tag] {
+			if _, ok := planSelector(grp.Tag); !ok {
+				return policySyncResult{}, fmt.Errorf("policy route selector %q has an invalid member or default", grp.Tag)
+			}
+		}
 	}
 	type resolvedGroupTarget struct {
 		nonProxyRouteID string
@@ -798,7 +1000,9 @@ func applyPolicySubscription(
 			}
 			return out, cyc
 		}
-		if rID, ok := outboundTagToRouteID[tag]; ok {
+		// Nested node pools use the declared default of a mixed group,
+		// independent of whether that group's own route was built first.
+		if rID, ok := outboundTagToRouteID[tag]; ok && !routeSelectors[tag] {
 			return resolvedGroupTarget{nonProxyRouteID: rID}, false
 		}
 		if skippedWGTags[tag] {
@@ -951,6 +1155,46 @@ func applyPolicySubscription(
 			return routeID, false, true
 		}
 		if grp, isGrp := groupsByTag[tag]; isGrp {
+			if routeSelectors[tag] {
+				if visiting[tag] {
+					return "", true, false
+				}
+				visiting[tag] = true
+				defer delete(visiting, tag)
+				if target := fixedSelectors[tag]; target != "" {
+					id, cyc, ok := ensureRouteForTag(target, visiting)
+					if !ok || cyc {
+						return "", cyc, false
+					}
+					recordPolicySkip("group", "SELECTOR_DEFAULT_ONLY", fmt.Sprintf("Selector %q uses its declared default %q because a member is nested or disabled", tag, target))
+					outboundTagToRouteID[tag] = id
+					return id, false, true
+				}
+				selected := strings.TrimSpace(grp.Default)
+				members := make([]string, 0, len(grp.Outbounds))
+				seen := make(map[string]bool, len(grp.Outbounds))
+				for _, raw := range grp.Outbounds {
+					member := strings.TrimSpace(raw)
+					id, cyc, ok := ensureRouteForTag(member, visiting)
+					if !ok || cyc || seen[id] || routeKindByID[id] == "selector" || routeKindByID[id] == "block" {
+						return "", cyc, false
+					}
+					seen[id] = true
+					if member == selected {
+						members = append([]string{id}, members...)
+					} else {
+						members = append(members, id)
+					}
+				}
+				id := policyObjectID(configured.ID, "rt", tag, usedIDs)
+				syncedRoutes = append(syncedRoutes, model.Route{
+					ID: id, Enabled: true, Name: tag, Kind: "selector", Members: members,
+					SourceSubscription: configured.ID,
+				})
+				routeKindByID[id] = "selector"
+				outboundTagToRouteID[tag] = id
+				return id, false, true
+			}
 			res, cyc := resolveTag(grp.Tag, visiting)
 			if len(res.nodeIDs) == 0 {
 				if res.nonProxyRouteID != "" {
@@ -1014,7 +1258,9 @@ func applyPolicySubscription(
 	}
 
 	for _, grp := range rawGroups {
-		_, _, _ = ensureRouteForTag(grp.Tag, map[string]bool{})
+		if _, _, ok := ensureRouteForTag(grp.Tag, map[string]bool{}); routeSelectors[grp.Tag] && !ok {
+			return policySyncResult{}, fmt.Errorf("policy route selector %q has an invalid member or default", grp.Tag)
+		}
 	}
 	for _, entry := range concreteEntries {
 		if entry.tag != "" && entry.detour != "" {
@@ -1243,7 +1489,6 @@ func applyPolicySubscription(
 	// 5. Parse dns.servers & dns.rules -> DNSProfiles and per-rule DNS matcher.
 	var syncedDNSProfiles []model.DNSProfile
 	dnsProfileByServerTag := map[string]string{}
-	dnsProfileByDetourRoute := map[string]string{}
 	directDNSProfileID := ""
 
 	if doc.DNS != nil {
@@ -1252,17 +1497,22 @@ func applyPolicySubscription(
 			if !ok {
 				continue
 			}
+			profile.QueryRoute = directRouteID
+			if detourTag != "" {
+				routeID, exists := ensureRouteForOutboundTag(detourTag)
+				if !exists || routeID == "" || routeID == blockRouteID {
+					recordPolicySkip("dns", "UNSUPPORTED_PARAMETER", "Skipped DNS server with unavailable query detour")
+					continue
+				}
+				profile.QueryRoute = routeID
+			}
 			syncedDNSProfiles = append(syncedDNSProfiles, profile)
 			if srv.Tag != "" {
 				dnsProfileByServerTag[strings.TrimSpace(srv.Tag)] = profile.ID
 			}
-			if detourTag == "" || outboundTagToRouteID[detourTag] == directRouteID {
+			if profile.QueryRoute == directRouteID {
 				if directDNSProfileID == "" {
 					directDNSProfileID = profile.ID
-				}
-			} else if rID, exists := ensureRouteForOutboundTag(detourTag); exists {
-				if dnsProfileByDetourRoute[rID] == "" {
-					dnsProfileByDetourRoute[rID] = profile.ID
 				}
 			}
 		}
@@ -1287,15 +1537,12 @@ func applyPolicySubscription(
 	}
 
 	dnsHints := buildPolicyDNSHints(doc.DNS, dnsProfileByServerTag, remoteRuleSetIDByTag, localGeoByTag, rejectedRuleSetTags)
-	chooseFallbackDNSProfile := func(routeID string) string {
-		if routeID == directRouteID && directDNSProfileID != "" {
-			return directDNSProfileID
-		}
-		if byRoute := dnsProfileByDetourRoute[routeID]; byRoute != "" {
-			return byRoute
-		}
+	chooseFallbackDNSProfile := func() string {
 		if finalDNSProfileID != "" {
 			return finalDNSProfileID
+		}
+		if directDNSProfileID != "" {
+			return directDNSProfileID
 		}
 		return existingEnabledDNS
 	}
@@ -1354,7 +1601,7 @@ func applyPolicySubscription(
 			emitPartitionedDraftRule(ipCand)
 			return
 		}
-		fallbackDNS := chooseFallbackDNSProfile(cand.routeID)
+		fallbackDNS := chooseFallbackDNSProfile()
 		if len(cand.domainMatch) > 0 && len(cand.ruleSet) == 0 {
 			var order []string
 			byDNS := map[string][]string{}
@@ -1441,6 +1688,7 @@ func applyPolicySubscription(
 		routeNameByID[r.ID] = firstNonEmptyText(r.Name, r.ID)
 	}
 
+	missingRuleTarget := false
 	var lowerRouteRule func(rr singBoxRouteRule)
 	lowerRouteRule = func(rr singBoxRouteRule) {
 		action := strings.ToLower(strings.TrimSpace(rr.Action))
@@ -1475,6 +1723,7 @@ func applyPolicySubscription(
 		} else if ob := strings.TrimSpace(rr.Outbound); ob != "" {
 			rID, ok := ensureRouteForOutboundTag(ob)
 			if !ok {
+				missingRuleTarget = true
 				return
 			}
 			targetRouteID = rID
@@ -1695,6 +1944,10 @@ func applyPolicySubscription(
 		}
 	}
 
+	if opts.ExclusivePolicy && missingRuleTarget {
+		return policySyncResult{}, fmt.Errorf("policy needs unavailable subscription nodes or routes")
+	}
+
 	// Coalesce immediately-adjacent pure domain_match or pure ip_match rules
 	// that share identical (routeID, dnsProfileID).
 	isPureDomain := func(r draftPolicyRule) bool {
@@ -1762,7 +2015,9 @@ func applyPolicySubscription(
 	// ordered deterministically by candidate.Subscriptions order, and Default
 	// rule owned by the primary (first enabled) policy subscription.
 	candidate := stripped
-	candidate.Nodes = Replace(stripped.Nodes, configured.ID, mergedNodes)
+	if configured.AppliesNodes() {
+		candidate.Nodes = Replace(stripped.Nodes, configured.ID, mergedNodes)
+	}
 	candidate.WireGuardTunnels = append(append([]model.WireGuardTunnel(nil), stripped.WireGuardTunnels...), syncedWGTunnels...)
 	candidate.RuleSets = append(append([]model.RuleSet(nil), stripped.RuleSets...), syncedRuleSets...)
 	candidate.Routes = append(append([]model.Route(nil), stripped.Routes...), syncedRoutes...)
@@ -1770,7 +2025,7 @@ func applyPolicySubscription(
 
 	primaryPolicySubID := ""
 	for _, sub := range candidate.Subscriptions {
-		if sub.Enabled && sub.Mode == "policy" {
+		if sub.Enabled && sub.AppliesRules() {
 			primaryPolicySubID = sub.ID
 			break
 		}
@@ -1818,6 +2073,19 @@ func applyPolicySubscription(
 	combinedRules = append(combinedRules, unownedOtherPolicyRules...)
 	combinedRules = append(combinedRules, tailRules...)
 	candidate.Rules = combinedRules
+	if opts.AllowDNSHosts {
+		hosts, err := policyDNSHosts(doc.DNS, recordPolicySkip)
+		if err != nil {
+			return policySyncResult{}, err
+		}
+		candidate.Subscriptions = slices.Clone(candidate.Subscriptions)
+		for i, sub := range candidate.Subscriptions {
+			if sub.ID == configured.ID {
+				candidate.Subscriptions[i].DNSHosts = hosts
+				break
+			}
+		}
+	}
 
 	return policySyncResult{
 		Candidate:   candidate,
@@ -1870,6 +2138,107 @@ func removeSubscriptionPolicyObjects(base model.Intent, subscriptionID string) m
 	}
 	out.Rules = rules
 	return out
+}
+
+// A subscription can configure its endpoint but cannot grant access to local
+// services. Only carry over local grants for the same tunnel and peer identities.
+func retainedWireGuardAccess(old, next model.WireGuardTunnel) []model.WireGuardAccess {
+	if !old.Enabled || !next.Enabled || old.SourceSubscription == "" || old.SourceSubscription != next.SourceSubscription ||
+		old.ID != next.ID || old.Name != next.Name || old.PrivateKey == "" || old.PrivateKey != next.PrivateKey ||
+		len(old.Peers) != len(next.Peers) || len(old.Address) == 0 {
+		return nil
+	}
+	before, after := slices.Clone(old.Address), slices.Clone(next.Address)
+	slices.Sort(before)
+	slices.Sort(after)
+	if !slices.Equal(before, after) {
+		return nil
+	}
+
+	// Intersect per peer, then union. Merely checking that an IP is still
+	// allowed by *some* peer would transfer grants when prefixes move.
+	previous, current := wireGuardSourceOwners(old.Peers), wireGuardSourceOwners(next.Peers)
+	if previous == nil || current == nil {
+		return nil
+	}
+	var stable netipx.IPSetBuilder
+	for key, prior := range previous {
+		now, ok := current[key]
+		if !ok || prior.psk != now.psk {
+			return nil
+		}
+		oldSet, err := prior.sources.IPSet()
+		if err != nil {
+			return nil
+		}
+		now.sources.Intersect(oldSet)
+		common, err := now.sources.IPSet()
+		if err != nil {
+			return nil
+		}
+		stable.AddSet(common)
+	}
+	trusted, err := stable.IPSet()
+	if err != nil {
+		return nil
+	}
+	var retained []model.WireGuardAccess
+	for _, grant := range old.Access {
+		if len(grant.SourceIPCIDR) == 0 || slices.ContainsFunc(grant.SourceIPCIDR, func(raw string) bool {
+			source, err := netip.ParsePrefix(raw)
+			return err != nil || source.Addr().Is4In6() || !trusted.ContainsPrefix(source.Masked())
+		}) {
+			continue
+		}
+		grant.SourceIPCIDR = slices.Clone(grant.SourceIPCIDR)
+		retained = append(retained, grant)
+	}
+	return retained
+}
+
+type wireGuardSourceOwner struct {
+	psk     string
+	sources netipx.IPSetBuilder
+}
+
+// Apply broad prefixes before narrower ones, as WireGuard authenticates
+// source addresses against the peer with the longest matching AllowedIP.
+func wireGuardSourceOwners(peers []model.WireGuardPeer) map[string]*wireGuardSourceOwner {
+	if len(peers) == 0 || len(peers) > 32 {
+		return nil
+	}
+	owners := make(map[string]*wireGuardSourceOwner, len(peers))
+	routes := make(map[netip.Prefix]string)
+	var prefixes []netip.Prefix
+	for _, peer := range peers {
+		if peer.PublicKey == "" || owners[peer.PublicKey] != nil {
+			return nil
+		}
+		owners[peer.PublicKey] = &wireGuardSourceOwner{psk: peer.PreSharedKey}
+		for _, raw := range peer.AllowedIPs {
+			p, err := netip.ParsePrefix(raw)
+			if err != nil || p.Addr().Is4In6() {
+				return nil
+			}
+			p = p.Masked()
+			if key, seen := routes[p]; seen && key != peer.PublicKey {
+				return nil
+			}
+			routes[p] = peer.PublicKey
+			prefixes = append(prefixes, p)
+		}
+	}
+	slices.SortFunc(prefixes, func(a, b netip.Prefix) int { return a.Bits() - b.Bits() })
+	for _, prefix := range prefixes {
+		for key, owner := range owners {
+			if key == routes[prefix] {
+				owner.sources.AddPrefix(prefix)
+			} else {
+				owner.sources.RemovePrefix(prefix)
+			}
+		}
+	}
+	return owners
 }
 
 func convertSingBoxWireGuard(
@@ -2098,7 +2467,7 @@ func buildPolicyDNSHints(
 	var out []policyDNSHintRule
 	var addRule func(r singBoxDNSRule)
 	addRule = func(r singBoxDNSRule) {
-		if r.Invert || r.UnsupportedMatch {
+		if r.Invert || r.UnsupportedMatch || r.IPAcceptAny {
 			return
 		}
 		action := strings.ToLower(strings.TrimSpace(r.Action))

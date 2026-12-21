@@ -19,6 +19,13 @@ func compileICMPRules(intent model.Intent, directID string) []any {
 		switch routes[routeID].Kind {
 		case "block":
 			return "reject", ""
+		case "selector":
+			for _, id := range routes[routeID].Members {
+				if routes[id].Kind == "single" {
+					return "route", routeTag(directID)
+				}
+			}
+			return "route", routeTag(routeID)
 		case "wireguard":
 			return "route", routeTag(routeID)
 		default:

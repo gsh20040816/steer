@@ -157,7 +157,15 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 		}
 		validateNode(node, err, warn)
 	}
+	routes := make(map[string]Route, len(intent.Routes))
+	for _, route := range intent.Routes {
+		routes[route.ID] = route
+	}
 	for _, subscription := range intent.Subscriptions {
+		validateDNSHosts(subscription, err)
+		if subscription.AutoApplyRules != nil && *subscription.AutoApplyRules && subscription.Mode != "policy" {
+			err("INVALID_SUBSCRIPTION_MODE", "subscription", subscription.ID, "auto_apply_rules", "applying rules requires policy mode")
+		}
 		if subscription.Mode != "" && !oneOf(subscription.Mode, "nodes", "policy") {
 			err("INVALID_SUBSCRIPTION_MODE", "subscription", subscription.ID, "mode", "subscription mode must be nodes or policy")
 		}
@@ -165,19 +173,26 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 			continue
 		}
 		validateSubscription(subscription, err)
-	}
-	routes := make(map[string]Route, len(intent.Routes))
-	for _, route := range intent.Routes {
-		routes[route.ID] = route
+		if subscription.DownloadRoute != "" {
+			r, ok := routes[subscription.DownloadRoute]
+			if !ok || !r.Enabled || !oneOf(r.Kind, "direct", "single", "wireguard") {
+				err("INVALID_DOWNLOAD_ROUTE", "subscription", subscription.ID, "download_route", "请选择已启用的直连、代理或 WireGuard 下载出口")
+			}
+		}
 	}
 	directRouteCount := 0
 	for _, route := range intent.Routes {
 		if !route.Enabled {
 			continue
 		}
-		if !oneOf(route.Kind, "direct", "block", "single", "wireguard") {
-			err("UNSUPPORTED_ROUTE_KIND", "route", route.ID, "kind", "route kind must be direct, block, single or wireguard")
+		if !oneOf(route.Kind, "direct", "block", "single", "wireguard", "selector") {
+			err("UNSUPPORTED_ROUTE_KIND", "route", route.ID, "kind", "route kind must be direct, block, single, wireguard or selector")
 			continue
+		}
+		if route.Kind == "selector" {
+			validateSelectorMembers(route, routes, err)
+		} else if len(route.Members) != 0 {
+			err("UNEXPECTED_ROUTE_MEMBERS", "route", route.ID, "members", "only selector routes accept members")
 		}
 		if route.Kind == "direct" {
 			directRouteCount++
@@ -286,7 +301,19 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 			continue
 		}
 		validateDNSProfile(profile, err, warn)
+		if profile.QueryRoute != "" {
+			route, exists := routes[profile.QueryRoute]
+			switch {
+			case !exists:
+				err("DANGLING_ROUTE", "dns_profile", profile.ID, "query_route", "DNS query route does not exist")
+			case !route.Enabled:
+				err("DISABLED_ROUTE", "dns_profile", profile.ID, "query_route", "DNS query route is disabled")
+			case !oneOf(route.Kind, "direct", "single", "wireguard", "selector"):
+				err("INVALID_DNS_ROUTE", "dns_profile", profile.ID, "query_route", "DNS query route cannot block traffic")
+			}
+		}
 	}
+	validateDNSGroups(intent, dnsProfiles, routes, err)
 	localProxies := make(map[string]LocalProxy, len(intent.LocalProxies))
 	listeners := append([]Listener{}, options.ReservedListeners...)
 	for _, proxy := range intent.LocalProxies {
@@ -374,6 +401,31 @@ func validateProbeURL(raw, objectID, option string, err issueFn) {
 	parsed, parseErr := url.Parse(raw)
 	if parseErr != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		err("INVALID_PROBE_URL", "steer", objectID, option, "probe must be an HTTPS URL without credentials or fragment: "+raw)
+	}
+}
+
+func validateSelectorMembers(route Route, routes map[string]Route, err issueFn) {
+	if len(route.Members) < 2 {
+		err("INVALID_SELECTOR_MEMBERS", "route", route.ID, "members", "selector requires at least two routes")
+	}
+	seen := make(map[string]bool, len(route.Members))
+	for _, id := range route.Members {
+		member, exists := routes[id]
+		switch {
+		case seen[id]:
+			err("DUPLICATE_SELECTOR_MEMBER", "route", route.ID, "members", "duplicate selector member: "+id)
+		case !exists:
+			err("DANGLING_ROUTE", "route", route.ID, "members", "referenced selector member does not exist: "+id)
+		case !member.Enabled:
+			err("DISABLED_ROUTE", "route", route.ID, "members", "referenced selector member is disabled: "+id)
+		case !oneOf(member.Kind, "direct", "wireguard", "single"):
+			err("INVALID_SELECTOR_MEMBER_KIND", "route", route.ID, "members", "selector members must be direct, WireGuard or proxy routes: "+id)
+		case len(member.UDPNodePool()) > 0:
+			// A selector switches a single outbound tag for all networks. A
+			// separate UDP tag would be silently ignored when selected.
+			err("UNSUPPORTED_SELECTOR_UDP_OVERRIDE", "route", route.ID, "members", "selector member uses a separate UDP route: "+id)
+		}
+		seen[id] = true
 	}
 }
 

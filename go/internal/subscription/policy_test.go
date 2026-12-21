@@ -234,10 +234,19 @@ func TestPolicySubscriptionSyncMacOSWithWireGuardAndCoalescing(t *testing.T) {
 		t.Fatalf("manual rule must stay ahead of policy rules, got %s", attached.Rules[0].ID)
 	}
 	// First synced rule (bovmelo.top domains) must match dns-campus (202.120.190.208) via suffix matching!
-	var campusDNSID string
+	var campusDNSID, remoteDNSID string
 	for _, d := range attached.DNSProfiles {
 		if d.Server == "202.120.190.208" {
 			campusDNSID = d.ID
+			if d.QueryRoute != "direct" {
+				t.Fatalf("campus DNS did not preserve its direct query detour: %#v", d)
+			}
+		}
+		if d.Server == "1.1.1.1" {
+			remoteDNSID = d.ID
+			if d.QueryRoute != proxyRoute.ID {
+				t.Fatalf("remote DNS did not preserve its Proxy query detour: %#v", d)
+			}
 		}
 	}
 	if campusDNSID == "" || attached.Rules[1].DNSProfile != campusDNSID || len(attached.Rules[1].DomainMatch) != 3 {
@@ -245,7 +254,7 @@ func TestPolicySubscriptionSyncMacOSWithWireGuardAndCoalescing(t *testing.T) {
 	}
 	// Default rule must point to Proxy route.
 	lastRule := attached.Rules[len(attached.Rules)-1]
-	if !lastRule.Default || lastRule.Route != proxyRoute.ID {
+	if !lastRule.Default || lastRule.Route != proxyRoute.ID || lastRule.DNSProfile != remoteDNSID {
 		t.Fatalf("expected Default rule to target Proxy route %q, got %#v", proxyRoute.ID, lastRule)
 	}
 
@@ -292,6 +301,38 @@ func TestPolicySubscriptionSyncMacOSWithWireGuardAndCoalescing(t *testing.T) {
 	}
 	if val := model.Validate(reattached); !val.OK {
 		t.Fatalf("pruned configuration failed validation: %#v", val.Errors)
+	}
+}
+
+func TestPolicyDNSFallbackDoesNotFollowBusinessWireGuard(t *testing.T) {
+	base := basePolicyTestIntent("https://sub.example/policy.json")
+	raw := strings.Replace(samplePolicyConfigJSON(),
+		`{"ip_cidr": ["10.8.0.0/24"], "outbound": "wg-101"}`,
+		`{"domain": ["dashboard.example.test"], "outbound": "wg-101"},
+      {"ip_cidr": ["10.8.0.0/24"], "outbound": "wg-101"}`, 1)
+	result, err := applyPolicySubscription(base, base.Subscriptions[0], raw, nil, UpdateOptions{AllowWireGuard: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dashboard model.Rule
+	for _, rule := range result.Candidate.Rules {
+		if len(rule.DomainMatch) == 1 && rule.DomainMatch[0] == "full:dashboard.example.test" {
+			dashboard = rule
+			break
+		}
+	}
+	if dashboard.ID == "" {
+		t.Fatal("dashboard rule was not imported")
+	}
+	var profile model.DNSProfile
+	for _, item := range result.Candidate.DNSProfiles {
+		if item.ID == dashboard.DNSProfile {
+			profile = item
+			break
+		}
+	}
+	if profile.Server != "1.1.1.1" || profile.QueryRoute == dashboard.Route {
+		t.Fatalf("business WireGuard route leaked into DNS fallback: rule=%#v profile=%#v", dashboard, profile)
 	}
 }
 
@@ -1263,5 +1304,127 @@ func TestPolicySubscriptionFifthPassInvariants(t *testing.T) {
 	}
 	if !foundKeywordRule || !foundRegexRule {
 		t.Fatalf("missing keyword (%v) or regex (%v) rules with DNS hints: %#v", foundKeywordRule, foundRegexRule, persisted.Rules)
+	}
+}
+
+func TestExclusivePolicyHandoffKeepsNodesAndLastWorkingRules(t *testing.T) {
+	var next string
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/a" {
+			_, _ = w.Write([]byte(samplePolicyConfigJSON()))
+			return
+		}
+		_, _ = w.Write([]byte(next))
+	}))
+	defer srv.Close()
+	root := t.TempDir()
+	store := NodeStore{Directory: NodeDirectory(root)}
+	cfg := basePolicyTestIntent(srv.URL + "/a")
+	yes, no := true, false
+	cfg.Subscriptions = append(cfg.Subscriptions, model.Subscription{ID: "b", Enabled: true, URL: srv.URL + "/b", Mode: "policy", AutoApplyRules: &no})
+	opts := UpdateOptions{ExclusivePolicy: true, AllowWireGuard: true, AllowDNSHosts: true, AvailableGeo: map[string]bool{"geosite:cn": true}, SaveConfig: func(v model.Intent) error { cfg = v; return nil }}
+	update := func(id string) error {
+		attached, err := Attach(cfg, store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = UpdateWithOptions(context.Background(), srv.Client(), attached, store, root, id, model.Validate, opts)
+		return err
+	}
+	if err := update("submelo"); err != nil {
+		t.Fatal(err)
+	}
+	if hits != 1 || cfg.Rules[len(cfg.Rules)-1].SourceSubscription != "submelo" || len(cfg.WireGuardTunnels) == 0 {
+		t.Fatal("expected one full import")
+	}
+	next = `{"outbounds":[{"type":"socks","tag":"P","server":"b.example.com","server_port":1080}],"route":{"final":"P","rules":[{"domain_suffix":["b.example.org"],"outbound":"P"}]}}`
+	if err := update("b"); err != nil {
+		t.Fatal(err)
+	}
+	both, err := Attach(cfg, store)
+	if err != nil || len(SubscriptionNodes(both, "submelo")) != 2 || len(SubscriptionNodes(both, "b")) != 1 {
+		t.Fatal("expected both inventories")
+	}
+	if cfg.Rules[len(cfg.Rules)-1].SourceSubscription != "submelo" {
+		t.Fatal("nodes-only changed owner")
+	}
+	cfg.Subscriptions[1].AutoApplyRules = &yes
+	if err := update("b"); err == nil || hits != 2 {
+		t.Fatal("must reject multiple owners before fetching")
+	}
+	cfg.Subscriptions[0].AutoApplyRules = &no
+	cfg.Subscriptions[1].AutoApplyNodes = &no
+	valid := next
+	next = strings.Replace(valid, "b.example.com", "unknown.example.net", 1)
+	if err := update("b"); err == nil || !strings.Contains(err.Error(), "节点") {
+		t.Fatalf("unavailable dependency: %v", err)
+	}
+	next = `{"outbounds":[{"type":"direct","tag":"direct"}]}`
+	if err := update("b"); err == nil {
+		t.Fatal("accepted nodes-only document as a replacement")
+	}
+	if cfg.Rules[len(cfg.Rules)-1].SourceSubscription != "submelo" || len(cfg.WireGuardTunnels) == 0 {
+		t.Fatal("failed handoff changed old policy")
+	}
+	next = valid
+	if err := update("b"); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.WireGuardTunnels) != 0 || len(cfg.Subscriptions[0].DNSHosts) != 0 || len(cfg.RuleSets) != 0 {
+		t.Fatal("old policy leaked")
+	}
+	if cfg.Rules[0].ID != "manual_rule" || cfg.Rules[len(cfg.Rules)-1].SourceSubscription != "b" {
+		t.Fatal("wrong manual or default rule")
+	}
+	for _, r := range cfg.Rules {
+		if r.SourceSubscription == "submelo" {
+			t.Fatal("stale rule")
+		}
+	}
+	after, err := Attach(cfg, store)
+	if err != nil || len(after.Nodes) != len(both.Nodes) {
+		t.Fatal("lost node inventory")
+	}
+	for i, n := range both.Nodes {
+		if after.Nodes[i].ID != n.ID || Fingerprint(after.Nodes[i]) != Fingerprint(n) {
+			t.Fatal("rules-only changed nodes")
+		}
+	}
+	cfg.Subscriptions[1].AutoApplyRules = &no
+	before := hits
+	if err := update("b"); err == nil || hits != before {
+		t.Fatal("paused subscription downloaded data")
+	}
+}
+
+func TestRulesOnlyCanReuseAnotherFeedByFingerprint(t *testing.T) {
+	doc := `{"outbounds":[{"type":"socks","tag":"P","server":"node.example.com","server_port":1080}],"route":{"final":"P","rules":[{"domain_suffix":["b.example.org"],"outbound":"P"}]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(doc)) }))
+	defer srv.Close()
+	root := t.TempDir()
+	store := NodeStore{Directory: NodeDirectory(root)}
+	cfg := basePolicyTestIntent(srv.URL)
+	no := false
+	cfg.Subscriptions[0].AutoApplyNodes = &no
+	cfg.Subscriptions[0].UpdateInterval = "6h"
+	cfg.Subscriptions = append(cfg.Subscriptions, model.Subscription{ID: "inventory", Enabled: true, URL: srv.URL, UpdateInterval: "6h"})
+	opts := UpdateOptions{ExclusivePolicy: true, SaveConfig: func(v model.Intent) error { cfg = v; return nil }}
+	if _, err := UpdateWithOptions(context.Background(), srv.Client(), cfg, store, root, "", model.Validate, opts); err != nil {
+		t.Fatal(err)
+	}
+	full, err := Attach(cfg, store)
+	if err != nil || len(full.Nodes) != 1 || full.Nodes[0].SourceSubscription != "inventory" {
+		t.Fatal("expected a single node from the nodes-only feed")
+	}
+	found := false
+	for _, r := range full.Routes {
+		if r.SourceSubscription == "submelo" && len(r.PrimaryNodes()) == 1 && r.PrimaryNodes()[0] == full.Nodes[0].ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no rule route bound to inventory node")
 	}
 }

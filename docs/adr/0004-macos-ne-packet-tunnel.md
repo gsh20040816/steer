@@ -2,7 +2,7 @@
 
 ## 状态
 
-已采纳（取代 [ADR 0002](0002-macos-launchd-tun.md)）。
+系统扩展和分发方式已由 [Homebrew 发布方案](../../macos/DISTRIBUTION.md) 更新。以下为历史决策（取代 [ADR 0002](0002-macos-launchd-tun.md)）。
 
 ## 背景
 

@@ -226,9 +226,17 @@ func (m *neInterfaceMonitor) Update(name string, index int, nm adapter.NetworkMa
 		next = resolveControlInterface(name, index)
 	}
 
+	m.publish(next)
+}
+
+// Keep the monitor's snapshots immutable. DHCP renewals and moving between
+// Wi-Fi networks can replace addresses without changing the interface ID.
+func (m *neInterfaceMonitor) publish(next *control.Interface) {
 	m.mu.Lock()
 	prev := m.defaultIface
-	changed := (prev == nil) != (next == nil) || (prev != nil && next != nil && (prev.Index != next.Index || prev.Name != next.Name))
+	changed := (prev == nil) != (next == nil) || (prev != nil && next != nil &&
+		(prev.Index != next.Index || prev.Name != next.Name || prev.MTU != next.MTU ||
+			!slices.Equal(prev.Addresses, next.Addresses)))
 	m.defaultIface = next
 	var cbs []tun.DefaultInterfaceUpdateCallback
 	if changed {
@@ -243,7 +251,7 @@ func (m *neInterfaceMonitor) Update(name string, index int, nm adapter.NetworkMa
 
 func resolveControlInterface(name string, index int) *control.Interface {
 	iface, err := net.InterfaceByIndex(index)
-	if err != nil && name != "" {
+	if (err != nil || iface == nil || iface.Name != name) && name != "" {
 		iface, err = net.InterfaceByName(name)
 	}
 	if err != nil || iface == nil {
@@ -260,6 +268,13 @@ func resolveControlInterface(name string, index int) *control.Interface {
 			}
 		}
 	}
+	// A reordered address list alone must not tear down healthy connections.
+	slices.SortFunc(prefixes, func(a, b netip.Prefix) int {
+		if c := a.Addr().Compare(b.Addr()); c != 0 {
+			return c
+		}
+		return a.Bits() - b.Bits()
+	})
 	return &control.Interface{
 		Index:     iface.Index,
 		MTU:       iface.MTU,
@@ -317,4 +332,8 @@ func detectPrimaryPhysicalInterface() *control.Interface {
 		}
 	}
 	return fallback
+}
+
+func exchangeGeoDirectories(a, b string) error {
+	return unix.RenamexNp(a, b, unix.RENAME_SWAP)
 }

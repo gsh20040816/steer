@@ -19,19 +19,20 @@ type Intent struct {
 }
 
 type Main struct {
-	ID                 string   `json:"id"`
-	SchemaVersion      int      `json:"schema_version"`
-	Enabled            bool     `json:"enabled"`
-	LogLevel           string   `json:"log_level"`
-	ProbeDirectURL     string   `json:"probe_direct"`
-	ProbeProxyURL      string   `json:"probe_proxy"`
-	SpeedtestProxyURL  string   `json:"speedtest_proxy"`
-	DNSCacheCapacity   int      `json:"dns_cache_capacity,omitempty"`
-	DNSCachePersist    bool     `json:"dns_cache_persist,omitempty"`
-	DNSOptimisticCache bool     `json:"dns_optimistic_cache,omitempty"`
-	DefaultInterface   string   `json:"default_interface,omitempty"`
-	InfraDomains       []string `json:"infra_domains,omitempty"`
-	Bypass             Bypass   `json:"bypass,omitempty"`
+	DNSGroups          []DNSGroup `json:"dns_groups,omitempty"`
+	ID                 string     `json:"id"`
+	SchemaVersion      int        `json:"schema_version"`
+	Enabled            bool       `json:"enabled"`
+	LogLevel           string     `json:"log_level"`
+	ProbeDirectURL     string     `json:"probe_direct"`
+	ProbeProxyURL      string     `json:"probe_proxy"`
+	SpeedtestProxyURL  string     `json:"speedtest_proxy"`
+	DNSCacheCapacity   int        `json:"dns_cache_capacity,omitempty"`
+	DNSCachePersist    bool       `json:"dns_cache_persist,omitempty"`
+	DNSOptimisticCache bool       `json:"dns_optimistic_cache,omitempty"`
+	DefaultInterface   string     `json:"default_interface,omitempty"`
+	InfraDomains       []string   `json:"infra_domains,omitempty"`
+	Bypass             Bypass     `json:"bypass,omitempty"`
 }
 
 // Bypass configures kernel-level L3/interface static bypass primitives
@@ -144,7 +145,44 @@ type Subscription struct {
 	Name           string `json:"name,omitempty"`
 	URL            string `json:"url"`
 	Mode           string `json:"mode,omitempty"`
+	DownloadRoute  string `json:"download_route,omitempty"` // Empty means automatic. A route ID pins downloads only.
 	UpdateInterval string `json:"update_interval,omitempty"`
+
+	// Omitted flags preserve legacy nodes-only and full-policy subscriptions.
+	// Mode retains policy ownership even while rule updates are paused.
+	AutoApplyNodes *bool `json:"auto_apply_nodes,omitempty"`
+	AutoApplyRules *bool `json:"auto_apply_rules,omitempty"`
+
+	// DNSHosts are exact static records owned by this policy subscription.
+	// Keep them with the owner so subscription deletion and ordering are atomic.
+	DNSHosts map[string][]string `json:"dns_hosts,omitempty"`
+}
+
+func (s Subscription) AppliesNodes() bool {
+	return s.AutoApplyNodes == nil || *s.AutoApplyNodes
+}
+
+func (s Subscription) AppliesRules() bool {
+	return s.Mode == "policy" && (s.AutoApplyRules == nil || *s.AutoApplyRules)
+}
+
+func (s Subscription) SyncEnabled() bool {
+	return s.Enabled && (s.AppliesNodes() || s.AppliesRules())
+}
+
+// HasSingleRuleSource allows local-only rules and reserves the selection even
+// when its subscription is disabled, so re-enabling it cannot create a conflict.
+func (v Intent) HasSingleRuleSource() bool {
+	found := false
+	for _, s := range v.Subscriptions {
+		if s.AppliesRules() {
+			if found {
+				return false
+			}
+			found = true
+		}
+	}
+	return true
 }
 
 type RuleSet struct {
@@ -159,11 +197,14 @@ type RuleSet struct {
 }
 
 type Route struct {
-	ID                 string   `json:"id"`
-	Enabled            bool     `json:"enabled"`
-	Name               string   `json:"name,omitempty"`
-	Kind               string   `json:"kind"`
-	Tunnel             string   `json:"tunnel,omitempty"`
+	ID      string `json:"id"`
+	Enabled bool   `json:"enabled"`
+	Name    string `json:"name,omitempty"`
+	Kind    string `json:"kind"`
+	Tunnel  string `json:"tunnel,omitempty"`
+	// Members lists direct, WireGuard or proxy route IDs in selector order. The
+	// first member is the default until the user chooses another at runtime.
+	Members            []string `json:"members,omitempty"`
 	Node               string   `json:"node,omitempty"`
 	Nodes              []string `json:"nodes,omitempty"`
 	UDPNode            string   `json:"udp_node,omitempty"`
@@ -198,12 +239,15 @@ func (r Route) UDPNodePool() []string {
 }
 
 type DNSProfile struct {
-	ID                 string `json:"id"`
-	Enabled            bool   `json:"enabled"`
-	Name               string `json:"name,omitempty"`
-	Protocol           string `json:"protocol"`
-	Server             string `json:"server"`
-	ServerPort         int    `json:"server_port"`
+	ID         string `json:"id"`
+	Enabled    bool   `json:"enabled"`
+	Name       string `json:"name,omitempty"`
+	Protocol   string `json:"protocol"`
+	Server     string `json:"server"`
+	ServerPort int    `json:"server_port"`
+	// QueryRoute is the DNS server's own transport route. Empty means the
+	// enabled Direct route; it never implicitly follows a business rule.
+	QueryRoute         string `json:"query_route,omitempty"`
 	DomainStrategy     string `json:"domain_strategy,omitempty"`
 	TLSServerName      string `json:"tls_server_name,omitempty"`
 	Path               string `json:"path,omitempty"`

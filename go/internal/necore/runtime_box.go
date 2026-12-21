@@ -46,7 +46,7 @@ func newBoxBaseContext(workingDir string, platform adapter.PlatformInterface) co
 		include.InboundRegistry(),
 		include.OutboundRegistry(),
 		include.EndpointRegistry(),
-		include.DNSTransportRegistry(),
+		neDNSRegistry(),
 		include.ServiceRegistry(),
 		include.CertificateProviderRegistry(),
 	)
@@ -86,8 +86,13 @@ func CheckSingBoxConfig(raw []byte, workingDir string) error {
 }
 
 type boxEngine struct {
-	box    *box.Box
-	cancel context.CancelFunc
+	runContext context.Context
+	dnsRouter  adapter.DNSRouter
+	// Immutable bytes accepted by this instance, including final WG and API addresses.
+	configInput  []byte
+	initialExits *startupSelectionCache
+	box          *box.Box
+	cancel       context.CancelFunc
 }
 
 func (e *boxEngine) Close() {
@@ -105,6 +110,10 @@ func (e *boxEngine) Close() {
 }
 
 func startSingBoxEngine(raw []byte, workingDir string, platform adapter.PlatformInterface, logWriter *logBuffer) (*boxEngine, error) {
+	return startSingBoxWithExits(raw, workingDir, platform, logWriter, nil)
+}
+
+func startSingBoxWithExits(raw []byte, workingDir string, platform adapter.PlatformInterface, logWriter *logBuffer, initialExits map[string]string) (*boxEngine, error) {
 	baseCtx := newBoxBaseContext(workingDir, platform)
 	opts, err := parseSingBoxOptions(baseCtx, raw)
 	if err != nil {
@@ -123,12 +132,13 @@ func startSingBoxEngine(raw []byte, workingDir string, platform adapter.Platform
 		cancel()
 		return nil, fmt.Errorf("create sing-box instance: %w", err)
 	}
-	if err := instance.Start(); err != nil {
+	overlay, err := startWithExits(ctx, instance, initialExits)
+	if err != nil {
 		_ = instance.Close()
 		cancel()
 		return nil, fmt.Errorf("start sing-box instance: %w", err)
 	}
-	return &boxEngine{box: instance, cancel: cancel}, nil
+	return &boxEngine{box: instance, cancel: cancel, configInput: raw, initialExits: overlay, runContext: ctx, dnsRouter: service.FromContext[adapter.DNSRouter](ctx)}, nil
 }
 
 func allocateLoopbackPort() (int, error) {

@@ -27,3 +27,7 @@ func (NEPlatformInterface) UsePlatformInterface() bool             { return true
 func (NEPlatformInterface) OpenInterface(_ *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
 	return nil, fmt.Errorf("NEPlatformInterface is only supported on darwin")
 }
+
+func exchangeGeoDirectories(a, b string) error {
+	return fmt.Errorf("atomic Geo directory exchange requires macOS")
+}

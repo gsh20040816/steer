@@ -192,6 +192,7 @@ func EncodeUCI(value model.Intent) ([]byte, error) {
 		optStr("protocol", d.Protocol)
 		optStr("server", d.Server)
 		optInt("server_port", d.ServerPort, false)
+		optStr("query_route", d.QueryRoute)
 		optStr("domain_strategy", d.DomainStrategy)
 		optStr("tls_server_name", d.TLSServerName)
 		optStr("path", d.Path)

@@ -11,20 +11,37 @@
 		51D09E4B82A964C51801537B /* SteerConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 783143203E3E9BE8C9881A3B /* SteerConstants.swift */; };
 		858D70C898035CCC42612542 /* SteerNECoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCC4624539F945A3072DF27D /* SteerNECoreBridge.swift */; };
 		02CBC7513C6B8D3C5C5C4A73 /* SteerNECoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCC4624539F945A3072DF27D /* SteerNECoreBridge.swift */; };
+		1F04C957D6F2406F21AB3D46 /* TunnelSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B98C2FEECB29B2CD3012D761 /* TunnelSnapshot.swift */; };
+		99E7FDCE43993A2D10689286 /* TunnelSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B98C2FEECB29B2CD3012D761 /* TunnelSnapshot.swift */; };
 		37C975D1FECF297F0E7E98D6 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DDDEE2E15DA039F432E04EB /* AppState.swift */; };
 		400C7603D01A80CCD10C776B /* ConfigurationFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ACCE0F2A09B9260EACAB788 /* ConfigurationFormView.swift */; };
+		CE85C870F3DBF30B1630A7ED /* ConfigurationInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF59EE00E283ABF2FE373338 /* ConfigurationInspector.swift */; };
+		366CE12832A091D09CE0BBDF /* ConnectionOwners.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0993DC670D44292D89C263D /* ConnectionOwners.swift */; };
 		F173AF1AE3026CA4F6ACD0E9 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4375B5AC7C702CD3EC097B1 /* ContentView.swift */; };
+		6E50B17888ACC7AFEFC83442 /* DNSFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = E16D0F069F950901494BC4AD /* DNSFlow.swift */; };
+		1CD02994F98A803CF132FF85 /* DatabaseUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D5BD3F404A6CAD5137280D /* DatabaseUpdates.swift */; };
+		38B6783CF873E2BB8F59572E /* DomainDiagnosis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64309AE90820DE6F0906B1F7 /* DomainDiagnosis.swift */; };
 		0EE52B05703A12258D4C8A97 /* DraftEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27D031CC94A3EECB405023FE /* DraftEditors.swift */; };
 		6D672F5DFF42B3D42626764F /* GeneratedUISpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BEBDA4CC708E09B32AD123 /* GeneratedUISpec.swift */; };
+		D7DCC8BF7B0379FB99BE6498 /* HomebrewUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B39A633E54940EC92E57CE1 /* HomebrewUpdates.swift */; };
+		500818DC6108E108B99DC672 /* IPRegions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 276159ED971D13A46CEBD4B4 /* IPRegions.swift */; };
 		490C010A24FB305B14DCA49C /* NEBackendClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1123EA8DC6DA4445F9C75C65 /* NEBackendClient.swift */; };
+		7EB949055E3A711C93D4E5D0 /* NextExit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10B3D7998012FC8CE5B71DE /* NextExit.swift */; };
+		4F24ADF2A9C4FCFB7D7FE74F /* NodeRegions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFFE4D025D88E0F09D24934 /* NodeRegions.swift */; };
+		2CFE7C0D3E28BB2941ED3391 /* RoutingFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F571E3F55F2C3ED8874F1B1A /* RoutingFlowView.swift */; };
 		9B55F970876A4D92D8C60865 /* SteerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEFD27544C50E64AD6FAE62D /* SteerApp.swift */; };
 		3D416094511EC8C24762F3BC /* TelemetryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 706F170BD19FCF96483A7C14 /* TelemetryViews.swift */; };
+		9421FBF19805316F628482AE /* TunnelActivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 014DF06460E7A6682FFB5A34 /* TunnelActivation.swift */; };
+		03E3E3D70E545E276C8A33F2 /* TunnelClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAC79BB4707F0A0759208CA /* TunnelClient.swift */; };
 		23CD70454C43FF5A38124543 /* UISpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E4212CFB88F7392C3041F8B /* UISpec.swift */; };
 		288F395EA91143C33260C32B /* WireGuardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF33ACEB5121D64C88C09478 /* WireGuardView.swift */; };
 		8974EF609ED4D4B03DE5B6F6 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7F7FA8CDAE3303A9C995B7C /* PacketTunnelProvider.swift */; };
+		B5CDDF5BADAD022B8103F761 /* TunnelService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BB53A0FC68DE12C63D2226 /* TunnelService.swift */; };
+		4633219F72061F6311277923 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B16078BF95A911B0411B0634 /* main.swift */; };
 		DCA66D86EC07CEEE7726F868 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 41FBEB48BF1C9754251AABA6 /* Assets.xcassets */; };
 		9C6A640073528B3CF384E60F /* uninstall-embedded-payload.sh in Resources */ = {isa = PBXBuildFile; fileRef = 7A9C0DA1F02977B5FE121219 /* uninstall-embedded-payload.sh */; };
-		7118FC2439917506A87CDC28 /* SteerTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		853B876E115A5338D506F307 /* update-steer.command in Resources */ = {isa = PBXBuildFile; fileRef = 10354D0F88989F45A30E7F30 /* update-steer.command */; };
+		7118FC2439917506A87CDC28 /* com.bovmelo.steer.packet-tunnel.systemextension in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = 4CCB8C09B813B4D9D1C3AF48 /* com.bovmelo.steer.packet-tunnel.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		8AE09F0FC2858AE5CF8A8C16 /* libsteerne.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1636D9DE455490A9C920A756 /* libsteerne.a */; };
 		16819A51855F9BA0E3DD50EA /* libsteerne.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1636D9DE455490A9C920A756 /* libsteerne.a */; };
 /* End PBXBuildFile section */
@@ -40,15 +57,15 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		F720E546E4FAC56679559DF6 /* Embed App Extensions */ = {
+		F720E546E4FAC56679559DF6 /* Embed System Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Library/SystemExtensions";
+			dstSubfolderSpec = 16;
 			files = (
-				7118FC2439917506A87CDC28 /* SteerTunnel.appex in Embed App Extensions */,
+				7118FC2439917506A87CDC28 /* com.bovmelo.steer.packet-tunnel.systemextension in Embed System Extensions */,
 			);
-			name = "Embed App Extensions";
+			name = "Embed System Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -56,26 +73,42 @@
 /* Begin PBXFileReference section */
 		783143203E3E9BE8C9881A3B /* SteerConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteerConstants.swift; sourceTree = "<group>"; };
 		FCC4624539F945A3072DF27D /* SteerNECoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteerNECoreBridge.swift; sourceTree = "<group>"; };
+		B98C2FEECB29B2CD3012D761 /* TunnelSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelSnapshot.swift; sourceTree = "<group>"; };
 		2DDDEE2E15DA039F432E04EB /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		9ACCE0F2A09B9260EACAB788 /* ConfigurationFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationFormView.swift; sourceTree = "<group>"; };
+		CF59EE00E283ABF2FE373338 /* ConfigurationInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationInspector.swift; sourceTree = "<group>"; };
+		F0993DC670D44292D89C263D /* ConnectionOwners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionOwners.swift; sourceTree = "<group>"; };
 		B4375B5AC7C702CD3EC097B1 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		E16D0F069F950901494BC4AD /* DNSFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DNSFlow.swift; sourceTree = "<group>"; };
+		A7D5BD3F404A6CAD5137280D /* DatabaseUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseUpdates.swift; sourceTree = "<group>"; };
+		64309AE90820DE6F0906B1F7 /* DomainDiagnosis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomainDiagnosis.swift; sourceTree = "<group>"; };
 		27D031CC94A3EECB405023FE /* DraftEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftEditors.swift; sourceTree = "<group>"; };
 		02BEBDA4CC708E09B32AD123 /* GeneratedUISpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedUISpec.swift; sourceTree = "<group>"; };
+		3B39A633E54940EC92E57CE1 /* HomebrewUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomebrewUpdates.swift; sourceTree = "<group>"; };
+		276159ED971D13A46CEBD4B4 /* IPRegions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPRegions.swift; sourceTree = "<group>"; };
 		1123EA8DC6DA4445F9C75C65 /* NEBackendClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NEBackendClient.swift; sourceTree = "<group>"; };
+		E10B3D7998012FC8CE5B71DE /* NextExit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextExit.swift; sourceTree = "<group>"; };
+		FCFFE4D025D88E0F09D24934 /* NodeRegions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeRegions.swift; sourceTree = "<group>"; };
+		F571E3F55F2C3ED8874F1B1A /* RoutingFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutingFlowView.swift; sourceTree = "<group>"; };
 		AEFD27544C50E64AD6FAE62D /* SteerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteerApp.swift; sourceTree = "<group>"; };
 		706F170BD19FCF96483A7C14 /* TelemetryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryViews.swift; sourceTree = "<group>"; };
+		014DF06460E7A6682FFB5A34 /* TunnelActivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelActivation.swift; sourceTree = "<group>"; };
+		FCAC79BB4707F0A0759208CA /* TunnelClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelClient.swift; sourceTree = "<group>"; };
 		6E4212CFB88F7392C3041F8B /* UISpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UISpec.swift; sourceTree = "<group>"; };
 		AF33ACEB5121D64C88C09478 /* WireGuardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WireGuardView.swift; sourceTree = "<group>"; };
 		C7F7FA8CDAE3303A9C995B7C /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
+		01BB53A0FC68DE12C63D2226 /* TunnelService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelService.swift; sourceTree = "<group>"; };
+		B16078BF95A911B0411B0634 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		07271C86715C32B6FD189B21 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		640F2E6251C3343BCACBC777 /* SteerApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SteerApp.entitlements; sourceTree = "<group>"; };
 		41FBEB48BF1C9754251AABA6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7A9C0DA1F02977B5FE121219 /* uninstall-embedded-payload.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "uninstall-embedded-payload.sh"; path = "scripts/uninstall-embedded-payload.sh"; sourceTree = "<group>"; };
+		10354D0F88989F45A30E7F30 /* update-steer.command */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "update-steer.command"; path = "scripts/update-steer.command"; sourceTree = "<group>"; };
 		5488DDB609FD25F8A0FC8109 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		54E154EBF7C5EF1036A1E538 /* SteerTunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SteerTunnel.entitlements; sourceTree = "<group>"; };
 		1636D9DE455490A9C920A756 /* libsteerne.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libsteerne.a; path = Build/SteerNECore/libsteerne.a; sourceTree = "<group>"; };
 		A0B46D46F0E4C3EC56D924DF /* Steer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Steer.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SteerTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4CCB8C09B813B4D9D1C3AF48 /* com.bovmelo.steer.packet-tunnel.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = com.bovmelo.steer.packet-tunnel.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -105,6 +138,7 @@
 				3A694281664AC6BCD65C8877 /* SteerApp */,
 				30A11713688D7FC0FF0A8108 /* SteerTunnel */,
 				7A9C0DA1F02977B5FE121219 /* uninstall-embedded-payload.sh */,
+				10354D0F88989F45A30E7F30 /* update-steer.command */,
 				DE6EF7EEE5F6241FEA5698B4 /* Frameworks */,
 				BDC1C5D0F7033D726385BBD9 /* Products */,
 			);
@@ -115,6 +149,7 @@
 			children = (
 				783143203E3E9BE8C9881A3B,
 				FCC4624539F945A3072DF27D,
+				B98C2FEECB29B2CD3012D761,
 			);
 			path = SteerShared;
 			sourceTree = "<group>";
@@ -124,12 +159,24 @@
 			children = (
 				2DDDEE2E15DA039F432E04EB,
 				9ACCE0F2A09B9260EACAB788,
+				CF59EE00E283ABF2FE373338,
+				F0993DC670D44292D89C263D,
 				B4375B5AC7C702CD3EC097B1,
+				E16D0F069F950901494BC4AD,
+				A7D5BD3F404A6CAD5137280D,
+				64309AE90820DE6F0906B1F7,
 				27D031CC94A3EECB405023FE,
 				02BEBDA4CC708E09B32AD123,
+				3B39A633E54940EC92E57CE1,
+				276159ED971D13A46CEBD4B4,
 				1123EA8DC6DA4445F9C75C65,
+				E10B3D7998012FC8CE5B71DE,
+				FCFFE4D025D88E0F09D24934,
+				F571E3F55F2C3ED8874F1B1A,
 				AEFD27544C50E64AD6FAE62D,
 				706F170BD19FCF96483A7C14,
+				014DF06460E7A6682FFB5A34,
+				FCAC79BB4707F0A0759208CA,
 				6E4212CFB88F7392C3041F8B,
 				AF33ACEB5121D64C88C09478,
 				07271C86715C32B6FD189B21,
@@ -143,6 +190,8 @@
 			isa = PBXGroup;
 			children = (
 				C7F7FA8CDAE3303A9C995B7C,
+				01BB53A0FC68DE12C63D2226,
+				B16078BF95A911B0411B0634,
 				5488DDB609FD25F8A0FC8109,
 				54E154EBF7C5EF1036A1E538,
 			);
@@ -161,7 +210,7 @@
 			isa = PBXGroup;
 			children = (
 				A0B46D46F0E4C3EC56D924DF /* Steer.app */,
-				3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */,
+				4CCB8C09B813B4D9D1C3AF48 /* com.bovmelo.steer.packet-tunnel.systemextension */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -176,7 +225,7 @@
 				87D3B110ED829ACCCAC9C906 /* Sources */,
 				E0C0212DCDE16626E59CCFC5 /* Frameworks */,
 				AD8DD1A2044A0C633CA560FA /* Resources */,
-				F720E546E4FAC56679559DF6 /* Embed App Extensions */,
+				F720E546E4FAC56679559DF6 /* Embed System Extensions */,
 			);
 			buildRules = (
 			);
@@ -202,8 +251,8 @@
 			);
 			name = SteerTunnel;
 			productName = SteerTunnel;
-			productReference = 3F99BBA0452128ED2876AD9B /* SteerTunnel.appex */;
-			productType = "com.apple.product-type.app-extension";
+			productReference = 4CCB8C09B813B4D9D1C3AF48 /* com.bovmelo.steer.packet-tunnel.systemextension */;
+			productType = "com.apple.product-type.system-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -252,6 +301,7 @@
 			files = (
 				DCA66D86EC07CEEE7726F868,
 				9C6A640073528B3CF384E60F,
+				853B876E115A5338D506F307,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -286,14 +336,27 @@
 			files = (
 				D53A84EBF6832371209EDCA0,
 				858D70C898035CCC42612542,
+				1F04C957D6F2406F21AB3D46,
 				37C975D1FECF297F0E7E98D6,
 				400C7603D01A80CCD10C776B,
+				CE85C870F3DBF30B1630A7ED,
+				366CE12832A091D09CE0BBDF,
 				F173AF1AE3026CA4F6ACD0E9,
+				6E50B17888ACC7AFEFC83442,
+				1CD02994F98A803CF132FF85,
+				38B6783CF873E2BB8F59572E,
 				0EE52B05703A12258D4C8A97,
 				6D672F5DFF42B3D42626764F,
+				D7DCC8BF7B0379FB99BE6498,
+				500818DC6108E108B99DC672,
 				490C010A24FB305B14DCA49C,
+				7EB949055E3A711C93D4E5D0,
+				4F24ADF2A9C4FCFB7D7FE74F,
+				2CFE7C0D3E28BB2941ED3391,
 				9B55F970876A4D92D8C60865,
 				3D416094511EC8C24762F3BC,
+				9421FBF19805316F628482AE,
+				03E3E3D70E545E276C8A33F2,
 				23CD70454C43FF5A38124543,
 				288F395EA91143C33260C32B,
 			);
@@ -305,7 +368,10 @@
 			files = (
 				51D09E4B82A964C51801537B,
 				02CBC7513C6B8D3C5C5C4A73,
+				99E7FDCE43993A2D10689286,
 				8974EF609ED4D4B03DE5B6F6,
+				B5CDDF5BADAD022B8103F761,
+				4633219F72061F6311277923,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -327,8 +393,9 @@
 				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
+				REGISTER_APP_GROUPS = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = LAZVVSZ5H6;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -396,8 +463,9 @@
 				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
+				REGISTER_APP_GROUPS = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = LAZVVSZ5H6;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -487,7 +555,8 @@
 				CODE_SIGN_ENTITLEMENTS = SteerTunnel/SteerTunnel.entitlements;
 				INFOPLIST_FILE = SteerTunnel/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.bovmelo.steer.packet-tunnel";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "com.bovmelo.steer.packet-tunnel";
+				PRODUCT_MODULE_NAME = SteerTunnel;
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
@@ -498,7 +567,8 @@
 				CODE_SIGN_ENTITLEMENTS = SteerTunnel/SteerTunnel.entitlements;
 				INFOPLIST_FILE = SteerTunnel/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.bovmelo.steer.packet-tunnel";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "com.bovmelo.steer.packet-tunnel";
+				PRODUCT_MODULE_NAME = SteerTunnel;
 				SKIP_INSTALL = YES;
 			};
 			name = Release;

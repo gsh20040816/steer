@@ -218,6 +218,9 @@ func diffMain(a, b model.Main) []string {
 	if a.ProbeDirectURL != b.ProbeDirectURL || a.ProbeProxyURL != b.ProbeProxyURL || a.SpeedtestProxyURL != b.SpeedtestProxyURL {
 		fields = append(fields, "probe_urls")
 	}
+	if !jsonEqual(a.DNSGroups, b.DNSGroups) {
+		fields = append(fields, "dns_groups")
+	}
 	if a.DNSCacheCapacity != b.DNSCacheCapacity || a.DNSCachePersist != b.DNSCachePersist || a.DNSOptimisticCache != b.DNSOptimisticCache {
 		fields = append(fields, "dns_cache")
 	}
@@ -295,6 +298,15 @@ func diffSubscription(a, b model.Subscription) []string {
 	if a.Mode != b.Mode {
 		fields = append(fields, "mode")
 	}
+	if a.DownloadRoute != b.DownloadRoute {
+		fields = append(fields, "download_route")
+	}
+	if a.AppliesNodes() != b.AppliesNodes() {
+		fields = append(fields, "auto_apply_nodes")
+	}
+	if a.AppliesRules() != b.AppliesRules() {
+		fields = append(fields, "auto_apply_rules")
+	}
 	if a.UpdateInterval != b.UpdateInterval {
 		fields = append(fields, "update_interval")
 	}
@@ -314,6 +326,9 @@ func diffRoute(a, b model.Route) []string {
 	}
 	if a.Tunnel != b.Tunnel {
 		fields = append(fields, "tunnel")
+	}
+	if !slices.Equal(a.Members, b.Members) {
+		fields = append(fields, "members")
 	}
 	if !slices.Equal(a.PrimaryNodes(), b.PrimaryNodes()) || a.Selection != b.Selection {
 		fields = append(fields, "nodes")
@@ -340,6 +355,9 @@ func diffDNSProfile(a, b model.DNSProfile) []string {
 	}
 	if a.Server != b.Server || a.ServerPort != b.ServerPort {
 		fields = append(fields, "server")
+	}
+	if a.QueryRoute != b.QueryRoute {
+		fields = append(fields, "query_route")
 	}
 	if a.DomainStrategy != b.DomainStrategy {
 		fields = append(fields, "domain_strategy")

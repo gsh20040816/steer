@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,6 +28,8 @@ import (
 	"github.com/gsh20040816/steer/go/internal/subscription"
 	"github.com/gsh20040816/steer/go/internal/uistate"
 	"github.com/gsh20040816/steer/go/internal/wireguard"
+	"github.com/sagernet/sing-box/adapter"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 var neRuntimeFiles = []generation.RuntimeFile{{Name: "platform.json"}}
@@ -112,6 +116,20 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 		return handleExportNode(req.Document)
 	case "geo-catalog":
 		return handleGeoCatalog(paths, req.Kind)
+	case "ip-regions":
+		return lookupIPRegions(paths, req.Addresses)
+	case "database-status":
+		return databaseStatus(paths, req.Kind)
+	case "database-install":
+		return installDatabase(paths, req.Kind, req.DownloadPath)
+	case "domain-preview":
+		return previewDomain(ctx, paths, req)
+	case "domain-system":
+		return querySystem(ctx, req.Target)
+	case "node-resolve":
+		return resolveNode(ctx, paths.ConfigPath, req.Target)
+	case "preview-configuration":
+		return previewConfiguration(paths, req.Document)
 	case "validate":
 		return handleValidate(paths, req.Document)
 	case "logs":
@@ -139,6 +157,17 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 	switch req.Operation {
 	case "load-config":
 		return handleLoadConfig(paths)
+	case "start-network-settings":
+		// Another client can move its proxy to a different port and still
+		// conflict with our virtual interface. Only check exact local IPs.
+		addrs, err := net.InterfaceAddrs()
+		if err != nil {
+			return errResp("无法检查本机隧道地址，Steer 未接管网络")
+		}
+		if err := checkColdStart(paths, req.CandidateDir, addrs); err != nil {
+			return errResp(err.Error())
+		}
+		return handleNetworkSettings(paths, req.CandidateDir)
 	case "network-settings":
 		return handleNetworkSettings(paths, req.CandidateDir)
 	case "status":
@@ -156,6 +185,8 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 		return handleProbe(ctx, paths, req)
 	case "subscription-status", "subscription-nodes":
 		return handleSubscription(ctx, paths, req)
+	case "subscription-due":
+		return okPayload(anySubscriptionUpdateDue(paths))
 	}
 
 	lock, err := acquireOperationLock(paths.RunDirectory)
@@ -176,7 +207,20 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 		return handlePrepareSetEnabled(paths, *req.Enabled)
 	case "record-apply":
 		return handleRecordApply(paths, req)
-	case "subscription-update", "subscription-clean", "subscription-node-set":
+	case "prepare-provider":
+		// Rebuild from the typed intent in the provider's private container.
+		// Never run a client-supplied sing-box document or accept a client path.
+		value, _, err := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
+		if err != nil || !value.Main.Enabled || compiler.IntentDigest(value) != req.ExpectedRevision {
+			return errResp("配置已变化，请重新应用最新版本")
+		}
+		if !macosplatform.ValidateWithGeoDataDirectory(value, paths.GeoDataDirectory).OK {
+			return errResp("系统扩展配置校验失败")
+		}
+		return prepareSubscriptionReload(paths, "")
+	case "prepare-refreshed":
+		return prepareSubscriptionReload(paths, readNERuntimeStatus(paths, true, "", nil).RuntimeDigest)
+	case "subscription-fetch", "subscription-update", "subscription-clean", "subscription-node-set":
 		return handleSubscription(ctx, paths, req)
 	default:
 		return errResp(fmt.Sprintf("unsupported operation %q", req.Operation))
@@ -479,6 +523,70 @@ func persistAndMaybePrepare(paths EnvironmentPaths, config model.Intent, documen
 	}
 }
 
+func checkTunnelAddresses(addrs []net.Addr, planned []string) error {
+	for _, raw := range planned {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return err
+		}
+		for _, addr := range addrs {
+			n, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(n.IP)
+			if ok && ip.Unmap() == prefix.Addr().Unmap() {
+				return fmt.Errorf("隧道地址 %s 已被占用，请检查其他网络客户端。Steer 未接管网络。", ip.Unmap())
+			}
+		}
+	}
+	return nil
+}
+
+// Cold start only, before setTunnelNetworkSettings installs any routes or DNS.
+// A live reload already owns these sockets and follows the transaction path.
+func checkColdStart(paths EnvironmentPaths, candidateDir string, addrs []net.Addr) error {
+	var value model.Intent
+	if candidateDir != "" {
+		data, err := os.ReadFile(filepath.Join(candidateDir, "intent.json"))
+		if err != nil {
+			return err
+		}
+		value, err = model.DecodeJSON(bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+	} else {
+		_, current, err := generationPaths(paths.RunDirectory, paths.StateDirectory).LoadCurrentIntent()
+		if err != nil {
+			current, _, err = macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
+			if err != nil {
+				return err
+			}
+		}
+		value = current
+	}
+	if err := checkTunnelAddresses(addrs, macosplatform.NewPlan(value).Resources.TunAddresses); err != nil {
+		return err
+	}
+	return checkLoopbackListeners(value.LocalProxies)
+}
+
+func checkLoopbackListeners(proxies []model.LocalProxy) error {
+	for _, p := range proxies {
+		if !p.Enabled || !net.ParseIP(p.Listen).IsLoopback() {
+			continue
+		}
+		address := net.JoinHostPort(p.Listen, strconv.Itoa(p.ListenPort))
+		l, err := net.Listen("tcp", address)
+		if err != nil {
+			return fmt.Errorf("本机代理端口 %s 不可用，请先检查其他客户端或更换端口。Steer 未接管网络。%w", address, err)
+		}
+		_ = l.Close()
+	}
+	return nil
+}
+
 func handleNetworkSettings(paths EnvironmentPaths, candidateDir string) OperationResponse {
 	if candidateDir != "" {
 		if raw, err := os.ReadFile(filepath.Join(candidateDir, "network-settings.json")); err == nil {
@@ -503,10 +611,7 @@ func handleNetworkSettings(paths EnvironmentPaths, candidateDir string) Operatio
 	return okPayload(settings)
 }
 
-// handleRecordApply records App-side outcomes where the PacketTunnel extension
-// does not run: confirmed disable (`enabled=false && Applied=true`) or failed
-// cold-start/VPN activation (`Applied=false`). `current.json` promotion for
-// active tunnels is owned exclusively by TunnelManager inside the extension.
+// The host only promotes its local candidate after a confirmed provider activation.
 func handleRecordApply(paths EnvironmentPaths, req OperationRequest) OperationResponse {
 	value, _, loadErr := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
 	if loadErr != nil {
@@ -524,7 +629,22 @@ func handleRecordApply(paths EnvironmentPaths, req OperationRequest) OperationRe
 		RuntimeDigest:       compiled.RuntimeDigest,
 	}
 
-	if !value.Main.Enabled && req.Applied {
+	if result.OK && req.CandidateDir != "" {
+		if filepath.Dir(req.CandidateDir) != filepath.Join(paths.RunDirectory, "generations") {
+			return errResp("invalid local candidate directory")
+		}
+		meta, err := readGenerationMetadata(req.CandidateDir)
+		if err != nil || meta.IntentDigest != req.ExpectedRevision {
+			return errResp("本地候选配置已变更")
+		}
+		if err := publishNECandidate(paths.RunDirectory, generation.Candidate{Directory: req.CandidateDir}, meta); err != nil {
+			return errResp(err.Error())
+		}
+		_ = pruneNEGenerations(paths.RunDirectory, req.CandidateDir)
+		result.Generation = req.CandidateDir
+		result.IntentDigest = meta.IntentDigest
+		result.RuntimeDigest = readNERuntimeStatus(paths, true, "", nil).RuntimeDigest
+	} else if !value.Main.Enabled && req.Applied {
 		_ = cleanupDisabledRuntime(paths.RunDirectory)
 		result.Activated = false
 		result.Restarted = false
@@ -732,16 +852,26 @@ func handleSubscription(ctx context.Context, paths EnvironmentPaths, req Operati
 		if err := macosplatform.CleanSubscriptionNodeWithGeoData(paths.ConfigPath, paths.StateDirectory, paths.GeoDataDirectory, req.ID, req.NodeID); err != nil {
 			return fail(err)
 		}
-	case "subscription-update":
-		if _, err := macosplatform.UpdateConfiguredSubscriptionsWithGeoData(
-			ctx,
-			&http.Client{Timeout: 30 * time.Second},
-			paths.ConfigPath,
-			paths.StateDirectory,
-			paths.GeoDataDirectory,
-			req.ID,
-		); err != nil {
-			return fail(err)
+	case "subscription-update", "subscription-fetch":
+		if req.ID == "" && !anySubscriptionUpdateDue(paths) {
+			return OperationResponse{OK: true}
+		}
+		// Never activate unrelated pending changes or start a disconnected VPN.
+		before := neUILifecycleState{}
+		if req.TunnelConnected && req.Operation != "subscription-fetch" {
+			before = readNEUIState(paths, true, "")
+		}
+		updateCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		updated, updateErr := macosplatform.UpdateWithDownloadClient(
+			updateCtx, nil, paths.ConfigPath, paths.StateDirectory, paths.GeoDataDirectory, req.ID,
+			DefaultTunnelManager.downloadClient(updateCtx, paths, req.TunnelConnected),
+		)
+		if updateErr != nil && (req.ID != "" || len(updated) == 0) {
+			return fail(updateErr)
+		}
+		if len(updated) > 0 && before.Saved.Enabled && before.Saved.Validation.OK && !before.PendingApply {
+			return prepareSubscriptionReload(paths, before.Saved.RuntimeDigest)
 		}
 	}
 
@@ -752,6 +882,67 @@ func handleSubscription(ctx context.Context, paths EnvironmentPaths, req Operati
 	return okPayload(struct {
 		Subscriptions []macosplatform.SubscriptionStatus `json:"subscriptions"`
 	}{Subscriptions: statuses})
+}
+
+// The packet provider's own sockets bypass the system VPN. Feed scheduled
+// downloads into the live router before DNS resolution so private names and
+// WireGuard routes work even when no local proxy is enabled. The HTTP client
+// still checks the original hostname and certificate. No extra listener.
+func (m *TunnelManager) subscriptionTransport(ctx context.Context, paths EnvironmentPaths) *http.Transport {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.engine == nil || m.engine.box == nil || m.paths.RunDirectory != paths.RunDirectory {
+		return nil
+	}
+	router := m.engine.box.Router()
+	return &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(dialCtx context.Context, network, address string) (net.Conn, error) {
+			if err := dialCtx.Err(); err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			dest := M.ParseSocksaddr(address)
+			if !dest.IsValid() || dest.Port == 0 {
+				return nil, fmt.Errorf("invalid subscription destination")
+			}
+			client, inbound := net.Pipe()
+			stop := context.AfterFunc(ctx, func() { _ = inbound.Close() })
+			go router.RouteConnectionEx(ctx, inbound, adapter.InboundContext{
+				Inbound: "steer-tun", InboundType: "tun",
+				Source: M.ParseSocksaddr("127.0.0.1:0"), Destination: dest,
+			}, func(error) { stop(); _ = inbound.Close() })
+			return client, nil
+		},
+	}
+}
+
+// Both manual and scheduled refreshes use the provider's transactional reload.
+// Updating subscription metadata or unused nodes should not reset connections.
+func prepareSubscriptionReload(paths EnvironmentPaths, previousDigest string) OperationResponse {
+	value, _, err := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
+	if err != nil {
+		return errResp(err.Error())
+	}
+	if !value.Main.Enabled {
+		return OperationResponse{OK: true}
+	}
+	compiled := compiler.Compile(value, macosplatform.NewPlan(value).NECompilerOptions(paths.StateDirectory, paths.GeoDataDirectory))
+	if compiled.RuntimeDigest == previousDigest {
+		return OperationResponse{OK: true}
+	}
+	prep, err := prepareNECandidate(paths, value)
+	if err != nil {
+		_ = writeLastApplyRecord(paths.RunDirectory, coreapply.Result{OK: false, Error: err.Error(), RuntimeDigest: compiled.RuntimeDigest, IntentDigest: compiled.IntentDigest})
+		return errResp("已保存订阅，运行配置校验失败，请检查待应用的变更")
+	}
+	return OperationResponse{OK: true, Prepare: &PreparePayload{
+		Enabled: true, CandidateGeneration: prep.candidate.Directory,
+		Unchanged: prep.unchanged, IntentDigest: prep.meta.IntentDigest,
+		RuntimeDigest: prep.compiled.RuntimeDigest,
+	}}
 }
 
 type preparedCandidate struct {
@@ -938,14 +1129,14 @@ func readNERuntimeStatus(
 			status.Healthy = true
 		} else if tunnelError != "" {
 			status.Error = tunnelError
-		} else {
-			status.Error = "Network Extension 隧道未连接"
 		}
 	} else {
 		if _, ptrErr := os.Stat(filepath.Join(paths.RunDirectory, "current.json")); !os.IsNotExist(ptrErr) {
 			status.Error = err.Error()
 		} else if tunnelError != "" {
 			status.Error = tunnelError
+		} else if tunnelConnected {
+			status.Error = "隧道已连接，但无法读取运行配置"
 		}
 	}
 	return status
@@ -979,6 +1170,11 @@ func readNEUIState(paths EnvironmentPaths, tunnelConnected bool, tunnelError str
 	}
 	active := readNERuntimeStatus(paths, tunnelConnected, tunnelError, nil)
 	pendingApply := uistate.PendingApply(saved, active.GenerationID, active.RuntimeDigest, active.LastApply)
+	// A normal stop leaves current.json for the next start. It does not
+	// constitute a failed session or an outstanding request to disable it.
+	if !tunnelConnected && active.Error == "" && !saved.Enabled {
+		pendingApply = false
+	}
 	return neUILifecycleState{Saved: saved, Active: active, PendingApply: pendingApply}
 }
 

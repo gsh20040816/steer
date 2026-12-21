@@ -231,8 +231,11 @@ func InjectNECaptiveAndLocalRules(singBox map[string]any, directOutboundTag stri
 		}
 		updatedDNS := make([]any, 0, len(dnsRules)+2)
 		updatedDNS = append(updatedDNS, captiveDNS)
-		updatedDNS = append(updatedDNS, dnsRules...)
+		final, _ := dnsMap["final"].(string)
+		before := compiler.DNSDefaultIndex(dnsRules, final)
+		updatedDNS = append(updatedDNS, dnsRules[:before]...)
 		updatedDNS = append(updatedDNS, localFallbackDNS)
+		updatedDNS = append(updatedDNS, dnsRules[before:]...)
 		dnsMap["rules"] = updatedDNS
 	}
 

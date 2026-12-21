@@ -63,14 +63,32 @@ func TestHandleOperationSingBoxNativeCheckAndSinglePublisher(t *testing.T) {
 		t.Fatalf("expected 2 NE DNS servers, got %v", prepared.Prepare.NetworkSettings.DNSServers)
 	}
 
-	// Simulate PacketTunnel extension publishing firstDir upon startup.
-	firstDir := prepared.Prepare.CandidateGeneration
-	meta, err := readGenerationMetadata(firstDir)
-	if err != nil {
-		t.Fatalf("readGenerationMetadata: %v", err)
+	// The system extension sees a different container. It may only rebuild
+	// the typed configuration and must not trust the host generation path.
+	other := t.TempDir()
+	private := EnvironmentPaths{ConfigPath: filepath.Join(other, "config.json"), StateDirectory: filepath.Join(other, "state"), RunDirectory: filepath.Join(other, "run")}
+	if err := os.WriteFile(private.ConfigPath, []byte(enabledDoc), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if err := publishNECandidate(paths.RunDirectory, generation.Candidate{Directory: firstDir}, meta); err != nil {
-		t.Fatalf("publishNECandidate: %v", err)
+	request := OperationRequest{Operation: "prepare-provider", Paths: private, CandidateDir: prepared.Prepare.CandidateGeneration, ExpectedRevision: "stale"}
+	if HandleOperation(context.Background(), request).OK {
+		t.Fatal("accepted mismatched intent digest")
+	}
+	request.ExpectedRevision = prepared.Prepare.IntentDigest
+	recompiled := HandleOperation(context.Background(), request)
+	if !recompiled.OK || recompiled.Prepare == nil || recompiled.Prepare.IntentDigest != request.ExpectedRevision ||
+		filepath.Dir(recompiled.Prepare.CandidateGeneration) != filepath.Join(private.RunDirectory, "generations") {
+		t.Fatalf("private generation failed: %s", recompiled.Error)
+	}
+	firstDir := prepared.Prepare.CandidateGeneration
+	confirm := OperationRequest{Operation: "record-apply", Paths: paths, Applied: true, TunnelConnected: true,
+		ExpectedRevision: request.ExpectedRevision, CandidateDir: recompiled.Prepare.CandidateGeneration}
+	if HandleOperation(context.Background(), confirm).OK {
+		t.Fatal("published foreign generation")
+	}
+	confirm.CandidateDir = firstDir
+	if result := HandleOperation(context.Background(), confirm); !result.OK {
+		t.Fatalf("confirm failed: %s", result.Error)
 	}
 
 	status := HandleOperation(context.Background(), OperationRequest{
@@ -80,6 +98,13 @@ func TestHandleOperationSingBoxNativeCheckAndSinglePublisher(t *testing.T) {
 	})
 	if !status.OK || status.Status == nil || !status.Status.Healthy {
 		t.Fatalf("status failed: %+v", status)
+	}
+
+	if stopped := readNERuntimeStatus(paths, false, "", nil); stopped.Healthy || stopped.GenerationID == "" || stopped.Error != "" {
+		t.Fatalf("previous run should not make a disconnected session abnormal: %+v", stopped)
+	}
+	if failed := readNERuntimeStatus(paths, false, "provider failed", nil); failed.Error != "provider failed" {
+		t.Fatalf("explicit failure was lost: %+v", failed)
 	}
 
 	// Prepare a second candidate, then simulate failed tunnel start via record-apply:
@@ -126,7 +151,9 @@ func TestHandleOperationPolicySubscriptionSyncAndSingBoxNativeCheck(t *testing.T
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{
   "dns": {
+    "rules": [{"ip_accept_any": true, "server": "dns-hosts"}],
     "servers": [
+      {"tag": "dns-hosts", "type": "hosts", "predefined": {"internal.test": "10.8.0.3"}},
       {"tag": "remote-dns", "type": "https", "server": "1.1.1.1", "server_port": 443, "path": "/dns-query", "tls": {"enabled": true, "server_name": "one.one.one.one"}},
       {"tag": "local-dns", "type": "udp", "server": "223.5.5.5", "server_port": 53}
     ]
@@ -249,6 +276,11 @@ func TestHandleOperationPolicySubscriptionSyncAndSingBoxNativeCheck(t *testing.T
 	if err != nil {
 		t.Fatalf("decode synced config: %v", err)
 	}
+	if os.Getenv("STEER_LIVE_POLICY_URL") == "" {
+		if len(syncedCfg.Subscriptions) != 1 || !slices.Equal(syncedCfg.Subscriptions[0].DNSHosts["internal.test"], []string{"10.8.0.3"}) {
+			t.Fatal("expected macOS to persist the policy's inline DNS hosts")
+		}
+	}
 	if len(syncedCfg.RuleSets) == 0 || len(syncedCfg.Routes) < 3 || len(syncedCfg.Rules) < 3 {
 		t.Fatalf("expected synced rule_sets/routes/rules, got rule_sets=%d routes=%d rules=%d",
 			len(syncedCfg.RuleSets), len(syncedCfg.Routes), len(syncedCfg.Rules))
@@ -367,5 +399,125 @@ func TestDirectRemoteRuleSetActualInitialDownloadInSingBox(t *testing.T) {
 	}
 	if downloads.Load() == 0 {
 		t.Fatalf("expected sing-box Start to perform initial HTTP download of uncached direct rule-set")
+	}
+}
+
+func TestSubscriptionReloadOnlyForLiveChanges(t *testing.T) {
+	root := t.TempDir()
+	paths := EnvironmentPaths{ConfigPath: filepath.Join(root, "config", "config.json"), StateDirectory: filepath.Join(root, "state"), RunDirectory: filepath.Join(root, "run")}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"outbounds":[{"type":"direct","tag":"direct"},{"type":"block","tag":"block"}],"route":{"final":"direct","rules":[{"domain_suffix":["example.org"],"outbound":"block"}]}}`))
+	}))
+	defer server.Close()
+	ctx := context.Background()
+	loaded := HandleOperation(ctx, OperationRequest{Operation: "load-config", Paths: paths})
+	var snap struct {
+		Document string
+		Revision string
+	}
+	if err := json.Unmarshal(loaded.Payload, &snap); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := model.DecodeJSON(strings.NewReader(snap.Document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Main.Enabled = true
+	off := false
+	cfg.Subscriptions = []model.Subscription{{ID: "full", URL: server.URL, Enabled: true, Mode: "policy", AutoApplyNodes: &off, UpdateInterval: "6h"}}
+	var doc strings.Builder
+	if err := model.EncodeJSON(&doc, cfg); err != nil {
+		t.Fatal(err)
+	}
+	first := HandleOperation(ctx, OperationRequest{Operation: "prepare-apply", Paths: paths, Document: doc.String(), ExpectedRevision: snap.Revision})
+	if !first.OK || first.Prepare == nil {
+		t.Fatal(first.Error)
+	}
+	publish := func(dir string) {
+		meta, err := readGenerationMetadata(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := publishNECandidate(paths.RunDirectory, generation.Candidate{Directory: dir}, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(first.Prepare.CandidateGeneration)
+	// Connected refreshes, including manual ones, now require a live provider.
+	engine, err := startSingBoxEngine([]byte(`{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"direct"}]}`), root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	original := DefaultTunnelManager
+	DefaultTunnelManager = &TunnelManager{engine: engine, paths: paths, activeValue: cfg}
+	defer func() { DefaultTunnelManager = original }()
+	req := OperationRequest{Operation: "subscription-update", Paths: paths, TunnelConnected: true}
+	updated := HandleOperation(ctx, req)
+	if !updated.OK || updated.Prepare == nil || calls.Load() != 1 {
+		t.Fatalf("due update should stage one reload: %s", updated.Error)
+	}
+	if next := HandleOperation(ctx, req); !next.OK || next.Prepare != nil || calls.Load() != 1 {
+		t.Fatal("not due but fetched twice")
+	}
+	req.ID = "full"
+	if next := HandleOperation(ctx, req); !next.OK || next.Prepare != nil {
+		t.Fatal("pending changes must not be activated")
+	}
+	publish(updated.Prepare.CandidateGeneration)
+	if next := HandleOperation(ctx, req); !next.OK || next.Prepare != nil {
+		t.Fatal("identical refresh should leave connections alone")
+	}
+	req.TunnelConnected = false
+	if next := HandleOperation(ctx, req); !next.OK || next.Prepare != nil {
+		t.Fatal("offline refresh must never start the VPN")
+	}
+}
+
+func TestProviderSubscriptionUsesPrivateDNSAndRouting(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		if !strings.HasPrefix(req.Host, "example.com:") {
+			t.Error("original host lost")
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	raw := []byte(`{"log":{"disabled":true},"dns":{"servers":[{"type":"hosts","tag":"static","predefined":{"example.com":"127.0.0.1"}}]},"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[{"inbound":["steer-tun"],"action":"sniff"},{"inbound":["steer-tun"],"action":"resolve"},{"ip_cidr":"127.0.0.1/32","outbound":"direct"},{"action":"reject"}]}}`)
+	engine, err := startSingBoxEngine(raw, dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	m := NewTunnelManager()
+	m.paths = EnvironmentPaths{RunDirectory: dir}
+	m.engine = engine
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	transport := m.subscriptionTransport(ctx, m.paths)
+	if transport == nil || m.subscriptionTransport(ctx, EnvironmentPaths{}) != nil {
+		t.Fatal("router mismatch")
+	}
+	transport.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	endpoint := strings.Replace(server.URL, "127.0.0.1", "example.com", 1)
+	resp, err := client.Get(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || calls.Load() != 1 {
+		t.Fatal("private feed was not reached")
+	}
+	if _, err := client.Get(strings.Replace(endpoint, "example.com", "wrong.invalid", 1)); err == nil {
+		t.Fatal("rejected destination reachable")
+	}
+	cancel()
+	if _, err := client.Get(endpoint); err == nil {
+		t.Fatal("cancelled transport connected")
 	}
 }

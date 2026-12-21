@@ -141,7 +141,9 @@ struct UICollectionReference: Decodable {
         case sourceObjectType = "source_object_type"
         case field, multiple
     }
+}
 
+extension UICollectionReference {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         targetCollection = try container.decode(String.self, forKey: .targetCollection)
@@ -566,6 +568,14 @@ enum SteerUISpec {
     static func inboundReferences(
         root: [String: JSONValue], targetCollection: String, targetID: String
     ) -> [UIObjectReference] {
+        // Older shared contracts do not include route selector membership.
+        var relations = contract.collectionReferences
+        if !relations.contains(where: { $0.sourceCollection == "routes" && $0.field == "members" }) {
+            relations.append(UICollectionReference(
+                targetCollection: "routes", sourceCollection: "routes",
+                sourceObjectType: "route", field: "members", multiple: true
+            ))
+        }
         let routeFields: [(field: String, multiple: Bool)] = [
             ("node", false),
             ("nodes", true),
@@ -611,7 +621,7 @@ enum SteerUISpec {
                 })
                 return (collection, ids)
             })
-            for relation in contract.collectionReferences {
+            for relation in relations {
                 guard let ownedTargets = ownedObjectsByCollection[relation.targetCollection],
                       !ownedTargets.isEmpty else { continue }
                 for value in root[relation.sourceCollection]?.arrayValue ?? [] {
@@ -655,7 +665,7 @@ enum SteerUISpec {
                 ))
             }
         }
-        let contractRefs = contract.collectionReferences
+        let contractRefs = relations
             .filter { relation in
                 relation.targetCollection == targetCollection
                     && !(targetCollection == "nodes" && relation.sourceCollection == "routes" && relation.field == "node")

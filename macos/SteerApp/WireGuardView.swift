@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
+import Network
 
 struct WireGuardImportResult: Decodable, Sendable {
     let tunnel: JSONValue
@@ -17,12 +18,14 @@ struct WireGuardPage: View {
 
 struct WireGuardPeerStatusCard: View {
     @ObservedObject var model: AppModel
+    private var regions = IPRegionDisplay()
 
     private func tunnelTitle(for tunnelID: String) -> String? {
         model.draftItems(for: "wireguard_tunnels").first(where: { $0.identifier == tunnelID })?.title
     }
 
     var body: some View {
+        let addresses: Set<String> = regions.enabled ? Set(model.runtime.wireguard.compactMap(\.address)) : []
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Endpoint 解析状态", systemImage: "network")
@@ -45,6 +48,7 @@ struct WireGuardPeerStatusCard: View {
                         .lineLimit(1)
                     Text("→")
                         .foregroundStyle(.tertiary)
+                    if let ip = peer.address { regions.badge(ip) }
                     Text(peer.address ?? "等待解析")
                         .font(.callout.monospaced())
                         .foregroundStyle(peer.address == nil ? .secondary : .primary)
@@ -63,6 +67,7 @@ struct WireGuardPeerStatusCard: View {
                 .foregroundStyle(.secondary)
         }
         .padding(14)
+        .task(id: regions.revisionKey(addresses)) { await regions.load(addresses) }
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary))
     }
@@ -224,6 +229,7 @@ struct WireGuardDraftForm: View {
         Section { Button("添加 Peer") { append("peers",["public_key":.string(""),"allowed_ips":.array([])]) } }
         Section("远端访问本机") {
             Text("只开放下列服务；其他 WG 入站一律拒绝。本机服务通常看到的是回环源地址。").font(.caption)
+            HerdrSSHForm(tunnel: $object)
             ForEach(Array((object["access"]?.arrayValue ?? []).indices),id:\.self) { index in
                 WireGuardAccessForm(object:element("access",index))
                 Button("删除服务",role:.destructive) { remove("access",index) }
@@ -240,6 +246,109 @@ struct WireGuardDraftForm: View {
     private func append(_ key:String,_ value:[String:JSONValue]) { var a=object[key]?.arrayValue ?? [];a.append(.object(value));object[key] = .array(a) }
     private func remove(_ key:String,_ index:Int) {var a=object[key]?.arrayValue ?? [];guard a.indices.contains(index) else{return};a.remove(at:index);object[key] = .array(a)}
 }
+
+private struct HerdrSSHForm: View {
+    @Binding var tunnel: [String: JSONValue]
+    @State private var source = ""
+
+    var body: some View {
+        DisclosureGroup("iPhone 上的 Herdr（SSH）") {
+            Text("请先在 Mac 上安装 Herdr 桌面版或 herdr-core，并确保本机 SSH 正在监听 22 端口。此处只添加转发规则。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("iPhone 的 WireGuard 地址", text: $source, prompt: Text("单个 IPv4 或 IPv6 地址"))
+                .autocorrectionDisabled()
+            let result = HerdrSSHAccess.rule(source: source, tunnel: tunnel)
+            if case let .failure(issue) = result, !source.isEmpty {
+                Label(issue.rawValue, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            Button("添加 SSH 转发（TCP 22 → 127.0.0.1:22）") {
+                guard case let .success(rule) = HerdrSSHAccess.rule(source: source, tunnel: tunnel) else { return }
+                var services = tunnel["access"]?.arrayValue ?? []
+                services.append(.object(rule))
+                tunnel["access"] = .array(services)
+                source = ""
+            }
+            .disabled((try? result.get()) == nil)
+            let addresses = (tunnel["address"]?.arrayValue ?? []).compactMap {
+                $0.stringValue?.split(separator: "/").first.map(String.init)
+            }
+            if !addresses.isEmpty {
+                LabeledContent("Herdr 中的 Address", value: addresses.joined(separator: " 或 "))
+                    .textSelection(.enabled)
+            }
+            Text("保存并应用后，在 Herdr 的 Connect a machine 中填入本机隧道地址、Mac 用户名和端口 22。获准的设备可使用完整 SSH 服务。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+enum HerdrSSHAccess {
+    enum Issue: String, Error {
+        case invalid = "请输入 iPhone 的单个隧道地址，只接受裸 IP、/32 或 /128。"
+        case local = "这是 Mac 自己的隧道地址，请填写 iPhone 的地址。"
+        case notAllowed = "没有 Peer 的 AllowedIPs 覆盖该地址，请检查隧道与手机地址。"
+        case duplicate = "现有规则已允许该地址访问本机 SSH。"
+        case conflict = "现有规则已为该地址转发 TCP 22，请先检查目标服务。"
+    }
+
+    static func rule(source: String, tunnel: [String: JSONValue]) -> Result<[String: JSONValue], Issue> {
+        let input = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = input.split(separator: "/", omittingEmptySubsequences: false)
+        guard let literal = parts.first.map(String.init), let address = ip(literal),
+              !address.isLoopback, !address.isLinkLocal, !address.isMulticast else { return .failure(.invalid) }
+        let bytes = address.rawValue
+        let width = bytes.count * 8
+        guard parts.count == 1 || (parts.count == 2 && parts[1] == String(width)) else { return .failure(.invalid) }
+        if address is IPv4Address {
+            guard (1..<224).contains(bytes[0]), bytes[0] != 127 else { return .failure(.invalid) }
+        } else if let v6 = address as? IPv6Address {
+            guard !v6.isAny, !v6.isIPv4Mapped, !v6.isIPv4Compatabile else { return .failure(.invalid) }
+        }
+        for value in tunnel["address"]?.arrayValue ?? [] {
+            if let local = value.stringValue?.split(separator: "/").first,
+               ip(String(local))?.rawValue == bytes { return .failure(.local) }
+        }
+        func covers(_ prefixes: JSONValue?) -> Bool {
+            (prefixes?.arrayValue ?? []).contains { value in
+                guard let cidr = value.stringValue?.split(separator: "/", omittingEmptySubsequences: false),
+                      cidr.count == 2, let prefix = ip(String(cidr[0]))?.rawValue, prefix.count == bytes.count,
+                      let length = Int(cidr[1]), (0...width).contains(length), String(length) == cidr[1]
+                else { return false }
+                let full = length / 8, bits = length % 8
+                guard prefix.prefix(full) == bytes.prefix(full) else { return false }
+                return bits == 0 || (prefix[full] >> (8 - bits)) == (bytes[full] >> (8 - bits))
+            }
+        }
+        guard (tunnel["peers"]?.arrayValue ?? []).contains(where: { covers($0.objectValue?["allowed_ips"]) })
+        else { return .failure(.notAllowed) }
+        for entry in tunnel["access"]?.arrayValue ?? [] {
+            guard let rule = entry.objectValue, rule["network"] == .string("tcp"), rule["port"] == .number(22),
+                  covers(rule["source_ip_cidr"]) else { continue }
+            if rule["target_port"] == .number(22), let target = rule["target"]?.stringValue,
+               ip(target)?.isLoopback == true { return .failure(.duplicate) }
+            return .failure(.conflict)
+        }
+        return .success([
+            "source_ip_cidr": .array([.string("\(literal)/\(width)")]),
+            "network": .string("tcp"), "port": .number(22),
+            "target": .string("127.0.0.1"), "target_port": .number(22)
+        ])
+    }
+
+    private static func ip(_ literal: String) -> (any IPAddress)? {
+        guard literal.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }) else { return nil }
+        if literal.contains(":") { return IPv6Address(literal) }
+        // Network accepts abbreviated IPv4 and zero-padded octets that Go's netip rejects.
+        guard let v4 = IPv4Address(literal), v4.rawValue.map(String.init).joined(separator: ".") == literal
+        else { return nil }
+        return v4
+    }
+}
+
 private struct WireGuardPeerForm: View {
     @Binding var object:[String:JSONValue]
     var body: some View {

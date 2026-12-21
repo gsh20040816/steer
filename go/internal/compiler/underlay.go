@@ -88,9 +88,17 @@ func CollectUnderlay(intent model.Intent) Underlay {
 		if !rule.Enabled {
 			continue
 		}
-		if routes[rule.Route].Kind == "direct" {
-			if profile, ok := profiles[rule.DNSProfile]; ok && profile.Enabled {
-				addHost(profile.Server, false)
+		if routes[intent.DNSQueryRoute(rule.DNSProfile, rule.Route)].Kind == "direct" {
+			if group, ok := intent.DNSGroupFor(rule.DNSProfile, rule.Route); ok {
+				for _, id := range group.ActiveMembers() {
+					if profile, ok := profiles[id]; ok && profile.Enabled {
+						addHost(profile.Server, false)
+					}
+				}
+			} else {
+				if profile, ok := profiles[rule.DNSProfile]; ok && profile.Enabled {
+					addHost(profile.Server, false)
+				}
 			}
 		}
 		if !rule.Default {

@@ -5,19 +5,91 @@ import NetworkExtension
 import SwiftUI
 
 @MainActor
+final class AppTerminationController {
+    private let disconnectVPN: () async throws -> Void
+    private(set) var isDisconnecting = false
+
+    init(disconnectVPN: @escaping () async throws -> Void = {
+        try await NEBackendClient().disconnectTunnelSession()
+    }) {
+        self.disconnectVPN = disconnectVPN
+    }
+
+    @discardableResult
+    func begin(completion: @escaping (Error?) -> Void) -> Bool {
+        guard !isDisconnecting else { return false }
+        isDisconnecting = true
+        Task {
+            do {
+                try await disconnectVPN()
+                completion(nil)
+            } catch {
+                isDisconnecting = false
+                completion(error)
+            }
+        }
+        return true
+    }
+}
+
+@MainActor
 final class SteerAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
+    private var earlyURLs: [URL] = []
+    private let terminationController = AppTerminationController()
+    private var subscriptionTask: Task<Void, Never>?
+
+    func attach(model: AppModel) {
+        self.model = model
+        DatabaseUpdates.shared.start(model: model)
+        HomebrewUpdates.shared.start()
+        if subscriptionTask == nil {
+            subscriptionTask = Task {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                while !Task.isCancelled {
+                    try? await NEBackendClient().updateDueSubscriptions()
+                    try? await Task.sleep(nanoseconds: 300_000_000_000)
+                }
+            }
+        }
+        if !earlyURLs.isEmpty {
+            let pending = earlyURLs
+            earlyURLs.removeAll()
+            for url in pending {
+                model.handleIncomingURL(url)
+            }
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        guard let model else {
+            earlyURLs.append(contentsOf: urls)
+            return
+        }
+        for url in urls {
+            model.handleIncomingURL(url)
+        }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model else { return .terminateNow }
+        guard let model else { return disconnectVPNBeforeTermination(sender) }
         guard !model.isBusy else {
             model.message = "当前操作尚未完成，已取消退出"
             return .terminateCancel
         }
         guard model.pendingDraftAction == nil else { return .terminateCancel }
-        guard model.isDirty else { return .terminateNow }
-        guard model.beginTerminationGuard(reply: { allow in
-            sender.reply(toApplicationShouldTerminate: allow)
+        guard model.isDirty else { return disconnectVPNBeforeTermination(sender) }
+        guard model.beginTerminationGuard(reply: { [weak self] allow in
+            guard allow else {
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            guard let self else {
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            _ = self.disconnectVPNBeforeTermination(sender)
         }) else {
             return .terminateCancel
         }
@@ -42,6 +114,21 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+
+    private func disconnectVPNBeforeTermination(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if terminationController.begin(completion: { [weak self] error in
+            if let error {
+                self?.model?.message = "退出前未能完全断开 Steer VPN，已取消退出：\(error.localizedDescription)"
+                sender.activate(ignoringOtherApps: true)
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }) {
+            model?.message = "正在完全断开 Steer VPN；断开后自动退出…"
+        }
+        return .terminateLater
+    }
 }
 
 @main
@@ -54,23 +141,30 @@ struct SteerApp: App {
         WindowGroup("Steer", id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 1_080, minHeight: 700)
-                .onAppear { appDelegate.model = model }
+                .onAppear { appDelegate.attach(model: model) }
                 .task { model.loadInitialState() }
-                .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
-                    guard !model.isBusy, !model.isDirty, model.hasInitializedDraft else { return }
-                    model.refreshStatus()
+                .onOpenURL { url in
+                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    model.handleIncomingURL(url)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { notification in
+                    guard NEBackendClient.consumeSteerVPNStatusChange(notification) != nil else { return }
+                    model.handleExternalVPNStatusChange()
                 }
         }
+        .handlesExternalEvents(matching: Set(arrayLiteral: "*"))
         .defaultSize(width: 1_180, height: 760)
         .commands {
             CommandGroup(after: .appInfo) {
+                Button("检查更新…") { HomebrewUpdates.shared.check(manual: true) }
+                Divider()
                 Button("校验配置") { model.validate() }
                     .keyboardShortcut("v", modifiers: [.command, .option])
             }
         }
         MenuBarExtra("Steer", systemImage: model.runtime.healthy ? "checkmark.shield" : "shield") {
             MenuBarContent(model: model)
-                .onAppear { appDelegate.model = model }
+                .onAppear { appDelegate.attach(model: model) }
         }
     }
 }
@@ -80,8 +174,8 @@ private struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button(model.savedEnabled ? "停用 Steer" : "启用 Steer") {
-            model.setEnabledAndApply(!model.savedEnabled)
+        Button(model.isRunning ? "断开 Steer" : "连接 Steer") {
+            model.setEnabledAndApply(!model.isRunning)
         }
         .disabled(!model.canToggleEnabled)
         Divider()
@@ -90,10 +184,10 @@ private struct MenuBarContent: View {
             .disabled(model.isBusy || model.pendingDraftAction != nil)
         Divider()
         Button("打开 Steer") {
-            model.selectedPage = .overview
             openWindow(id: "main")
             NSApplication.shared.activate(ignoringOtherApps: true)
         }
+        Button("检查更新…") { HomebrewUpdates.shared.check(manual: true) }
         Button("退出") { NSApplication.shared.terminate(nil) }
     }
 }

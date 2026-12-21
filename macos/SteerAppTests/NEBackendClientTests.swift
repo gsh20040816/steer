@@ -6,6 +6,21 @@ import XCTest
 import SteerShared
 
 final class NEBackendClientTests: XCTestCase {
+    func testLoopbackStaysOnLo0WhenApplyingSavedIPv4Routes() throws {
+        let routes = #"""
+        [
+          {"destination_address":"127.0.0.0","subnet_mask":"255.0.0.0"},
+          {"destination_address":"127.0.0.1","subnet_mask":"255.255.255.255"},
+          {"destination_address":"0.0.0.0","subnet_mask":"128.0.0.0"},
+          {"destination_address":"10.8.0.0","subnet_mask":"255.255.255.0"},
+          {"destination_address":"192.168.174.220","subnet_mask":"255.255.255.255"}
+        ]
+        """#
+        let decoded = try JSONDecoder().decode([NERouteIPv4Payload].self, from: Data(routes.utf8))
+        XCTAssertEqual(decoded.filter { !$0.isLoopback }.map(\.destinationAddress),
+                       ["0.0.0.0", "10.8.0.0", "192.168.174.220"])
+    }
+
     func testNEBackendClientConfigurationLifecycleAndEmbeddedSingBox() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("steer-ne-test-\(UUID().uuidString)", isDirectory: true)

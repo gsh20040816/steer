@@ -99,6 +99,11 @@ func reachableRuntimeObjects(value Intent) map[string]bool {
 			return
 		}
 		mark("route", route.ID)
+		if route.Kind == "selector" {
+			for _, member := range route.Members {
+				visitRoute(member)
+			}
+		}
 		if route.Kind != "single" {
 			return
 		}
@@ -117,6 +122,11 @@ func reachableRuntimeObjects(value Intent) map[string]bool {
 		}
 	}
 
+	for _, sub := range value.Subscriptions {
+		if sub.SyncEnabled() && sub.DownloadRoute != "" {
+			visitRoute(sub.DownloadRoute)
+		}
+	}
 	for _, rule := range value.Rules {
 		if !rule.Enabled {
 			continue

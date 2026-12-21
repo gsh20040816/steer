@@ -9,16 +9,18 @@ import NetworkExtension
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let workerQueue = DispatchQueue(label: "com.bovmelo.steer.packet-tunnel")
     private var pathMonitor: NWPathMonitor?
+    private var runtimePaths: NEStoragePaths?
     private var appliedSettings: NENetworkSettingsPayload?
 
     private struct CoreEnvelope: Decodable {
         let ok: Bool
         let payload: NENetworkSettingsPayload?
+        let prepare: NEPreparePayload?
         let errorCode: String?
         let error: String?
 
         enum CodingKeys: String, CodingKey {
-            case ok, payload, error
+            case ok, payload, error, prepare
             case errorCode = "error_code"
         }
     }
@@ -27,17 +29,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         options: [String: NSObject]?,
         completionHandler: @escaping (Error?) -> Void
     ) {
-        let candidateOption = (options?[SteerConstants.candidateOptionKey] as? String) ?? ""
+        let token = (options?[SteerConstants.candidateOptionKey] as? String) ?? ""
         workerQueue.async {
-            let paths = NEStoragePaths.shared
+            let finish: (Error?) -> Void = { error in
+                if error != nil {
+                    self.runtimePaths = nil
+                    TunnelService.shared.stop()
+                } else {
+                    TunnelService.shared.completed()
+                }
+                completionHandler(error)
+            }
             do {
-                try paths.prepareContainerAndSeedGeoData(bundle: Bundle(for: Self.self))
+                let (paths, candidateOption) = try TunnelService.shared.prepare(token: token, starting: true)
+                self.runtimePaths = paths
                 let netSettingsPayload = try self.loadNetworkSettingsPayload(paths: paths, candidateDir: candidateOption)
                 let neSettings = Self.buildPacketTunnelSettings(from: netSettingsPayload)
 
                 self.setTunnelNetworkSettings(neSettings) { error in
                     if let error {
-                        completionHandler(error)
+                        finish(error)
                         return
                     }
                     self.workerQueue.async {
@@ -47,18 +58,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             let responseData = try SteerNECoreBridge.tunnelStartData(startReq)
                             let envelope = try JSONDecoder().decode(CoreEnvelope.self, from: responseData)
                             guard envelope.ok else {
-                                completionHandler(Self.makeError(envelope.error ?? "sing-box 隧道启动失败"))
+                                finish(Self.makeError(envelope.error ?? "sing-box 隧道启动失败"))
                                 return
                             }
                             self.startPathMonitoring()
-                            completionHandler(nil)
+                            finish(nil)
                         } catch {
-                            completionHandler(error)
+                            finish(error)
                         }
                     }
                 }
             } catch {
-                completionHandler(error)
+                finish(error)
             }
         }
     }
@@ -68,8 +79,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler: @escaping () -> Void
     ) {
         workerQueue.async {
+            self.runtimePaths = nil
             self.stopPathMonitoring()
             _ = SteerNECoreBridge.tunnelStopData()
+            TunnelService.shared.stop()
             self.appliedSettings = nil
             completionHandler()
         }
@@ -81,15 +94,35 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ) {
         workerQueue.async {
             do {
-                let request = try JSONDecoder().decode(NEOperationRequest.self, from: messageData)
-                if request.operation == "reload" {
-                    self.handleTransactionalReload(
-                        candidateDir: request.candidateDir ?? "",
-                        unchanged: request.unchanged ?? false,
-                        completionHandler: completionHandler
-                    )
+                guard let paths = self.runtimePaths else { throw POSIXError(.ENOTCONN) }
+                var incoming = try JSONDecoder().decode(NEOperationRequest.self, from: messageData)
+                let token = incoming.id
+                incoming.paths = paths
+                incoming.candidateDir = nil
+                incoming.downloadPath = nil
+                let request = incoming
+                if ["delay-test", "wireguard-probe", "domain-live"].contains(request.operation) {
+                    // The tunnel manager snapshots live state under its mutex. Keep
+                    // network I/O off the queue that handles switching and status.
+                    DispatchQueue.global(qos: .utility).async {
+                        do {
+                            completionHandler?(try SteerNECoreBridge.tunnelControlData(request))
+                        } catch {
+                            completionHandler?(Self.encodeErrorReply(error.localizedDescription))
+                        }
+                    }
                     return
                 }
+                if request.operation == "reload" {
+                    let (_, dir) = try TunnelService.shared.prepare(token: token ?? "", starting: false)
+                    self.handleTransactionalReload(candidateDir: dir, unchanged: request.unchanged ?? false) { result in
+                        TunnelService.shared.completed()
+                        completionHandler?(result)
+                    }
+                    return
+                }
+                guard ["status", "logs", "loaded-configuration", "telemetry", "close-connection", "select-proxy"]
+                    .contains(request.operation) else { throw POSIXError(.EPERM) }
                 let replyData = try SteerNECoreBridge.tunnelControlData(request)
                 completionHandler?(replyData)
             } catch {
@@ -197,7 +230,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func loadNetworkSettingsPayload(paths: NEStoragePaths, candidateDir: String) throws -> NENetworkSettingsPayload {
-        var req = NEOperationRequest(operation: "network-settings", paths: paths)
+        var req = NEOperationRequest(operation: "start-network-settings", paths: paths)
         if !candidateDir.isEmpty {
             req.candidateDir = candidateDir
         }
@@ -209,17 +242,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return payload
     }
 
+    override func wake() {
+        workerQueue.async { [weak self] in
+            guard let self, self.pathMonitor != nil else { return }
+            // Even the same address can now be behind a different gateway.
+            // Invalidate only the embedded engine's path, never cycle the VPN.
+            SteerNECoreBridge.updateDefaultInterface(name: "", index: 0)
+            self.startPathMonitoring()
+        }
+    }
+
     private func startPathMonitoring() {
         stopPathMonitoring()
         let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { path in
-            let candidate = path.availableInterfaces.first { Self.isEligibleWANInterface($0) }
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+            guard let self, let monitor, self.pathMonitor === monitor else { return }
+            let candidates = path.availableInterfaces.filter(Self.isEligibleWANInterface)
+            let active = candidates.first { path.usesInterfaceType($0.type) }
+            let candidate = path.status == .satisfied ? (active ?? candidates.first) : nil
             let name = candidate?.name ?? ""
             let index = name.isEmpty ? 0 : Int(if_nametoindex(name))
             SteerNECoreBridge.updateDefaultInterface(name: name, index: index)
         }
         pathMonitor = monitor
-        monitor.start(queue: DispatchQueue(label: "com.bovmelo.steer.path-monitor"))
+        monitor.start(queue: workerQueue)
     }
 
     private func stopPathMonitoring() {
@@ -245,10 +291,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         settings.mtu = NSNumber(value: payload.mtu)
 
         let ipv4 = NEIPv4Settings(addresses: payload.ipv4Addresses, subnetMasks: payload.ipv4SubnetMasks)
-        ipv4.includedRoutes = payload.ipv4IncludedRoutes.map {
+        ipv4.includedRoutes = payload.ipv4IncludedRoutes.filter { !$0.isLoopback }.map {
             NEIPv4Route(destinationAddress: $0.destinationAddress, subnetMask: $0.subnetMask)
         }
-        ipv4.excludedRoutes = payload.ipv4ExcludedRoutes.map {
+        ipv4.excludedRoutes = payload.ipv4ExcludedRoutes.filter { !$0.isLoopback }.map {
             NEIPv4Route(destinationAddress: $0.destinationAddress, subnetMask: $0.subnetMask)
         }
         settings.ipv4Settings = ipv4

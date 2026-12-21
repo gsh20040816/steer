@@ -1,9 +1,9 @@
 # macOS
 
-macOS 版采用 **Apple Network Extension（`NEPacketTunnelProvider` App Extension）+ 进程内静态链接 `libsteerne.a`（Go 核心 + `sing-box 1.14.4`）** 架构：
+macOS 版采用 **Apple Network Extension（`NEPacketTunnelProvider` System Extension）+ 进程内静态链接 `libsteerne.a`（Go 核心 + `sing-box 1.14.4`）** 架构：
 
 - **SwiftUI 图形界面与菜单栏（`Steer.app`）**：和 OpenWrt 的 LuCI、Linux 的网页界面共用同一套 `internal/uispec` 界面契约，通过 `NEBackendClient` 直接调用进程内链接的 `libsteerne.a` 完成配置校验、保存、订阅管理、进程内临时实例测速与 Geo 规则查询，并通过 `NETunnelProviderManager` / `NETunnelProviderSession` 管理隧道生命周期。
-- **数据面扩展（`SteerTunnel.appex`）**：运行在系统 App Sandbox 中的 `NEPacketTunnelProvider`，负责向 macOS 内核下发 `NEPacketTunnelNetworkSettings`（路由、排除网段、MTU `4064` 与作为系统默认解析器的 `NEDNSSettings`），跟踪物理 WAN 网卡变化，并在进程内运行内嵌 `sing-box 1.14.4`。
+- **数据面扩展（`com.bovmelo.steer.packet-tunnel.systemextension`）**：运行在系统 App Sandbox 中的 `NEPacketTunnelProvider`，负责向 macOS 内核下发 `NEPacketTunnelNetworkSettings`（路由、排除网段、MTU `4064` 与作为系统默认解析器的 `NEDNSSettings`），跟踪物理 WAN 网卡变化，并在进程内运行内嵌 `sing-box 1.14.4`。
 
 ```text
 Steer.app (com.bovmelo.steer)
@@ -16,7 +16,7 @@ Steer.app (com.bovmelo.steer)
   │     └── geodata-seed/（自动同步 App Bundle 内置 SRS 规则集）
   └── NETunnelProviderManager / sendProviderMessage
              ↓
-SteerTunnel.appex (com.bovmelo.steer.packet-tunnel, NEPacketTunnelProvider)
+com.bovmelo.steer.packet-tunnel.systemextension (com.bovmelo.steer.packet-tunnel, NEPacketTunnelProvider)
   ├── setTunnelNetworkSettings → 系统 utun 路由表 + 作为默认解析器的 NEDNSSettings
   ├── NWPathMonitor → 跟踪真实 Wi-Fi / 以太网 / 蜂窝物理网卡（排除 awdl0/llw0）
   └── 内嵌 sing-box 1.14.4（dup 接管 utun fd、端口 53 DNS 劫持、热点探测 DHCP DNS 直通、WireGuard 刷新、Clash API 遥测与两阶段事务化热重载）
@@ -30,7 +30,7 @@ SteerTunnel.appex (com.bovmelo.steer.packet-tunnel, NEPacketTunnelProvider)
 
 - **Draft**：界面里正在编辑、还没保存的配置。
 - **Saved**：已经写入 App Group 共享容器 `config/config.json` 的配置。这是唯一的权威配置。
-- **Active**：`SteerTunnel.appex` 内嵌 `sing-box` 当前实际在运行的配置（唯一由扩展在启动和热重载提交时写入 `run/current.json`）。
+- **Active**：`com.bovmelo.steer.packet-tunnel.systemextension` 内嵌 `sing-box` 当前实际在运行的配置。扩展在独立目录重新编译，通过签名校验的 XPC 交换配置，成功后主程序记录对应的本地版本。
 
 ## 图形界面与生命周期
 
@@ -42,7 +42,7 @@ SteerTunnel.appex (com.bovmelo.steer.packet-tunnel, NEPacketTunnelProvider)
 - **实时遥测**：隧道连接期间通过带超时的 `NETunnelProviderSession.sendProviderMessage` 查询扩展进程内回环 Clash API 的实时连接、流量速率与策略组延迟测试。
 - **高级（JSON）**：直接编辑完整 Canonical Intent JSON。
 - **诊断**：显示校验结果、最近一次应用、网络测试和结果摘要、DNS 接管检查，以及按需加载的有界轮转运行日志（`run/logs/tunnel.log`，单文件上限 512 KiB，自动轮转为 `tunnel.log.1`）。
-- **系统**：列出 `SteerTunnel.appex` 扩展状态、App Group 容器、Geo 规则数据清单、系统 VPN Profile 状态与内嵌 `sing-box` 编译特性（`with_gvisor`、`with_quic`、`with_wireguard`、`with_utls`、`with_clash_api`、`with_naive_outbound`），并在检测到旧版 LaunchDaemon 时提供一键迁移清理。保留的用户配置文件不计入“已安装系统组件”，默认卸载系统 VPN 配置后保留用户数据且不会误报残留组件。
+- **系统**：列出 `com.bovmelo.steer.packet-tunnel.systemextension` 扩展状态、App Group 容器、Geo 规则数据清单、系统 VPN Profile 状态与内嵌 `sing-box` 编译特性（`with_gvisor`、`with_quic`、`with_wireguard`、`with_utls`、`with_clash_api`、`with_naive_outbound`），并在检测到旧版 LaunchDaemon 时提供一键迁移清理。保留的用户配置文件不计入“已安装系统组件”，默认卸载系统 VPN 配置后保留用户数据且不会误报残留组件。
 
 工具栏和菜单栏按钮语义：
 
@@ -55,7 +55,7 @@ SteerTunnel.appex (com.bovmelo.steer.packet-tunnel, NEPacketTunnelProvider)
 
 - **未保存修改保护**：应用启动后只自动读取一次配置，关闭主窗口从菜单栏重新打开不会丢失内存中的 Draft。执行重新读取、安装/修复组件或退出应用时，若 Draft 有未保存修改，会弹出「保存 / 丢弃 / 取消」确认；后台 VPN 状态变化通知在 Draft 处于未保存编辑态时不会覆盖草稿。
 - **Revision 冲突三选项**：每次读取记下 SHA-256（revision），保存和应用在文件锁内比对当前 Saved 的 revision。若不一致则返回 `REVISION_CONFLICT`，界面提供「重新读取 Saved / 保留本地 Draft / 强制覆盖」（强制覆盖携带最新 revision 再次原子比对，不跳过并发保护）。
-- **订阅与测速**：订阅节点存储在 App Group 的 `state/subscription-nodes/<订阅 ID>.json` 中，不写入 `config.json` 也不抢占 revision。隧道运行期间或主界面空闲时，每 5 分钟自动检查到期（`AutomaticUpdateDue`）的启用订阅并静默刷新节点存储（不隐式触发 Apply）。节点与单节点路由测速在应用进程内启动绑定到物理 WAN 网卡的临时 `sing-box` 回环 Mixed 监听器完成测量。
+- **订阅与测速**：订阅节点存储在 App Group 的 `state/subscription-nodes/<订阅 ID>.json` 中，不写入 `config.json` 也不抢占 revision。应用运行且隧道已连接时，每 5 分钟自动检查到期（`AutomaticUpdateDue`）的启用订阅并静默刷新节点存储（不隐式触发 Apply）。节点与单节点路由测速在应用进程内启动绑定到物理 WAN 网卡的临时 `sing-box` 回环 Mixed 监听器完成测量。
 
 ## DNS、热点认证（Captive Portal）与 AirDrop 保护
 
@@ -77,7 +77,7 @@ SteerTunnel.appex (com.bovmelo.steer.packet-tunnel, NEPacketTunnelProvider)
 ## 故障排查
 
 - **提示“Network Extension 隧道未连接”**：打开 macOS「系统设置 → VPN」确认 `Steer` 配置存在且处于启用状态；若为源码自行构建，请确认 Xcode 中两个 Target 均使用了含 `Packet Tunnel` 与 `App Groups` 能力的有效 Provisioning Profile。
-- **查看运行日志**：在应用「诊断」页按需加载日志，或直接查看 `~/Library/Group Containers/group.com.bovmelo.steer/Library/Application Support/Steer/run/logs/tunnel.log`。
+- **查看运行日志** 在 Steer 已连接时打开「诊断」，读取扩展提供的近期日志。
 
 ## 不支持的功能
 

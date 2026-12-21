@@ -24,7 +24,7 @@ var optionNames = map[string]map[string]bool{
 	"node":         set("enabled", "name", "type", "server", "server_port", "domain_strategy", "uuid", "username", "flow", "packet_encoding", "password", "method", "plugin", "plugin_options", "security", "alter_id", "version", "network", "transport", "transport_path", "transport_host", "service_name", "congestion_control", "udp_relay_mode", "udp_over_stream", "zero_rtt_handshake", "heartbeat", "quic", "quic_congestion_control", "insecure_concurrency", "private_key", "host_key", "executable_path", "data_directory", "host_key_algorithms", "server_ports", "extra_args", "alpn", "hop_interval", "obfs_type", "obfs_password", "up_mbps", "down_mbps", "tls_server_name", "insecure", "reality_public_key", "reality_short_id", "utls_fingerprint", "source_subscription", "source_fingerprint", "pinned_stale"),
 	"subscription": set("enabled", "name", "url", "mode", "update_interval"),
 	"route":        set("enabled", "name", "kind", "node", "nodes", "udp_node", "udp_nodes", "detour", "source_subscription"),
-	"dns_profile":  set("enabled", "name", "protocol", "server", "server_port", "domain_strategy", "tls_server_name", "path", "insecure", "source_subscription"),
+	"dns_profile":  set("enabled", "name", "protocol", "server", "server_port", "query_route", "domain_strategy", "tls_server_name", "path", "insecure", "source_subscription"),
 	"local_proxy":  set("enabled", "name", "protocol", "listen", "listen_port", "username", "password"),
 	"rule_set":     set("enabled", "name", "format", "url", "detour", "update_interval", "source_subscription"),
 	"rule":         set("enabled", "default", "name", "dns_profile", "route", "source_subscription", "inbound", "rule_set", "domain_match", "ip_match", "source_ip_cidr", "source_mac_address", "network", "protocol", "port", "port_range"),
@@ -285,7 +285,7 @@ func decodeDNSProfile(s uci.Section) (model.DNSProfile, error) {
 	}
 	return model.DNSProfile{
 		ID: s.ID, Enabled: enabled, Name: s.Options["name"], Protocol: s.Options["protocol"], Server: s.Options["server"], ServerPort: port,
-		DomainStrategy: s.Options["domain_strategy"], TLSServerName: s.Options["tls_server_name"], Path: s.Options["path"], Insecure: insecure,
+		QueryRoute: s.Options["query_route"], DomainStrategy: s.Options["domain_strategy"], TLSServerName: s.Options["tls_server_name"], Path: s.Options["path"], Insecure: insecure,
 		SourceSubscription: s.Options["source_subscription"],
 	}, nil
 }

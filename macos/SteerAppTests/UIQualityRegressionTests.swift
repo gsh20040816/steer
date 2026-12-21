@@ -106,7 +106,9 @@ final class UIQualityRegressionTests: XCTestCase {
         let model = AppModel()
         model.rawJSON = #"""
         {
-          "main": {"schema_version": 10},
+          "main": {"schema_version": 10, "dns_groups": [
+            {"profile":"dns-cf","route":"direct","members":["dns-cf"],"strategy":"manual","exit":"direct"}
+          ]},
           "nodes": [
             {"id": "node-hk1", "enabled": true, "name": "HK-01", "type": "trojan", "server": "hk.example", "server_port": 443}
           ],
@@ -115,7 +117,7 @@ final class UIQualityRegressionTests: XCTestCase {
             {"id": "route-hk", "enabled": true, "name": "香港专线", "kind": "single", "node": "node-hk1"}
           ],
           "dns_profiles": [
-            {"id": "dns-cf", "enabled": true, "name": "Cloudflare DoH", "protocol": "https", "server": "1.1.1.1", "server_port": 443}
+            {"id": "dns-cf", "enabled": true, "name": "Cloudflare DoH", "protocol": "https", "server": "1.1.1.1", "server_port": 443, "query_route":"route-hk"}
           ],
           "local_proxies": [
             {"id": "proxy-lan", "enabled": true, "name": "局域网代理", "protocol": "mixed", "listen": "127.0.0.1", "listen_port": 1090}
@@ -124,8 +126,8 @@ final class UIQualityRegressionTests: XCTestCase {
         """#
 
         XCTAssertEqual(model.displayName(forCompilerTag: "steer-dns-bootstrap"), "Bootstrap DNS")
-        XCTAssertEqual(model.displayName(forCompilerTag: "steer-dns-dns-cf-via-route-hk"), "Cloudflare DoH（经 香港专线）")
-        XCTAssertEqual(model.displayName(forCompilerTag: "steer-dns-dns-cf-via-direct"), "Cloudflare DoH（经 直连）")
+        XCTAssertEqual(model.displayName(forCompilerTag: "steer-dns-dns-cf-via-route-hk"), "Cloudflare DoH（查询经 香港专线）")
+        XCTAssertEqual(model.displayName(forCompilerTag: "steer-dns-dns-cf-via-direct"), "Cloudflare DoH（查询经 直连）")
         XCTAssertEqual(model.displayName(forCompilerTag: "steer-route-route-hk-node-node-hk1"), "香港专线 / HK-01")
         XCTAssertEqual(model.displayName(forCompilerTag: "cfg01ab23"), "未命名出口")
         XCTAssertEqual(model.displayName(forCompilerTag: "steer-node-node-missing"), "未命名节点")
@@ -135,7 +137,7 @@ final class UIQualityRegressionTests: XCTestCase {
             rule: "server=steer-dns-dns-cf-via-route-hk => route(steer-route-route-hk)",
             payload: ""
         )
-        XCTAssertEqual(dnsRuleDisplay, "server=Cloudflare DoH（经 香港专线）")
+        XCTAssertEqual(dnsRuleDisplay, "server=Cloudflare DoH（查询经 香港专线）")
         XCTAssertFalse(dnsRuleDisplay.contains("steer-dns-"))
         XCTAssertFalse(dnsRuleDisplay.contains("dns-cf"))
         XCTAssertFalse(dnsRuleDisplay.contains("route-hk"))
@@ -307,16 +309,16 @@ final class UIQualityRegressionTests: XCTestCase {
         ]
         defer { _ = cancellables }
 
-        model.navigation.selectedPage = .nodes
-        model.navigation.nodesSubTab = .nodes
-        model.navigation.connectionsSubTab = .diagnostics
+        model.navigation.selectedPage = .rules
+        model.navigation.rulesSubTab = .nodes
+        model.navigation.diagnosticsSubTab = .network
         model.navigation.settingsSubTab = .system
         model.navigateToDestination("routes")
 
         XCTAssertEqual(modelChanges, 0)
         XCTAssertEqual(navigationChanges, 6)
-        XCTAssertEqual(model.selectedPage, .nodes)
-        XCTAssertEqual(model.nodesSubTab, .routes)
+        XCTAssertEqual(model.selectedPage, .rules)
+        XCTAssertEqual(model.rulesSubTab, .routes)
     }
 
     func testUnchangedSubscriptionNodesRefreshSkipsAppModelNotification() async throws {

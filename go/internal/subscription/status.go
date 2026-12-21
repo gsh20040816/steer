@@ -39,6 +39,7 @@ type StaleNode struct {
 // LastSuccess and LastFailure are independent so a failed refresh never
 // destroys the last known-good inventory facts.
 type Status struct {
+	AutomaticRoute string          `json:"automatic_route,omitempty"`
 	ID             string          `json:"id"`
 	Name           string          `json:"name,omitempty"`
 	URL            string          `json:"url"`
@@ -83,6 +84,9 @@ func Statuses(saved model.Intent, stateDirectory string) []Status {
 			previous = &snapshot
 		}
 		st := BuildStatus(configured, saved.Nodes, saved.Routes, previous, err)
+		if r, err := AutomaticDownloadRoute(saved, configured); err == nil {
+			st.AutomaticRoute = r.ID
+		}
 		for _, r := range saved.Routes {
 			if r.SourceSubscription == configured.ID {
 				st.RouteCount++
@@ -179,6 +183,12 @@ func SafeFailureSummary(err error) string {
 	if err == nil {
 		return "subscription update failed"
 	}
+	if errors.Is(err, ErrDownloadRoute) {
+		return "订阅下载出口不可用，请检查出口设置和 Steer 连接"
+	}
+	if errors.Is(err, ErrDownloadOffline) {
+		return "请先连接 Steer，再通过所选出口同步"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "subscription request timed out"
 	}
@@ -196,13 +206,15 @@ func SafeFailureSummary(err error) string {
 		}
 	}
 	for fragment, summary := range map[string]string{
-		"absolute HTTP or HTTPS URL":      "subscription URL is invalid",
-		"exceeds the 16 MiB size limit":   "subscription exceeds the 16 MiB size limit",
-		"contains no valid nodes":         "subscription contains no valid nodes",
-		"policy subscription requires":    "policy subscription requires a sing-box policy document",
-		"invalid update interval":         "subscription update interval is invalid",
-		"invalid candidate":               "downloaded nodes conflict with the saved configuration",
-		"configuration revision conflict": "saved configuration changed during the update",
+		"absolute HTTP or HTTPS URL":                  "subscription URL is invalid",
+		"exceeds the 16 MiB size limit":               "subscription exceeds the 16 MiB size limit",
+		"contains no valid nodes":                     "subscription contains no valid nodes",
+		"missing rule source route section":           "未找到分流规则，请使用完整策略链接或只勾选节点",
+		"policy needs unavailable subscription nodes": "规则引用了不可用的出口，请检查节点来源或使用完整策略链接",
+		"policy subscription requires":                "policy subscription requires a sing-box policy document",
+		"invalid update interval":                     "subscription update interval is invalid",
+		"invalid candidate":                           "downloaded nodes conflict with the saved configuration",
+		"configuration revision conflict":             "saved configuration changed during the update",
 	} {
 		if strings.Contains(message, fragment) {
 			return summary

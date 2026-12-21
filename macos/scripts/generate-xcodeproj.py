@@ -114,23 +114,26 @@ def generate_pbxproj() -> None:
     app_info_ref = pbx_id("fileref:SteerApp/Info.plist")
     app_ent_ref = pbx_id("fileref:SteerApp/SteerApp.entitlements")
     assets_ref = pbx_id("fileref:SteerApp/Assets.xcassets")
+    update_ref = pbx_id("fileref:scripts/update-steer.command")
+    update_bf = pbx_id("buildfile:app:update-steer.command")
     uninstaller_ref = pbx_id("fileref:scripts/uninstall-embedded-payload.sh")
     tun_info_ref = pbx_id("fileref:SteerTunnel/Info.plist")
     tun_ent_ref = pbx_id("fileref:SteerTunnel/SteerTunnel.entitlements")
     libsteerne_ref = pbx_id("fileref:Build/SteerNECore/libsteerne.a")
     app_product_ref = pbx_id("product:Steer.app")
-    tun_product_ref = pbx_id("product:SteerTunnel.appex")
+    tun_product_ref = pbx_id(f"product:{TUNNEL_BUNDLE_ID}.systemextension")
 
     file_refs.extend([
         f'\t\t{app_info_ref} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; }};',
         f'\t\t{app_ent_ref} /* SteerApp.entitlements */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SteerApp.entitlements; sourceTree = "<group>"; }};',
         f'\t\t{assets_ref} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; }};',
         f'\t\t{uninstaller_ref} /* uninstall-embedded-payload.sh */ = {{isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "uninstall-embedded-payload.sh"; path = "scripts/uninstall-embedded-payload.sh"; sourceTree = "<group>"; }};',
+        f'\t\t{update_ref} /* update-steer.command */ = {{isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "update-steer.command"; path = "scripts/update-steer.command"; sourceTree = "<group>"; }};',
         f'\t\t{tun_info_ref} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; }};',
         f'\t\t{tun_ent_ref} /* SteerTunnel.entitlements */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SteerTunnel.entitlements; sourceTree = "<group>"; }};',
         f'\t\t{libsteerne_ref} /* libsteerne.a */ = {{isa = PBXFileReference; lastKnownFileType = archive.ar; name = libsteerne.a; path = Build/SteerNECore/libsteerne.a; sourceTree = "<group>"; }};',
         f'\t\t{app_product_ref} /* Steer.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Steer.app; sourceTree = BUILT_PRODUCTS_DIR; }};',
-        f'\t\t{tun_product_ref} /* SteerTunnel.appex */ = {{isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SteerTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; }};',
+        f'\t\t{tun_product_ref} /* {TUNNEL_BUNDLE_ID}.systemextension */ = {{isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = {TUNNEL_BUNDLE_ID}.systemextension; sourceTree = BUILT_PRODUCTS_DIR; }};',
     ])
 
     assets_bf = pbx_id("buildfile:app:Assets.xcassets")
@@ -141,12 +144,13 @@ def generate_pbxproj() -> None:
     build_files.extend([
         f"\t\t{assets_bf} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref} /* Assets.xcassets */; }};",
         f"\t\t{uninstaller_bf} /* uninstall-embedded-payload.sh in Resources */ = {{isa = PBXBuildFile; fileRef = {uninstaller_ref} /* uninstall-embedded-payload.sh */; }};",
-        f"\t\t{embed_tun_bf} /* SteerTunnel.appex in Embed App Extensions */ = {{isa = PBXBuildFile; fileRef = {tun_product_ref} /* SteerTunnel.appex */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};",
+        f"\t\t{update_bf} /* update-steer.command in Resources */ = {{isa = PBXBuildFile; fileRef = {update_ref} /* update-steer.command */; }};",
+        f"\t\t{embed_tun_bf} /* {TUNNEL_BUNDLE_ID}.systemextension in Embed System Extensions */ = {{isa = PBXBuildFile; fileRef = {tun_product_ref} /* {TUNNEL_BUNDLE_ID}.systemextension */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};",
         f"\t\t{lib_app_bf} /* libsteerne.a in Frameworks */ = {{isa = PBXBuildFile; fileRef = {libsteerne_ref} /* libsteerne.a */; }};",
         f"\t\t{lib_tun_bf} /* libsteerne.a in Frameworks */ = {{isa = PBXBuildFile; fileRef = {libsteerne_ref} /* libsteerne.a */; }};",
     ])
 
-    app_resource_bfs = [assets_bf, uninstaller_bf]
+    app_resource_bfs = [assets_bf, uninstaller_bf, update_bf]
     app_fw_bfs = [lib_app_bf]
     tun_fw_bfs = [lib_tun_bf]
 
@@ -243,15 +247,15 @@ def generate_pbxproj() -> None:
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		{app_embed_phase} /* Embed App Extensions */ = {{
+		{app_embed_phase} /* Embed System Extensions */ = {{
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Library/SystemExtensions";
+			dstSubfolderSpec = 16;
 			files = (
-				{embed_tun_bf} /* SteerTunnel.appex in Embed App Extensions */,
+				{embed_tun_bf} /* {TUNNEL_BUNDLE_ID}.systemextension in Embed System Extensions */,
 			);
-			name = "Embed App Extensions";
+			name = "Embed System Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
 /* End PBXCopyFilesBuildPhase section */
@@ -287,6 +291,7 @@ def generate_pbxproj() -> None:
 				{app_group_id} /* SteerApp */,
 				{tun_group_id} /* SteerTunnel */,
 				{uninstaller_ref} /* uninstall-embedded-payload.sh */,
+				{update_ref} /* update-steer.command */,
 				{fw_group_id} /* Frameworks */,
 				{prod_group_id} /* Products */,
 			);
@@ -328,7 +333,7 @@ def generate_pbxproj() -> None:
 			isa = PBXGroup;
 			children = (
 				{app_product_ref} /* Steer.app */,
-				{tun_product_ref} /* SteerTunnel.appex */,
+				{tun_product_ref} /* {TUNNEL_BUNDLE_ID}.systemextension */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -343,7 +348,7 @@ def generate_pbxproj() -> None:
 				{app_sources_phase} /* Sources */,
 				{app_fw_phase} /* Frameworks */,
 				{app_res_phase} /* Resources */,
-				{app_embed_phase} /* Embed App Extensions */,
+				{app_embed_phase} /* Embed System Extensions */,
 			);
 			buildRules = (
 			);
@@ -369,8 +374,8 @@ def generate_pbxproj() -> None:
 			);
 			name = SteerTunnel;
 			productName = SteerTunnel;
-			productReference = {tun_product_ref} /* SteerTunnel.appex */;
-			productType = "com.apple.product-type.app-extension";
+			productReference = {tun_product_ref} /* {TUNNEL_BUNDLE_ID}.systemextension */;
+			productType = "com.apple.product-type.system-extension";
 		}};
 /* End PBXNativeTarget section */
 
@@ -480,8 +485,9 @@ def generate_pbxproj() -> None:
 				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
+				REGISTER_APP_GROUPS = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = {DEVELOPMENT_TEAM};
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -510,8 +516,9 @@ def generate_pbxproj() -> None:
 				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
+				REGISTER_APP_GROUPS = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = {DEVELOPMENT_TEAM};
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -562,7 +569,8 @@ def generate_pbxproj() -> None:
 				CODE_SIGN_ENTITLEMENTS = SteerTunnel/SteerTunnel.entitlements;
 				INFOPLIST_FILE = SteerTunnel/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = "{TUNNEL_BUNDLE_ID}";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "{TUNNEL_BUNDLE_ID}";
+				PRODUCT_MODULE_NAME = SteerTunnel;
 				SKIP_INSTALL = YES;
 			}};
 			name = Debug;
@@ -573,7 +581,8 @@ def generate_pbxproj() -> None:
 				CODE_SIGN_ENTITLEMENTS = SteerTunnel/SteerTunnel.entitlements;
 				INFOPLIST_FILE = SteerTunnel/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = "{TUNNEL_BUNDLE_ID}";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "{TUNNEL_BUNDLE_ID}";
+				PRODUCT_MODULE_NAME = SteerTunnel;
 				SKIP_INSTALL = YES;
 			}};
 			name = Release;

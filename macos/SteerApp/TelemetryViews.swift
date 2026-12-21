@@ -2,26 +2,6 @@
 
 import SwiftUI
 
-struct LiveConnectionItem: Identifiable, Hashable {
-    let id: String
-    let host: String
-    let destinationIP: String
-    let destinationPort: String
-    let sourceIP: String
-    let network: String
-    let rule: String
-    let rulePayload: String
-    let chains: [String]
-    let download: UInt64
-    let upload: UInt64
-    let start: String
-
-    var targetDisplay: String {
-        let base = host.isEmpty ? destinationIP : host
-        return destinationPort.isEmpty ? base : "\(base):\(destinationPort)"
-    }
-}
-
 struct TelemetryProxyInfo: Decodable, Hashable, Sendable {
     let name: String
     let type: String
@@ -71,6 +51,9 @@ struct TelemetrySnapshot: Decodable, Sendable {
         let destinationIP: String
         let destinationPort: String
         let sourceIP: String
+        let sourcePort: String
+        let inbound: String
+        let listenerPort: UInt16?
         let network: String
         let rule: String
         let rulePayload: String
@@ -84,6 +67,9 @@ struct TelemetrySnapshot: Decodable, Sendable {
             case destinationIP = "destination_ip"
             case destinationPort = "destination_port"
             case sourceIP = "source_ip"
+            case sourcePort = "source_port"
+            case inbound = "type"
+            case listenerPort = "listener_port"
             case rulePayload = "rule_payload"
         }
 
@@ -93,6 +79,9 @@ struct TelemetrySnapshot: Decodable, Sendable {
             destinationIP: String = "",
             destinationPort: String = "",
             sourceIP: String = "",
+            sourcePort: String = "",
+            inbound: String = "",
+            listenerPort: UInt16? = nil,
             network: String = "",
             rule: String = "",
             rulePayload: String = "",
@@ -106,6 +95,9 @@ struct TelemetrySnapshot: Decodable, Sendable {
             self.destinationIP = destinationIP
             self.destinationPort = destinationPort
             self.sourceIP = sourceIP
+            self.sourcePort = sourcePort
+            self.inbound = inbound
+            self.listenerPort = listenerPort
             self.network = network
             self.rule = rule
             self.rulePayload = rulePayload
@@ -122,6 +114,9 @@ struct TelemetrySnapshot: Decodable, Sendable {
             destinationIP = try container.decodeIfPresent(String.self, forKey: .destinationIP) ?? ""
             destinationPort = try container.decodeIfPresent(String.self, forKey: .destinationPort) ?? ""
             sourceIP = try container.decodeIfPresent(String.self, forKey: .sourceIP) ?? ""
+            sourcePort = try container.decodeIfPresent(String.self, forKey: .sourcePort) ?? ""
+            listenerPort = try container.decodeIfPresent(UInt16.self, forKey: .listenerPort)
+            inbound = try container.decodeIfPresent(String.self, forKey: .inbound) ?? ""
             network = try container.decodeIfPresent(String.self, forKey: .network) ?? ""
             rule = try container.decodeIfPresent(String.self, forKey: .rule) ?? ""
             rulePayload = try container.decodeIfPresent(String.self, forKey: .rulePayload) ?? ""
@@ -162,21 +157,33 @@ struct TelemetrySnapshot: Decodable, Sendable {
     }
 }
 
+struct TunnelProbe: Sendable {
+    let routeID: String
+    let tunnelID: String
+    let target: String
+    let download: Bool
+
+    var key: String { tunnelID + (download ? ":download" : ":connect") }
+}
+
 struct TelemetryBackendClient: Sendable {
     let fetchTelemetry: @Sendable () async throws -> TelemetrySnapshot
     let closeConnection: @Sendable (String?) async throws -> Void
     let selectProxy: @Sendable (String, String) async throws -> Void
+    let testTunnel: @Sendable (TunnelProbe) async throws -> String
     let testDelay: @Sendable (String?, String?) async throws -> [String: Int]
 
     init(
         fetchTelemetry: @escaping @Sendable () async throws -> TelemetrySnapshot,
         closeConnection: @escaping @Sendable (String?) async throws -> Void,
         selectProxy: @escaping @Sendable (String, String) async throws -> Void,
+        testTunnel: @escaping @Sendable (TunnelProbe) async throws -> String = { _ in throw BackendClientError.helperUnavailable },
         testDelay: @escaping @Sendable (String?, String?) async throws -> [String: Int] = { _, _ in [:] }
     ) {
         self.fetchTelemetry = fetchTelemetry
         self.closeConnection = closeConnection
         self.selectProxy = selectProxy
+        self.testTunnel = testTunnel
         self.testDelay = testDelay
     }
 
@@ -184,6 +191,7 @@ struct TelemetryBackendClient: Sendable {
         fetchTelemetry: { try await NEBackendClient.fetchTelemetry() },
         closeConnection: { try await NEBackendClient.closeTelemetryConnection(id: $0) },
         selectProxy: { try await NEBackendClient.selectTelemetryProxy(group: $0, target: $1) },
+        testTunnel: { try await NEBackendClient.testTunnel($0) },
         testDelay: { try await NEBackendClient.testTelemetryDelay(group: $0, target: $1) }
     )
 }
@@ -201,8 +209,19 @@ final class TelemetryMonitor: ObservableObject {
     @Published var upHistoryKBps: [Double] = Array(repeating: 0, count: 30)
     @Published var connections: [LiveConnectionItem] = []
     @Published var proxies: [String: TelemetryProxyInfo] = [:]
-    @Published var isTestingDelay = false
+    private var delayRequests = Set<String>()
+    var isTestingDelay: Bool { !delayRequests.isEmpty }
+    @Published private(set) var runningDelayTags = Set<String>()
+    @Published private(set) var testingTunnels = Set<String>()
+    @Published private(set) var runningTunnels = Set<String>()
+    @Published private(set) var tunnelResults: [String: ProbeLatestPresentation] = [:]
+    @Published private(set) var testingDelayTags: Set<String> = []
+    @Published private(set) var failedDelayTags: Set<String> = []
+    private var delaySequence: UInt64 = 0
     @Published var memberDelays: [String: Int] = [:]
+    @Published private var requestedSelections: [String: String] = [:]
+    @Published private(set) var selectionErrors: [String: String] = [:]
+    var pendingSelections: Set<String> { Set(requestedSelections.keys) }
 
     private var timer: Timer?
     private var prevDown: UInt64?
@@ -222,7 +241,7 @@ final class TelemetryMonitor: ObservableObject {
         poll()
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, !self.isTimerPollInFlight, self.activeSelectCount == 0 else { return }
+                guard let self, !self.isTimerPollInFlight, self.requestedSelections.isEmpty else { return }
                 self.poll(isTimerTick: true)
             }
         }
@@ -249,59 +268,99 @@ final class TelemetryMonitor: ObservableObject {
                 } else {
                     self.resetUnavailableState()
                 }
+                self.confirmSelections()
             } catch {
                 guard sequence == self.pollSequence, self.activeSelectCount == 0 else { return }
                 self.resetUnavailableState()
+                self.confirmSelections()
             }
         }
     }
 
     func resetUnavailableState() {
-        available = false
-        downRateBps = 0
-        upRateBps = 0
-        connections = []
-        proxies = [:]
-        memberDelays = [:]
+        if available { available = false }
+        if downRateBps != 0 { downRateBps = 0 }
+        if upRateBps != 0 { upRateBps = 0 }
+        if !connections.isEmpty { connections = [] }
+        if !proxies.isEmpty { proxies = [:] }
+        invalidateDelays()
         prevDown = nil
         prevUp = nil
         prevPollTime = nil
     }
 
+    func invalidateDelays() {
+        delaySequence &+= 1
+        if !memberDelays.isEmpty { memberDelays = [:] }
+        if !failedDelayTags.isEmpty { failedDelayTags = [] }
+        if !testingDelayTags.isEmpty { testingDelayTags = [] }
+        delayRequests.removeAll()
+        if !runningDelayTags.isEmpty { runningDelayTags = [] }
+        if !testingTunnels.isEmpty { testingTunnels = [] }
+        if !runningTunnels.isEmpty { runningTunnels = [] }
+        if !tunnelResults.isEmpty { tunnelResults = [:] }
+    }
+
     func delayMS(for tag: String) -> Int? {
+        guard !failedDelayTags.contains(tag), !testingDelayTags.contains(tag) else { return nil }
         if let live = memberDelays[tag], live > 0 { return live }
         if let hist = proxies[tag]?.delayMS, hist > 0 { return hist }
         return nil
     }
 
     func testRouteDelays(groups: [String], targets: [String]) {
-        let uniqueGroups = Array(Set(groups.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
-        let uniqueTargets = Array(Set(targets.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
-        guard !isTestingDelay, !uniqueGroups.isEmpty || !uniqueTargets.isEmpty else { return }
-        isTestingDelay = true
-        Task { [weak self] in
-            guard let self else { return }
-            defer {
-                self.isTestingDelay = false
-                self.poll()
+        for group in groups where !group.isEmpty {
+            enqueueDelay(group: group, target: nil, tags: proxies[group]?.all ?? [])
+        }
+        for tag in targets where !tag.isEmpty && !testingDelayTags.contains(tag) {
+            enqueueDelay(group: nil, target: tag, tags: [tag])
+        }
+    }
+
+    private func enqueueDelay(group: String?, target: String?, tags: [String]) {
+        let key = group.map { "group:" + $0 } ?? "target:" + (target ?? "")
+        guard delayRequests.insert(key).inserted else { return }
+        let sequence = delaySequence
+        testingDelayTags.formUnion(tags)
+        ProbeQueue.connections.enqueue { [weak self] in
+            guard let self, self.delaySequence == sequence else { return }
+            self.runningDelayTags.formUnion(tags)
+            let batch = (try? await self.client.testDelay(group, target)) ?? [:]
+            guard self.delaySequence == sequence else { return }
+            for tag in tags.isEmpty ? Array(batch.keys) : tags {
+                if let ms = batch[tag], ms > 0 {
+                    self.memberDelays[tag] = ms
+                    self.failedDelayTags.remove(tag)
+                } else {
+                    self.memberDelays[tag] = nil
+                    self.failedDelayTags.insert(tag)
+                }
             }
-            await withTaskGroup(of: [String: Int].self) { group in
-                for g in uniqueGroups {
-                    group.addTask {
-                        (try? await self.client.testDelay(g, nil)) ?? [:]
-                    }
-                }
-                for t in uniqueTargets {
-                    group.addTask {
-                        (try? await self.client.testDelay(nil, t)) ?? [:]
-                    }
-                }
-                for await batch in group {
-                    for (tag, ms) in batch where ms > 0 {
-                        self.memberDelays[tag] = ms
-                    }
-                }
+            self.delayRequests.remove(key)
+            self.runningDelayTags.subtract(tags)
+            self.testingDelayTags.subtract(tags)
+            if !self.isTestingDelay { self.poll() }
+        }
+    }
+
+    func testTunnel(_ probe: TunnelProbe) {
+        guard available, !probe.target.isEmpty, !testingTunnels.contains(probe.key) else { return }
+        let sequence = delaySequence
+        testingTunnels.insert(probe.key)
+        ProbeQueue.forTest(download: probe.download).enqueue { [weak self] in
+            guard let self, self.delaySequence == sequence else { return }
+            self.runningTunnels.insert(probe.key)
+            let result: ProbeLatestPresentation
+            do {
+                let value = try await self.client.testTunnel(probe)
+                result = .init(id: probe.target, text: value, compact: value, ok: true, stale: false)
+            } catch {
+                result = .init(id: probe.target, text: error.localizedDescription, compact: "失败", ok: false, stale: false)
             }
+            guard self.delaySequence == sequence else { return }
+            self.tunnelResults[probe.key] = result
+            self.runningTunnels.remove(probe.key)
+            self.testingTunnels.remove(probe.key)
         }
     }
 
@@ -313,30 +372,56 @@ final class TelemetryMonitor: ObservableObject {
         }
     }
 
+    /// Only expose an active outlet when the running selector matches the draft.
+    func activeTarget(for selector: RouteSelector, connected: Bool) -> String? {
+        guard connected, available, let proxy = proxies[selector.group],
+              proxy.type.caseInsensitiveCompare("selector") == .orderedSame,
+              selector.memberProblem == nil else { return nil }
+        let tags = selector.members.map(\.tag)
+        guard proxy.all == tags, tags.contains(proxy.now) else { return nil }
+        return proxy.now
+    }
+
+    func selectRoute(_ selector: RouteSelector, target: String, connected: Bool) {
+        guard let current = activeTarget(for: selector, connected: connected),
+              current != target, selector.members.contains(where: { $0.tag == target }) else { return }
+        selectProxy(group: selector.group, target: target)
+    }
+
     func selectProxy(group: String, target: String) {
         let cleanGroup = group.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanGroup.isEmpty, !cleanTarget.isEmpty else { return }
+        guard !cleanGroup.isEmpty, !cleanTarget.isEmpty, requestedSelections[cleanGroup] == nil,
+              available, let current = proxies[cleanGroup], current.now != cleanTarget,
+              current.type.caseInsensitiveCompare("selector") == .orderedSame,
+              current.all.contains(cleanTarget) else { return }
 
+        // Keep showing the last live choice until a fresh snapshot confirms the change.
         pollSequence &+= 1
-        if let existing = proxies[cleanGroup], existing.now != cleanTarget {
-            proxies[cleanGroup] = TelemetryProxyInfo(
-                name: existing.name,
-                type: existing.type,
-                now: cleanTarget,
-                all: existing.all,
-                delayMS: existing.delayMS
-            )
-        }
+        requestedSelections[cleanGroup] = cleanTarget
+        selectionErrors[cleanGroup] = nil
         activeSelectCount += 1
         Task { [weak self] in
             guard let self else { return }
-            try? await self.client.selectProxy(cleanGroup, cleanTarget)
-            self.activeSelectCount = max(0, self.activeSelectCount - 1)
-            if self.activeSelectCount == 0 {
+            do {
+                try await self.client.selectProxy(cleanGroup, cleanTarget)
+            } catch {
+                self.selectionErrors[cleanGroup] = "切换失败，请重试"
+                self.requestedSelections[cleanGroup] = nil
+            }
+            self.activeSelectCount -= 1
+            if self.activeSelectCount == 0, !self.requestedSelections.isEmpty {
                 self.poll()
             }
         }
+    }
+
+    private func confirmSelections() {
+        guard !requestedSelections.isEmpty else { return }
+        for (group, target) in requestedSelections where proxies[group]?.now != target {
+            selectionErrors[group] = available ? "运行中的出口与所选不一致，请重试" : "暂时无法确认切换结果"
+        }
+        requestedSelections.removeAll()
     }
 
     private func apply(_ payload: TelemetrySnapshot) {
@@ -358,7 +443,7 @@ final class TelemetryMonitor: ObservableObject {
         if uploadTotal != payload.uploadTotal { uploadTotal = payload.uploadTotal }
         if proxies != payload.proxies { proxies = payload.proxies }
         for (tag, info) in payload.proxies where info.delayMS > 0 {
-            if memberDelays[tag] == nil {
+            if memberDelays[tag] == nil && !failedDelayTags.contains(tag) && !testingDelayTags.contains(tag) {
                 memberDelays[tag] = info.delayMS
             }
         }
@@ -381,7 +466,10 @@ final class TelemetryMonitor: ObservableObject {
                 chains: raw.chains,
                 download: raw.download,
                 upload: raw.upload,
-                start: raw.start
+                start: raw.start,
+                sourcePort: raw.sourcePort,
+                inbound: raw.inbound,
+                listenerPort: raw.listenerPort
             )
         }
         if connections != nextConnections {
@@ -455,12 +543,7 @@ struct TelemetryOverviewCard: View {
                 statCell(title: "实时下行 / 上行", value: "↓ \(formatSteerRate(monitor.downRateBps))  ↑ \(formatSteerRate(monitor.upRateBps))")
                 Divider().frame(height: 28)
                 statCell(title: "累计代理流量", value: formatSteerBytes(monitor.downloadTotal + monitor.uploadTotal))
-                Divider().frame(height: 28)
-                statCell(title: "活跃连接", value: "\(monitor.connections.count) 条")
                 Spacer()
-                Text(monitor.available ? "实时遥测已连接" : "等待本地服务遥测")
-                    .font(.caption)
-                    .foregroundStyle(monitor.available ? .green : .secondary)
             }
             ThroughputCanvasView(downKBps: monitor.downHistoryKBps, upKBps: monitor.upHistoryKBps)
         }
@@ -479,11 +562,51 @@ struct TelemetryOverviewCard: View {
 struct LiveConnectionsView: View {
     @ObservedObject var monitor: TelemetryMonitor
     @ObservedObject var model: AppModel
+    var isActive = true
     @State private var searchText: String = ""
     @State private var selectedID: String?
+    var lookupOwners: @Sendable ([ConnectionOwners.Query]) -> [ConnectionOwners.Query: ConnectionOwner] = { ConnectionOwners.lookup($0) }
+    @State private var owners: [ConnectionOwners.Query: ConnectionOwner] = [:]
+    @State private var sourceFilter: String?
+    private var regions = IPRegionDisplay()
+
+    private var searchedIP: String? {
+        guard regions.enabled else { return nil }
+        return IPRegion.literal(searchText.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private var regionAddresses: Set<String> {
+        guard regions.enabled else { return [] }
+        var addresses = Set(monitor.connections.map(\.regionIP))
+        addresses.formUnion(monitor.connections.map(\.sourceIP))
+        if let searchedIP { addresses.insert(searchedIP) }
+        addresses.remove("")
+        return addresses
+    }
+
+    private func owner(_ item: LiveConnectionItem) -> ConnectionOwner? {
+        ConnectionOwners.Query(item).flatMap { owners[$0] }
+    }
+
+    private var filtering: Bool {
+        sourceFilter != nil || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @MainActor private func resolve(_ queries: [ConnectionOwners.Query]) async {
+        let active = Set(queries)
+        let retained = owners.filter { active.contains($0.key) }
+        let missing = active.filter { retained[$0] == nil }
+        if owners != retained { owners = retained }
+        guard !missing.isEmpty else { return }
+        let lookup = lookupOwners
+        let job = Task.detached(priority: .utility) { lookup(Array(missing)) }
+        let found = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+        guard !Task.isCancelled, !found.isEmpty else { return }
+        owners.merge(found) { _, latest in latest }
+    }
 
     private func formattedChains(_ conn: LiveConnectionItem) -> String {
-        let mapped = conn.chains.map { model.displayName(forCompilerTag: $0) }.filter { !$0.isEmpty }
+        let mapped = conn.forwardChain.map { model.displayName(forCompilerTag: $0) }.filter { !$0.isEmpty }
         return mapped.isEmpty ? "—" : mapped.joined(separator: " → ")
     }
 
@@ -493,36 +616,66 @@ struct LiveConnectionsView: View {
 
     private var filtered: [LiveConnectionItem] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return monitor.connections }
-        return monitor.connections.filter {
-            $0.targetDisplay.lowercased().contains(q)
-                || $0.sourceIP.lowercased().contains(q)
-                || formattedChains($0).lowercased().contains(q)
-                || formattedRule($0).lowercased().contains(q)
+        guard filtering else { return monitor.connections }
+        return monitor.connections.filter { item in
+            let source = owner(item)
+            guard sourceFilter == nil || source?.label == sourceFilter else { return false }
+            return item.matches(q, owner: source)
+                || regions[item.regionIP]?.matches(q) == true
+                || regions[item.sourceIP]?.matches(q) == true
+                || formattedChains(item).lowercased().contains(q)
+                || formattedRule(item).lowercased().contains(q)
         }
     }
 
-    private var selectedConnection: LiveConnectionItem? {
-        filtered.first(where: { $0.id == selectedID }) ?? filtered.first
+    var body: some View {
+        // Keep filter and selection state across tabs without looking up
+        // process owners or rebuilding a hidden split view.
+        if isActive { connectionList }
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
+    private var connectionList: some View {
+        let queries = monitor.connections.compactMap(ConnectionOwners.Query.init)
+        let addresses = regionAddresses
+        let rows = filtered
+        let selectedConnection = rows.first(where: { $0.id == selectedID }) ?? rows.first
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                TextField("过滤目标域名、来源 IP、规则或出口节点...", text: $searchText)
+                if let sourceFilter {
+                    Button { self.sourceFilter = nil } label: {
+                        Label(sourceFilter, systemImage: "xmark.circle.fill").lineLimit(1)
+                    }.help("取消来源筛选").frame(maxWidth: 165)
+                }
+                TextField(regions.enabled ? "搜索应用、进程、PID、IP、地区、规则或出口" : "搜索应用、进程、PID、地址、规则或出口", text: $searchText)
                     .textFieldStyle(.roundedBorder)
+                    .help(regions.enabled ? "可按地区或「广播 IP」筛选。输入完整 IP 可离线查看使用地和注册地。" : "开启「IP 旗帜」后可离线查看地区。")
+                regions.toggle
+                if filtering {
+                    Text("\(rows.count) / \(monitor.connections.count)").foregroundStyle(.secondary).monospacedDigit()
+                    Button("清除") { searchText = ""; sourceFilter = nil }
+                }
                 Button("刷新") { monitor.poll() }
                 Button("断开全部", role: .destructive) { monitor.closeConnection(id: nil) }
-                    .disabled(monitor.connections.isEmpty)
+                    .disabled(monitor.connections.isEmpty || filtering)
+                    .help(filtering ? "清除筛选后才能断开全部连接" : "断开所有活跃连接")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
+            regions.warning
+            if let ip = searchedIP, let info = regions[ip] {
+                HStack(spacing: 12) {
+                    Text(ip).monospaced().textSelection(.enabled)
+                    Text(info.summary)
+                    Spacer()
+                }
+                .font(.callout).padding(.horizontal, 16).padding(.bottom, 10)
+            }
             Divider()
 
             HSplitView {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
-                        Text("目标与命中规则")
+                        Text("目标 / 来源与规则")
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text("协议")
                             .frame(width: 38, alignment: .center)
@@ -537,18 +690,25 @@ struct LiveConnectionsView: View {
                     .foregroundStyle(.secondary)
                     Divider()
 
-                    List(filtered, selection: $selectedID) { conn in
+                    List(rows, selection: $selectedID) { conn in
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(conn.targetDisplay)
-                                    .font(.callout.weight(.medium).monospaced())
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text("\(conn.sourceIP) · \(formattedRule(conn))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
+                                HStack(spacing: 5) {
+                                    regions.badge(conn.regionIP)
+                                    Text(conn.targetDisplay)
+                                        .font(.callout.weight(.medium).monospaced())
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .help(conn.targetDisplay)
+                                }
+                                HStack(spacing: 5) {
+                                    let source = owner(conn)
+                                    Text(source?.label ?? conn.sourceDisplay)
+                                        .fontWeight(.medium)
+                                        .layoutPriority(1)
+                                        .help(source?.detail ?? conn.sourceDisplay)
+                                    Text("· \(formattedRule(conn))").foregroundStyle(.secondary)
+                                }.font(.caption).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             Text(conn.network)
@@ -576,15 +736,61 @@ struct LiveConnectionsView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     if let c = selectedConnection {
-                        Text("连接详情").font(.caption).foregroundStyle(.secondary)
-                        Text(c.targetDisplay).font(.headline.monospaced()).textSelection(.enabled)
-                        Divider()
-                        detailRow("协议", c.network)
-                        detailRow("来源 IP", c.sourceIP)
-                        detailRow("命中规则", formattedRule(c))
-                        detailRow("出口链路", formattedChains(c))
-                        detailRow("下载 / 上传", "\(formatSteerBytes(c.download)) / \(formatSteerBytes(c.upload))")
-                        Spacer()
+                        let source = owner(c)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("连接详情").font(.caption).foregroundStyle(.secondary)
+                                Text(c.targetDisplay).font(.headline.monospaced()).textSelection(.enabled)
+                                if !c.regionIP.isEmpty, c.host != c.regionIP, !c.host.isEmpty {
+                                    detailRow("目标 IP", c.regionIP)
+                                }
+                                if let info = regions[c.regionIP] {
+                                    detailRow("使用地（估算）", info.location.title)
+                                    detailRow("注册地", info.registration?.title ?? "未知")
+                                    if info.isBroadcast {
+                                        Label("广播 IP · 注册地与估算使用地不同", systemImage: "globe")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Divider()
+                                if c.isRemotePeer {
+                                    detailRow("来源", "WireGuard 设备")
+                                } else {
+                                    detailRow("来源应用", source?.application ?? (source == nil ? "未识别" : "独立进程"))
+                                    detailRow("进程", source?.detail ?? "未识别")
+                                    if let source, sourceFilter == nil {
+                                        Button(source.application == nil ? "只看此进程名" : "只看此应用") {
+                                            sourceFilter = source.label
+                                        }.buttonStyle(.link).font(.caption)
+                                    }
+                                }
+                                detailRow("来源地址", c.sourceDisplay)
+                                if let info = regions[c.sourceIP] {
+                                    detailRow("来源地区", info.summary)
+                                }
+                                Divider()
+                                detailRow("协议", c.network)
+                                detailRow("命中规则", formattedRule(c))
+                                detailRow("出口链路", formattedChains(c))
+                                if let input = DomainInput(connection: c) {
+                                    Button("诊断此域名") { model.openDomainDiagnosis(input) }
+                                        .buttonStyle(.link).font(.caption)
+                                        .help("带入域名、协议和目标端口，不自动发起查询")
+                                }
+                                if model.isRunning, !model.isDirty, !model.overviewLifecycle.pendingApply,
+                                   let focus = RoutingGraph(model: model).connectionFocus(
+                                       rule: c.rule, payload: c.rulePayload, chains: c.chains
+                                   ) {
+                                    Button("在分流图中查看") {
+                                        model.navigation.flowFocus = focus
+                                        model.navigateToDestination("flow")
+                                    }
+                                    .buttonStyle(.link).font(.caption)
+                                    .help("查看当前出口与关联规则。已有连接可能仍在使用先前的出口。")
+                                }
+                                detailRow("下载 / 上传", "\(formatSteerBytes(c.download)) / \(formatSteerBytes(c.upload))")
+                            }
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         let directReason = model.quickRuleUnavailableReason(for: c, direct: true)
                         let proxyReason = model.quickRuleUnavailableReason(for: c, direct: false)
                         HStack(spacing: 8) {
@@ -607,7 +813,9 @@ struct LiveConnectionsView: View {
                         }
                         .frame(maxWidth: .infinity)
                     } else {
-                        Text(monitor.available ? "暂无活跃连接" : "等待本地服务遥测")
+                        Text(monitor.available ? (filtering ? "没有符合筛选条件的连接" : "暂无活跃连接") :
+                             (model.isRunning ? "等待本地服务遥测" : "Steer 未连接，连接后可查看实时流量。"))
+                            .multilineTextAlignment(.center)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -618,11 +826,14 @@ struct LiveConnectionsView: View {
             }
         }
         .onAppear { monitor.start() }
+        .task(id: queries) { await resolve(queries) }
+        .task(id: regions.revisionKey(addresses)) { await regions.load(addresses) }
+        .onDisappear { owners = [:] }
     }
 
     private func detailRow(_ k: String, _ v: String) -> some View {
         HStack(alignment: .top) {
-            Text(k).font(.caption).foregroundStyle(.secondary)
+            Text(k).font(.caption).foregroundStyle(.secondary).fixedSize()
             Spacer()
             Text(v)
                 .font(.caption.monospaced())

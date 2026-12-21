@@ -113,14 +113,23 @@ func UpdateWithOptions(
 	validate func(model.Intent) model.Validation,
 	opts UpdateOptions,
 ) ([]Snapshot, error) {
+	if opts.ExclusivePolicy && !saved.HasSingleRuleSource() {
+		return nil, fmt.Errorf("multiple subscriptions selected for rule updates")
+	}
 	scheduleTime := time.Now()
 	var result []Snapshot
 	var failures []error
 	merged := map[string][]model.Node{}
 	candidate := saved
 	policyChanged := false
-	for _, configured := range saved.Subscriptions {
-		if !configured.Enabled || (id != "" && configured.ID != id) {
+	sources := saved.Subscriptions
+	if opts.ExclusivePolicy {
+		// A rules-only feed may refer to a node arriving in the same batch.
+		sources = append([]model.Subscription(nil), sources...)
+		sort.SliceStable(sources, func(i, j int) bool { return !sources[i].AppliesRules() && sources[j].AppliesRules() })
+	}
+	for _, configured := range sources {
+		if !configured.SyncEnabled() || (id != "" && configured.ID != id) {
 			continue
 		}
 		var previous *Snapshot
@@ -141,9 +150,24 @@ func UpdateWithOptions(
 			}
 		}
 
+		download := client
+		var routeErr error
+		if opts.DownloadClient != nil {
+			download, routeErr = opts.DownloadClient(saved, configured)
+		} else if configured.DownloadRoute != "" {
+			// A platform without route-aware downloads must not silently go direct.
+			routeErr = ErrDownloadRoute
+		}
+		if routeErr != nil {
+			if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, routeErr, time.Now())); saveErr != nil {
+				routeErr = saveErr
+			}
+			failures = append(failures, NewUpdateError(configured.ID, routeErr))
+			continue
+		}
 		old := SubscriptionNodes(saved, configured.ID)
-		if configured.Mode == "policy" {
-			rawBody, err := FetchRaw(ctx, client, configured)
+		if configured.AppliesRules() {
+			rawBody, err := FetchRaw(ctx, download, configured)
 			if err != nil {
 				if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, err, time.Now())); saveErr != nil {
 					err = saveErr
@@ -160,13 +184,15 @@ func UpdateWithOptions(
 				continue
 			}
 			candidate = synced.Candidate
-			merged[configured.ID] = synced.MergedNodes
+			if configured.AppliesNodes() {
+				merged[configured.ID] = synced.MergedNodes
+			}
 			policyChanged = true
 			result = append(result, SuccessfulSnapshot(configured, previous, old, synced.MergedNodes, synced.ParseResult, time.Now()))
 			continue
 		}
 
-		fetched, err := Fetch(ctx, client, configured)
+		fetched, err := Fetch(ctx, download, configured)
 		if err != nil {
 			if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, err, time.Now())); saveErr != nil {
 				err = saveErr
@@ -193,6 +219,9 @@ func UpdateWithOptions(
 		}
 		backups := make([]nodeStoreBackup, 0, len(result))
 		for _, snapshot := range result {
+			if _, write := merged[snapshot.SubscriptionID]; !write {
+				continue
+			}
 			p := store.Path(snapshot.SubscriptionID)
 			raw, readErr := os.ReadFile(p)
 			if readErr == nil {
@@ -217,8 +246,8 @@ func UpdateWithOptions(
 				}
 			}
 		}
-		for i, snapshot := range result {
-			if err := store.Save(snapshot.SubscriptionID, merged[snapshot.SubscriptionID]); err != nil {
+		for i, backup := range backups {
+			if err := store.Save(backup.id, merged[backup.id]); err != nil {
 				rollbackNodeStore(i)
 				return nil, err
 			}

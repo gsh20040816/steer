@@ -54,7 +54,7 @@ same(
     ("luci-app-steer/Makefile", r"^PKG_VERSION:=(\S+)"),
     ("go/internal/necore/types.go", r'^var SteerVersion\s*=\s*"([^"]+)"'),
     ("macos/scripts/build-ne-core.sh", r'MARKETING_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)'),
-    ("macos/scripts/package-ne-dmg.sh", r'STEER_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("macos/scripts/package-ne-zip.sh", r'STEER_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)'),
     ("macos/scripts/generate-xcodeproj.py", r'^DEFAULT_VERSION\s*=\s*"([^"]+)"'),
 )
 same(

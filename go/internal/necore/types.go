@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package necore embeds sing-box and Steer's canonical configuration lifecycle
-// inside the macOS App and NEPacketTunnelProvider App Extension.
+// inside the macOS app and NEPacketTunnelProvider system extension.
 package necore
 
 import (
@@ -110,6 +110,7 @@ type OperationRequest struct {
 	Operation        string           `json:"operation"`
 	Paths            EnvironmentPaths `json:"paths"`
 	Document         string           `json:"document,omitempty"`
+	DownloadPath     string           `json:"download_path,omitempty"`
 	ExpectedRevision string           `json:"expected_revision,omitempty"`
 	ID               string           `json:"id,omitempty"`
 	Kind             string           `json:"kind,omitempty"`
@@ -118,6 +119,9 @@ type OperationRequest struct {
 	ConnectionID     string           `json:"connection_id,omitempty"`
 	Group            string           `json:"group,omitempty"`
 	Target           string           `json:"target,omitempty"`
+	Addresses        []string         `json:"addresses,omitempty"`
+	Port             uint16           `json:"port,omitempty"`
+	QuerySystem      bool             `json:"query_system,omitempty"`
 	TimeoutMS        int              `json:"timeout_ms,omitempty"`
 	Download         bool             `json:"download,omitempty"`
 	Enabled          *bool            `json:"enabled,omitempty"`

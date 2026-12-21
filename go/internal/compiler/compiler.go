@@ -186,6 +186,12 @@ func collectDNSPaths(intent model.Intent) []DNSPath {
 		if routes[rule.Route].Kind == "block" {
 			continue
 		}
+		if !rule.Default {
+			dnsMatch := compileRuleMatch(rule, true)
+			if len(dnsMatch) == 0 || shouldSkipDNSProjection(rule, routes[rule.Route].Kind) {
+				continue
+			}
+		}
 		key := rule.DNSProfile + "\x00" + rule.Route
 		if seen[key] {
 			continue
@@ -290,6 +296,18 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 			continue
 		case "wireguard":
 			outbounds = append(outbounds, map[string]any{"type": "selector", "tag": routeTag(route.ID), "outbounds": []string{wireGuardTag(route.Tunnel)}})
+		case "selector":
+			members := make([]string, len(route.Members))
+			for i, id := range route.Members {
+				members[i] = routeTag(id)
+			}
+			if len(members) > 0 {
+				outbounds = append(outbounds, map[string]any{
+					"type": "selector", "tag": routeTag(route.ID),
+					"outbounds": members, "default": members[0],
+					"interrupt_exist_connections": false,
+				})
+			}
 		case "single":
 			outbounds = append(outbounds, compileRouteOutbounds(route, nodes, intent.Main.ProbeProxyURL)...)
 		}
@@ -300,7 +318,8 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		"server_port": intent.Bootstrap.ServerPort,
 	}}
 	for _, path := range dnsPaths {
-		dnsServers = append(dnsServers, compileDNSPath(profiles[path.Profile], routes[path.Route], path, intent.Bootstrap.Strategy))
+		queryRoute := intent.DNSQueryRoute(path.Profile, path.Route)
+		dnsServers = append(dnsServers, compileDNSPath(profiles[path.Profile], routes[queryRoute], path, intent.Bootstrap.Strategy))
 	}
 
 	endpoints, wireGuardAccess := compileWireGuard(intent)
@@ -395,7 +414,12 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		}
 	}
 
-	for _, rule := range intent.Rules {
+	// A subscription's static records precede its own projected DNS rules,
+	// never bootstrap or manually configured rules. Subscriptions with no
+	// projected rules still contribute their records before the next owner.
+	hosts := policyDNSHostRules(intent)
+	for i, rule := range intent.Rules {
+		dnsRules = append(dnsRules, hosts[i]...)
 		if !rule.Enabled || rule.Default {
 			continue
 		}
@@ -451,6 +475,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 			}
 		}
 	}
+	dnsRules = append(dnsRules, hosts[len(intent.Rules)]...)
 	routeRules = append(routeRules, privateFallback...)
 	if len(routes[defaultRule.Route].UDPNodePool()) > 0 {
 		routeRules = append(routeRules, map[string]any{
@@ -489,12 +514,15 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 			"url":             rs.URL,
 			"update_interval": interval,
 		}
-		if detourRoute, ok := routes[rs.Detour]; ok && rs.Detour != "" && (detourRoute.Kind == "single" || detourRoute.Kind == "wireguard") {
+		if detourRoute, ok := routes[rs.Detour]; ok && rs.Detour != "" && needsDetour(detourRoute) {
 			entry["http_client"] = map[string]any{
 				"detour": routeTag(rs.Detour),
 			}
 		}
 		ruleSets = append(ruleSets, entry)
+	}
+	if len(intent.Main.DNSGroups) > 0 {
+		dnsServers, dnsRules, finalDNS = lowerDNSGroups(intent, dnsServers, dnsRules, finalDNS)
 	}
 	dnsOptions := map[string]any{
 		"servers": dnsServers, "rules": dnsRules, "final": finalDNS,
@@ -859,10 +887,14 @@ func compileTLS(serverName string, insecure bool, fingerprint, publicKey, shortI
 	return clean(result)
 }
 
+func needsDetour(route model.Route) bool {
+	return route.Kind == "single" || route.Kind == "wireguard" || route.Kind == "selector"
+}
+
 func compileDNSPath(profile model.DNSProfile, route model.Route, path DNSPath, defaultStrategy string) map[string]any {
 	result := map[string]any{"type": profile.Protocol, "tag": path.Tag, "server": profile.Server, "server_port": profile.ServerPort}
-	if route.Kind == "single" || route.Kind == "wireguard" {
-		result["detour"] = routeTag(path.Route)
+	if needsDetour(route) {
+		result["detour"] = routeTag(route.ID)
 	}
 	if _, err := netip.ParseAddr(profile.Server); err != nil {
 		strategy := profile.DomainStrategy
@@ -1073,6 +1105,7 @@ func routeUDPMemberTag(route, node string) string {
 }
 func routeUDPAutoTag(id string) string        { return "steer-route-" + id + "-udp-auto" }
 func nodeTag(id string) string                { return "steer-node-" + id }
+func LocalProxyInboundTag(id string) string   { return localProxyTag(id) }
 func localProxyTag(id string) string          { return "steer-local-" + id }
 func ruleSetTag(id string) string             { return "steer-ruleset-" + id }
 func dnsPathTag(profile, route string) string { return "steer-dns-" + profile + "-via-" + route }

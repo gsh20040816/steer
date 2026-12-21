@@ -36,6 +36,8 @@ type Connection struct {
 	DestinationIP   string   `json:"destination_ip,omitempty"`
 	DestinationPort string   `json:"destination_port,omitempty"`
 	SourceIP        string   `json:"source_ip,omitempty"`
+	SourcePort      string   `json:"source_port,omitempty"`
+	ListenerPort    int      `json:"listener_port,omitempty"`
 	Network         string   `json:"network,omitempty"`
 	Type            string   `json:"type,omitempty"`
 	Rule            string   `json:"rule,omitempty"`
@@ -125,12 +127,13 @@ func fetchConnections(ctx context.Context, client *http.Client, addr string) ([]
 		Connections   []struct {
 			ID       string `json:"id"`
 			Metadata struct {
-				Network         string `json:"network"`
-				Type            string `json:"type"`
-				SourceIP        string `json:"sourceIP"`
-				DestinationIP   string `json:"destinationIP"`
-				DestinationPort string `json:"destinationPort"`
-				Host            string `json:"host"`
+				Network         string      `json:"network"`
+				Type            string      `json:"type"`
+				SourceIP        string      `json:"sourceIP"`
+				SourcePort      json.Number `json:"sourcePort"`
+				DestinationIP   string      `json:"destinationIP"`
+				DestinationPort string      `json:"destinationPort"`
+				Host            string      `json:"host"`
 			} `json:"metadata"`
 			Upload      uint64   `json:"upload"`
 			Download    uint64   `json:"download"`
@@ -155,6 +158,7 @@ func fetchConnections(ctx context.Context, client *http.Client, addr string) ([]
 			DestinationIP:   c.Metadata.DestinationIP,
 			DestinationPort: c.Metadata.DestinationPort,
 			SourceIP:        c.Metadata.SourceIP,
+			SourcePort:      c.Metadata.SourcePort.String(),
 			Network:         strings.ToUpper(c.Metadata.Network),
 			Type:            c.Metadata.Type,
 			Rule:            c.Rule,

@@ -8,7 +8,9 @@ public enum SteerConstants {
     public static let appGroupIdentifier = "group.com.bovmelo.steer"
     public static let vpnLocalizedDescription = "Steer"
     public static let vpnServerAddress = "Steer Packet Tunnel"
-    public static let candidateOptionKey = "SteerCandidateGeneration"
+    public static let candidateOptionKey = "SteerSessionToken"
+    public static let machService = appGroupIdentifier + ".tunnel"
+    public static let systemExtensionPath = "Contents/Library/SystemExtensions/" + tunnelBundleIdentifier + ".systemextension"
     public static let legacySupportDirectory = "/Library/Application Support/Steer"
     public static let errorRevisionConflict = "REVISION_CONFLICT"
     public static let errorTunnelFatal = "TUNNEL_FATAL"
@@ -86,7 +88,7 @@ public struct NEStoragePaths: Codable, Sendable, Equatable {
         let targetManifest = targetGeo.appendingPathComponent("manifest.json")
         if let existingData = try? Data(contentsOf: targetManifest),
            let bundledData = try? Data(contentsOf: bundledManifest),
-           existingData == bundledData {
+           Self.keepInstalledSeed(existing: existingData, bundled: bundledData) {
             return
         }
 
@@ -99,6 +101,22 @@ public struct NEStoragePaths: Codable, Sendable, Equatable {
         } else {
             try fm.moveItem(at: stagingURL, to: targetGeo)
         }
+    }
+
+    static func keepInstalledSeed(existing: Data, bundled: Data) -> Bool {
+        if existing == bundled { return true }
+        struct Manifest: Decodable {
+            struct Upstream: Decodable { let version: String }
+            let upstream: Upstream
+        }
+        func version(_ data: Data) -> String? {
+            guard let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else { return nil }
+            let value = manifest.upstream.version
+            guard value.utf8.count == 12, value.allSatisfy({ $0.isNumber }) else { return nil }
+            return value
+        }
+        guard let local = version(existing), let source = version(bundled) else { return false }
+        return local >= source
     }
 
     private static func locateBundledGeoSeed(in bundle: Bundle) -> URL? {

@@ -17,7 +17,7 @@ func TestCollectAndCloseConnection(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/connections":
-			_, _ = w.Write([]byte(`{"downloadTotal":1024,"uploadTotal":256,"connections":[{"id":"c-1","metadata":{"network":"tcp","type":"TUN","sourceIP":"192.168.1.42","destinationIP":"1.1.1.1","destinationPort":"443","host":"dmm.co.jp"},"upload":10,"download":90,"start":"2026-12-01T00:00:00Z","chains":["jp","JP-Tokyo"],"rule":"domain_suffix","rulePayload":"dmm.co.jp"}]}`))
+			_, _ = w.Write([]byte(`{"downloadTotal":1024,"uploadTotal":256,"connections":[{"id":"c-1","metadata":{"network":"tcp","type":"TUN","sourceIP":"192.168.1.42","sourcePort":"58312","destinationIP":"1.1.1.1","destinationPort":"443","host":"dmm.co.jp"},"upload":10,"download":90,"start":"2026-12-01T00:00:00Z","chains":["jp","JP-Tokyo"],"rule":"domain_suffix","rulePayload":"dmm.co.jp"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/proxies":
 			_, _ = w.Write([]byte(`{"proxies":{"HK-01":{"name":"HK-01","type":"Shadowsocks","history":[{"delay":26}]}}}`))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/connections/"):
@@ -34,7 +34,7 @@ func TestCollectAndCloseConnection(t *testing.T) {
 	if !snap.Available || snap.DownloadTotal != 1024 || snap.UploadTotal != 256 {
 		t.Fatalf("unexpected snapshot: %+v", snap)
 	}
-	if len(snap.Connections) != 1 || snap.Connections[0].Host != "dmm.co.jp" {
+	if len(snap.Connections) != 1 || snap.Connections[0].Host != "dmm.co.jp" || snap.Connections[0].SourcePort != "58312" {
 		t.Fatalf("unexpected connections: %+v", snap.Connections)
 	}
 	if snap.Proxies["HK-01"].DelayMS != 26 {

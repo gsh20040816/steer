@@ -87,7 +87,7 @@ version validate apply health status probe subscription geo-catalog cleanup
 4. sing-box、nftables、iproute2 和 ca-certificates 由系统包管理器提供；geoview 只在 CI 生成 Geo 数据时用到。
 5. 打 `v*` tag 时，OpenWrt、Linux、macOS 的正式产物都从这个 tag 的源码重新构建，不复用其他 CI 运行的产物。
 
-macOS 使用 `NEPacketTunnelProvider` App Extension（`SteerTunnel.appex`）、App Group（`group.com.bovmelo.steer`）与进程内静态链接的 `libsteerne.a`。SwiftUI 界面和 LuCI、Linux 网页地位相同，不要在 Swift 层重新实现规则、路由、DNS、订阅、校验或编译的逻辑。
+macOS 使用 `NEPacketTunnelProvider` System Extension（`com.bovmelo.steer.packet-tunnel.systemextension`）、App Group（`group.com.bovmelo.steer`）与进程内静态链接的 `libsteerne.a`。SwiftUI 界面和 LuCI、Linux 网页地位相同，不要在 Swift 层重新实现规则、路由、DNS、订阅、校验或编译的逻辑。
 
 界面代码可以有平台自己的布局和控件绑定，但不能自己维护一份协议支持表或完整的校验逻辑。生成的界面描述文件必须来自 `internal/uispec`，`check-ui-contract.py` 会检查三端是否一致。
 
@@ -101,7 +101,7 @@ macOS 使用 `NEPacketTunnelProvider` App Extension（`SteerTunnel.appex`）、A
 
 1. 本地检查全部通过。
 2. 稳定版要求这个提交推送到 master 时触发的 CI 全部通过（Ubuntu、Linux systemd、macOS arm64 三个任务）。GitHub Actions 出故障时，预发布版可以用完整的本地检查代替。
-3. tag 构建用官方 OpenWrt SDK 构建 Steer、LuCI 和中文翻译三个 APK，并重签官方 sing-box APK；同时构建两个 Linux tar.zst 和一个 macOS arm64 DMG。
+3. tag 构建用官方 OpenWrt SDK 构建 Steer、LuCI 和中文翻译三个 APK，并重签官方 sing-box APK；同时构建两个 Linux tar.zst 和一个 macOS arm64 ZIP。
 4. 发布包里的所有文件都来自要发布的这个提交。
 5. 安装后运行 `validate`、`health`、`status` 并手动测一次。
 6. 预发布版在真实设备上达到稳定版标准后，再发稳定版。
