@@ -1407,7 +1407,7 @@ func collectionDragPreviewOrder(_ ids: [String], moving sourceID: String, over t
 struct DraftCollectionView: View {
     @ObservedObject var model: AppModel
     let descriptor: DraftCollectionDescriptor
-    private var regions = IPRegionDisplay()
+    var regions = IPRegionDisplay()
     @State private var nodeRegions: [String: NodeRegionCache.Entry] = [:]
     @State private var selection: DraftItem.ID?
     @State private var editorTarget: DraftEditorTarget?

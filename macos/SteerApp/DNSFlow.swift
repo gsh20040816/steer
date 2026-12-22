@@ -449,7 +449,7 @@ private struct DNSRuleExcerpt: View {
 
 private struct DNSGroupEditor: View {
     @ObservedObject var model: AppModel
-    private var regions = IPRegionDisplay()
+    var regions = IPRegionDisplay()
     let key: DNSPathKey
     let references: Int
     @State private var showOptions = false

@@ -128,7 +128,7 @@ struct DomainDiagnosisView: View {
     @State private var error: String?
     @State private var task: Task<Void, Never>?
     @FocusState private var editingDomain: Bool
-    private var regions = IPRegionDisplay()
+    var regions = IPRegionDisplay()
 
     private var regionAddresses: Set<String> {
         guard isActive, regions.enabled, let report else { return [] }

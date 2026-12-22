@@ -568,7 +568,7 @@ struct LiveConnectionsView: View {
     var lookupOwners: @Sendable ([ConnectionOwners.Query]) -> [ConnectionOwners.Query: ConnectionOwner] = { ConnectionOwners.lookup($0) }
     @State private var owners: [ConnectionOwners.Query: ConnectionOwner] = [:]
     @State private var sourceFilter: String?
-    private var regions = IPRegionDisplay()
+    var regions = IPRegionDisplay()
 
     private var searchedIP: String? {
         guard regions.enabled else { return nil }

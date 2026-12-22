@@ -19,7 +19,9 @@ brew install --cask owner/tap/steer
 
 ## 首次发布的准备工作
 
-在 GitHub Settings → Environments 建立 `release`，限制到受保护的版本标签，配置审核人。先通过无签名凭据的标签、版本、默认分支及 CI 检查，再进入受保护的准备、签名与发布任务。macOS 使用 GitHub 托管的 `macos-latest`。不要向 PR 任务提供签名密钥。
+官方仓库的 `release` 环境仅允许 `v*` 标签，不设置人工审核人。用标签规则集限制创建、修改和删除 `v*` 标签，只有组织 Owner 可例外。普通分支推送和 PR 不进入签名环境。能管理该环境或修改发布工作流的人员必须有权使用 Apple 开发团队凭据。
+
+正式发布时，先等默认分支对应提交的 push CI 成功，再由任一 Owner 推送与包版本一致的 `vX.Y.Z` 标签。GitHub 托管的 `macos-latest` 完成签名、公证和票据校验后，工作流会等待本次启用的构建全部成功，再创建 GitHub Release，校验已发布 ZIP 并更新稳定版 Tap。预发布标签不更新 Tap。
 
 Environment Variables：`APPLE_TEAM_ID`、`APP_BUNDLE_ID`、`TUNNEL_BUNDLE_ID`（以主应用 ID 加点开头）、`APP_GROUP_ID` 和 `HOMEBREW_TAP_REPOSITORY`（例如 `owner/homebrew-tap`）必填。Release 来源自动使用当前 `github.repository`；本地打包用 `RELEASE_REPOSITORY=owner/repo`。可选 `GEODATA_URL`（HTTPS tar.zst）及 `NRO_URL`；默认值在 `go/internal/sources/defaults.json`。更换已有应用的签名身份或 App Group 会影响升级及用户数据访问，原发布方应沿用原值。
 

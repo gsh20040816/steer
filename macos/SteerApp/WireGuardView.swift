@@ -18,7 +18,7 @@ struct WireGuardPage: View {
 
 struct WireGuardPeerStatusCard: View {
     @ObservedObject var model: AppModel
-    private var regions = IPRegionDisplay()
+    var regions = IPRegionDisplay()
 
     private func tunnelTitle(for tunnelID: String) -> String? {
         model.draftItems(for: "wireguard_tunnels").first(where: { $0.identifier == tunnelID })?.title
