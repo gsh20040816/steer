@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	"github.com/gsh20040816/steer/go/internal/compiler"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	"github.com/steer-org/steer/go/internal/compiler"
 )
 
 func (backend *Backend) stopLaunchDaemon(ctx context.Context) error {

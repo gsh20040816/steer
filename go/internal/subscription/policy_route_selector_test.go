@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 func TestMissingDNSDetourUsesPlatformDefault(t *testing.T) {
@@ -43,7 +43,7 @@ func TestPolicyKeepsDirectWireGuardSelector(t *testing.T) {
     {"type":"selector","tag":"校园网","outbounds":["direct","wg-101"],"default":"`+first+`"},`, 1)
 			sample = strings.Replace(sample, `"server": "202.120.190.208", "detour": "direct"`, `"server": "202.120.190.208", "detour": "校园网"`, 1)
 			sample = strings.Replace(sample, `{"action": "sniff"}`, `{"action":"sniff"},
-    {"domain":["campus.bovmelo.top"],"outbound":"校园网"},
+    {"domain":["portal.campus.test"],"outbound":"校园网"},
     {"ip_cidr":["10.8.0.4/32"],"outbound":"校园网"}`, 1)
 			cfg := basePolicyTestIntent("https://sub.example/nekobox-full.json")
 			last := ""

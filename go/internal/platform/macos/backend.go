@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	"github.com/gsh20040816/steer/go/internal/capability"
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/generation"
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	"github.com/steer-org/steer/go/internal/capability"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/generation"
+	"github.com/steer-org/steer/go/internal/geodata"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 const DefaultHealthTimeout = 30 * time.Second

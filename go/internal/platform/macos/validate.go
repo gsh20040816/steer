@@ -5,8 +5,8 @@ package macos
 import (
 	"strings"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	platformvalidation "github.com/gsh20040816/steer/go/internal/validation"
+	model "github.com/steer-org/steer/go/internal/intent"
+	platformvalidation "github.com/steer-org/steer/go/internal/validation"
 )
 
 // Validate combines the canonical contract with macOS platform limits.

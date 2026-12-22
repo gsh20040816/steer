@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
+	model "github.com/steer-org/steer/go/internal/intent"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/protocol/group"

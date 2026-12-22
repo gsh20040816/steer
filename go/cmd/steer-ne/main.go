@@ -12,7 +12,7 @@ import "C"
 import (
 	"unsafe"
 
-	"github.com/gsh20040816/steer/go/internal/necore"
+	"github.com/steer-org/steer/go/internal/necore"
 )
 
 //export SteerNE_Invoke

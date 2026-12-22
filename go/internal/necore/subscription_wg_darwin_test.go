@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 // Two ephemeral user-space peers on lo0, no system routes or real credentials.

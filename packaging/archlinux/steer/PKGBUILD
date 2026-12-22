@@ -1,4 +1,4 @@
-# Maintainer: Shenghan Gao <gsh20040816 at gmail dot com>
+# Maintainer: Steer contributors
 
 pkgname=steer
 pkgver=0.15.8
@@ -6,7 +6,7 @@ pkgrel=1
 _commit=fa9c48d25df4c0547dac6d3a1c574de295e9a6fe
 pkgdesc='Transparent proxy policy compiler and Linux systemd adapter'
 arch=('x86_64' 'aarch64')
-url='https://github.com/gsh20040816/steer'
+url='https://github.com/steer-org/steer'
 license=('GPL-3.0-or-later')
 depends=(
   'ca-certificates'
@@ -25,7 +25,7 @@ backup=(
 install=steer.install
 source=(
   "$pkgname::git+$url.git#commit=$_commit"
-  'steer-geodata.tar.zst::https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst'
+  'steer-geodata.tar.zst::https://steer-org.github.io/steer/geodata/latest/steer-geodata.tar.zst'
 )
 noextract=('steer-geodata.tar.zst')
 sha256sums=('SKIP' 'SKIP')

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 func testWGKey(seed byte) string {
@@ -31,14 +31,14 @@ func samplePolicyConfigJSON() string {
   "log": {"level": "info"},
   "dns": {
     "servers": [
-      {"tag": "dns-hosts", "type": "hosts", "predefined": {"sub.bovmelo.top": "10.8.0.3"}},
+      {"tag": "dns-hosts", "type": "hosts", "predefined": {"sub.campus.test": "10.8.0.3"}},
       {"tag": "dns-remote", "type": "https", "server": "1.1.1.1", "server_port": 443, "detour": "Proxy"},
       {"tag": "dns-domestic", "type": "https", "server": "223.5.5.5", "server_port": 443, "detour": "direct"},
       {"tag": "dns-campus", "type": "udp", "server": "202.120.190.208", "detour": "direct"}
     ],
     "rules": [
-      {"domain_suffix": ["bovmelo.top"], "server": "dns-campus"},
-      {"domain": ["sub.bovmelo.top"], "server": "dns-hosts"},
+      {"domain_suffix": ["campus.test"], "server": "dns-campus"},
+      {"domain": ["sub.campus.test"], "server": "dns-hosts"},
       {"rule_set": ["geosite:cn"], "server": "dns-domestic"}
     ],
     "final": "dns-remote"
@@ -99,9 +99,9 @@ func samplePolicyConfigJSON() string {
     "rules": [
       {"action": "sniff"},
       {"protocol": "dns", "action": "hijack-dns"},
-      {"domain": ["n305.bovmelo.top"], "outbound": "direct"},
-      {"domain_suffix": ["n305.bovmelo.top"], "outbound": "direct"},
-      {"domain": ["sub.bovmelo.top"], "outbound": "direct"},
+      {"domain": ["n305.campus.test"], "outbound": "direct"},
+      {"domain_suffix": ["n305.campus.test"], "outbound": "direct"},
+      {"domain": ["sub.campus.test"], "outbound": "direct"},
       {"ip_cidr": ["10.8.0.0/24"], "outbound": "wg-101"},
       {"ip_cidr": ["10.200.64.0/22"], "outbound": "wg-101"},
       {"rule_set": ["ai-rules"], "outbound": "Proxy"},
@@ -226,14 +226,14 @@ func TestPolicySubscriptionSyncMacOSWithWireGuardAndCoalescing(t *testing.T) {
 		t.Fatalf("expected selector default jp.example.com to be first in Proxy.Nodes, got %s", firstNode.Server)
 	}
 
-	// Rules: manual_rule + 4 coalesced policy rules (bovmelo domains, wg CIDRs, ai-rules, geosite:cn) + default = 6 rules!
+	// Rules: manual_rule + 4 coalesced policy rules (campus.test domains, wg CIDRs, ai-rules, geosite:cn) + default = 6 rules!
 	if len(attached.Rules) != 6 {
 		t.Fatalf("expected 6 rules (1 manual + 4 coalesced policy + 1 default), got %d: %#v", len(attached.Rules), attached.Rules)
 	}
 	if attached.Rules[0].ID != "manual_rule" {
 		t.Fatalf("manual rule must stay ahead of policy rules, got %s", attached.Rules[0].ID)
 	}
-	// First synced rule (bovmelo.top domains) must match dns-campus (202.120.190.208) via suffix matching!
+	// First synced rule (campus.test domains) must match dns-campus (202.120.190.208) via suffix matching!
 	var campusDNSID, remoteDNSID string
 	for _, d := range attached.DNSProfiles {
 		if d.Server == "202.120.190.208" {
@@ -250,7 +250,7 @@ func TestPolicySubscriptionSyncMacOSWithWireGuardAndCoalescing(t *testing.T) {
 		}
 	}
 	if campusDNSID == "" || attached.Rules[1].DNSProfile != campusDNSID || len(attached.Rules[1].DomainMatch) != 3 {
-		t.Fatalf("expected coalesced bovmelo rule to use campus DNS %q and 3 domains, got %#v", campusDNSID, attached.Rules[1])
+		t.Fatalf("expected coalesced campus rule to use campus DNS %q and 3 domains, got %#v", campusDNSID, attached.Rules[1])
 	}
 	// Default rule must point to Proxy route.
 	lastRule := attached.Rules[len(attached.Rules)-1]

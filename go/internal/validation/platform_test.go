@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
-	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
-	openwrtplatform "github.com/gsh20040816/steer/go/internal/platform/openwrt"
+	"github.com/steer-org/steer/go/internal/geodata"
+	model "github.com/steer-org/steer/go/internal/intent"
+	linuxplatform "github.com/steer-org/steer/go/internal/platform/linux"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
+	openwrtplatform "github.com/steer-org/steer/go/internal/platform/openwrt"
 )
 
 func TestGeoCategoryValidationIsConsistentAcrossPlatforms(t *testing.T) {

@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/geodata"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
 	"github.com/klauspost/compress/zstd"
 	"go4.org/netipx"
 )

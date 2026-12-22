@@ -3,11 +3,11 @@ package platform_test
 
 import (
 	"encoding/json"
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/platform/linux"
-	"github.com/gsh20040816/steer/go/internal/platform/macos"
-	"github.com/gsh20040816/steer/go/internal/platform/openwrt"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/platform/linux"
+	"github.com/steer-org/steer/go/internal/platform/macos"
+	"github.com/steer-org/steer/go/internal/platform/openwrt"
 	"os"
 	"path/filepath"
 	"testing"

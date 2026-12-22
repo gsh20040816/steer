@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/gsh20040816/steer/go/internal/uispec"
+	"github.com/steer-org/steer/go/internal/uispec"
 )
 
 func main() {

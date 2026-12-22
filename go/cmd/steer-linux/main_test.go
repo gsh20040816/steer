@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
+	"github.com/steer-org/steer/go/internal/geodata"
+	model "github.com/steer-org/steer/go/internal/intent"
+	linuxplatform "github.com/steer-org/steer/go/internal/platform/linux"
 )
 
 func TestUsageUsesInstalledProductName(t *testing.T) {

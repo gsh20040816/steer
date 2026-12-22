@@ -14,7 +14,7 @@ define Package/steer
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Intent-driven transparent proxy controller for OpenWrt
-  URL:=https://github.com/gsh20040816/steer
+  URL:=https://github.com/steer-org/steer
   DEPENDS:=+ca-bundle +firewall4 +ip +kmod-nft-tproxy +kmod-tun +sing-box
   PROVIDES:=steer-openwrt
   CONFLICTS:=steer-openwrt

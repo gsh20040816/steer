@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/generation"
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/generation"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 type healthyStatusRunner struct{}

@@ -2,7 +2,7 @@
 
 package compiler
 
-import model "github.com/gsh20040816/steer/go/internal/intent"
+import model "github.com/steer-org/steer/go/internal/intent"
 
 type compiledICMPRule struct {
 	match    map[string]any

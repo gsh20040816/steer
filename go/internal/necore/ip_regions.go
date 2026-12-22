@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gsh20040816/steer/go/internal/geodata"
+	"github.com/steer-org/steer/go/internal/geodata"
 	"github.com/sagernet/sing-box/common/srs"
 )
 

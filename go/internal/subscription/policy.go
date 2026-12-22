@@ -16,9 +16,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/sources"
+	"github.com/steer-org/steer/go/internal/geodata"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/sources"
 	"go4.org/netipx"
 )
 

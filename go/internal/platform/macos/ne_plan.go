@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/compiler"
 	"go4.org/netipx"
 )
 

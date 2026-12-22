@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/subscription"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/subscription"
 )
 
 func TestContractCoversEveryNodeType(t *testing.T) {

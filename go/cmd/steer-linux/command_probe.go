@@ -7,8 +7,8 @@ import (
 	"errors"
 	"flag"
 
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
+	"github.com/steer-org/steer/go/internal/geodata"
+	linuxplatform "github.com/steer-org/steer/go/internal/platform/linux"
 )
 
 func runProbe(args []string) error {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gsh20040816/steer/go/internal/generation"
+	"github.com/steer-org/steer/go/internal/generation"
 )
 
 // These identifiers belong only to the pre-1.14 MAC firewall implementation.

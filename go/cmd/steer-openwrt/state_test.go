@@ -5,9 +5,9 @@ package main
 import (
 	"testing"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/uistate"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/uistate"
 )
 
 func TestUIPendingApplyUsesRuntimeProjectionAndFailedApplyFact(t *testing.T) {

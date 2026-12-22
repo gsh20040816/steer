@@ -2,7 +2,7 @@
 
 package linux
 
-import "github.com/gsh20040816/steer/go/internal/nftables"
+import "github.com/steer-org/steer/go/internal/nftables"
 
 func RenderFirewall(plan Plan) string {
 	return nftables.Render(nftables.Config{

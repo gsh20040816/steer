@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 const minimalConfig = `

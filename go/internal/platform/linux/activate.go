@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/gsh20040816/steer/go/internal/generation"
+	"github.com/steer-org/steer/go/internal/generation"
 )
 
 func ActivateGeneration(ctx context.Context, runner Runner, candidate generation.Candidate, runDirectory, nftBinary string) error {

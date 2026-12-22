@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 type dnsRouteRunner struct{ device, ifconfig string }

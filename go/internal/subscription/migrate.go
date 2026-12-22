@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 // LegacySchemaVersion is the last schema that kept subscription nodes in the

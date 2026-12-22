@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/subscription"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/subscription"
 )
 
 func TestExportPackagedFreshDefaultsAsCanonicalIntent(t *testing.T) {

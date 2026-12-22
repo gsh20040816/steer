@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"os"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/subscription"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/subscription"
 )
 
 type SubscriptionSnapshot = subscription.Snapshot

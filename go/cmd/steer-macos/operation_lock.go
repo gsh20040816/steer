@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
 )
 
 const applyLockTimeout = 2 * time.Minute

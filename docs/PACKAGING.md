@@ -42,9 +42,9 @@ manifest 是可用分类的唯一清单，包括基础分类和 `category@attrib
 公开地址：
 
 ```text
-https://gsh20040816.github.io/steer/geodata/latest/manifest.json
-https://gsh20040816.github.io/steer/geodata/latest/rules/steer-geosite-cn.srs
-https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst
+https://steer-org.github.io/steer/geodata/latest/manifest.json
+https://steer-org.github.io/steer/geodata/latest/rules/steer-geosite-cn.srs
+https://steer-org.github.io/steer/geodata/latest/steer-geodata.tar.zst
 ```
 
 Pages 只放当前版本，不保留历史版本。tag 发布流程下载当前的数据包，把同一份数据放进这次的 OpenWrt、Linux 和 macOS 产物，并在构建信息里记录它的版本和 manifest 的 SHA-256。
@@ -83,16 +83,16 @@ Steer 不重新编译 sing-box。CI 按固定版本下载官方 APK，重签后�
 只有稳定版 tag 发布成功后，`release.yml` 才会把这次构建出的四个 APK、签名索引、公钥和校验信息部署到 GitHub Pages。预发布不会覆盖这里。Geo 流程和发布流程共用 `pages-site` 互斥组，各自只更新自己的目录，不影响对方。
 
 ```text
-https://gsh20040816.github.io/steer/openwrt/25.12.5/x86_64/packages.adb
-https://gsh20040816.github.io/steer/openwrt/25.12.5/x86_64/steer-apk.pem
+https://steer-org.github.io/steer/openwrt/25.12.5/x86_64/packages.adb
+https://steer-org.github.io/steer/openwrt/25.12.5/x86_64/steer-apk.pem
 ```
 
 OpenWrt 上先装公钥，再添加软件源：
 
 ```sh
 wget -O /etc/apk/keys/steer-apk.pem \
-  https://gsh20040816.github.io/steer/openwrt/25.12.5/x86_64/steer-apk.pem
-echo 'https://gsh20040816.github.io/steer/openwrt/25.12.5/x86_64/packages.adb' \
+  https://steer-org.github.io/steer/openwrt/25.12.5/x86_64/steer-apk.pem
+echo 'https://steer-org.github.io/steer/openwrt/25.12.5/x86_64/packages.adb' \
   >> /etc/apk/repositories.d/customfeeds.list
 apk update
 apk add steer luci-app-steer luci-i18n-steer-zh-cn

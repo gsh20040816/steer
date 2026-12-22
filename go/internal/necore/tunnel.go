@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/generation"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
-	"github.com/gsh20040816/steer/go/internal/subscription"
-	"github.com/gsh20040816/steer/go/internal/telemetry"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/generation"
+	model "github.com/steer-org/steer/go/internal/intent"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
+	"github.com/steer-org/steer/go/internal/subscription"
+	"github.com/steer-org/steer/go/internal/telemetry"
 )
 
 var DefaultTunnelManager = NewTunnelManager()
