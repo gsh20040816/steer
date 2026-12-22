@@ -10,6 +10,7 @@ require (
 	github.com/snowie2000/geoview v0.0.0-20260508095347-3c91926d360b
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba
 	golang.org/x/sys v0.47.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (

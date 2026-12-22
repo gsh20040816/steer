@@ -1,6 +1,6 @@
 # 界面开发约定
 
-Steer 有三个界面：OpenWrt 的 LuCI、Linux 网页、macOS SwiftUI。导航、布局、控件、登录方式可以各按平台习惯来，但协议字段、配置约束、引用关系、操作结果和平台能力只能有一份共享定义。三端之间的差异只应该来自平台本身，不应该来自三份手抄的规则。
+新功能先在 macOS 实现和验证。确认日常使用稳定后，再决定是否移植到 Linux Qt 或 OpenWrt LuCI。已共享的协议字段和校验规则保持兼容，其他平台的导航和功能进度不限制 macOS。
 
 ## 分层
 
@@ -89,7 +89,7 @@ Canonical Intent / Validate / Compiler
 
 ## 页面结构
 
-三端页面的职责和顺序一样，用户换平台不用重新找功能在哪。Linux 和 macOS 可以显示分组标题；LuCI 要把分组摊平成 Steer 下面的一层菜单，避免主题导航、分组和表单 tab 叠成三层。
+macOS 的实际导航见 [macOS 使用说明](MACOS.md)。下面是旧版共享导航的分组和职责，供维护现有页面时参考，不规定 macOS 的页面数量或顺序。
 
 ```text
 状态
@@ -115,13 +115,12 @@ Canonical Intent / Validate / Compiler
 - **诊断**放网络测试和最新结果摘要、校验结果、当前运行配置的 53 端口检查、最近一次 Apply、按需加载的日志，以及刷新按钮，不放历史报告。节点和路由的最近测试结果放回各自的操作旁边。
 - **系统**显示版本、schema、generation、最近一次 Apply、Geo 数据、sing-box 编译选项、DNS 接管范围、平台路径和平台特有的组件/安装功能。
 - **高级**：JSON 平台提供 Canonical 编辑，OpenWrt 提供只读预览。它不是结构化页面缺字段时的兜底。
-- 平台特有的功能放进最接近的共享页面，不要为单个平台加顶层导航。
 
-导航信息也由界面描述生成，三端可以翻译标题、用不同图标。Linux/macOS 的分组、三端的页面 key 和顺序由契约测试保证一致；LuCI 的菜单是按分组顺序展开后的一层列表，分组本身不要有可访问的 URL。
+共享导航仍由界面描述生成。macOS 可独立组织页面，保留与已有配置对象的映射。
 
 ## 功能基线和平台能力
 
-三端都要有：
+已共享的基础能力包括：
 
 - 状态、启用/禁用、校验、保存、Apply，以及「已保存但 Apply 失败」这种部分成功的明确反馈；
 - 全局设置、引导 DNS、节点、路由、DNS 配置、本地代理、规则和订阅的结构化编辑；
@@ -136,7 +135,7 @@ Canonical Intent / Validate / Compiler
 - macOS 不支持 `source_mac_address`，界面要说明原因，不能假装支持；
 - Canonical JSON 原文编辑只在 JSON 平台有；OpenWrt 只给只读预览，UCI 仍是唯一的配置；
 - 系统组件/VPN 配置状态页只在 macOS 有；
-- macOS 通过 `NEPacketTunnelProvider` 与 `NEDNSSettings` 接管流量和默认 DNS；进入 TUN 的流量按「53 端口劫持 → ICMP → 私网直连 → 嗅探 → 解析 → 用户规则」处理，默认物理网卡切换由 `NWPathMonitor` 跟踪；
+- macOS 通过 `NEPacketTunnelProvider` 与 `NEDNSSettings` 接管流量和默认 DNS；显式接管私网目的地址时，私网直连兜底排在用户规则之后，默认物理网卡切换由 `NWPathMonitor` 跟踪；
 - LuCI ACL、Linux token、macOS App Group 容器隔离是平台层的权限边界，不进共享配置；
 - 日志来源和订阅调度是平台自己的实现，但用户看到的操作和结果要一致。
 
@@ -253,4 +252,4 @@ Canonical Intent / Validate / Compiler
 
 界面共用的样例数据在 `ui/*-fixtures.json`。配置对象（`intent`、`objects`、`nodes`）里只放手动节点；订阅节点放在单独的 `subscription_nodes` 里，格式和读取接口返回的完全一样（含 `manual_copy`）。`internal/uispec` 的 Go 测试拒绝配置对象里的 `source_subscription`、`source_fingerprint`、`pinned_stale`、`manual_copy`，并用 `subscription.ListedNode` 和 `CopyAsManual` 核对每个 `subscription_nodes`。三端测试直接把这个载荷当作读取接口的返回值，不要写把旧格式转换成新格式的适配代码。
 
-新增或修改字段的顺序：Canonical 模型和校验 → `internal/uispec` → 重新生成 → 三端界面接入 → 契约测试。不要先在某一个界面上加字段，再回头补其他平台。
+macOS 新功能先在本端接入并测试。涉及共享模型时，保留其他平台的既有默认行为；确认移植时再更新 `internal/uispec`、生成文件和相应客户端的契约测试。

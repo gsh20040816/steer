@@ -224,7 +224,7 @@ struct DNSHostMappingsView: View {
                 Text("\(visible.count) / \(all.count) 项").foregroundStyle(.secondary)
                 Spacer()
                 TextField("搜索域名、IP 或来源", text: $filter).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
-                Button("管理订阅") { model.navigateToDestination("subscriptions") }
+                Button("管理来源") { model.navigateToDestination("subscriptions") }
             }
             Text("这些域名和地址由订阅提供，随规则同步更新。这里只显示配置内容。")
                 .font(.callout).foregroundStyle(.secondary)

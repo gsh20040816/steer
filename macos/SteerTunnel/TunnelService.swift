@@ -5,7 +5,7 @@ import Foundation
 // session files live in a private container. Only sing-box's cache persists.
 final class TunnelService: NSObject, NSXPCListenerDelegate {
     static let shared = TunnelService()
-    private let queue = DispatchQueue(label: "com.bovmelo.steer.transfer")
+    private let queue = DispatchQueue(label: SteerConstants.appBundleIdentifier + ".transfer")
     private var pending: (uid: uid_t, token: String, transfer: TunnelTransfer)?
     private var active: (uid: uid_t, paths: NEStoragePaths)?
     private var switching = false

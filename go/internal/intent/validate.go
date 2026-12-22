@@ -463,7 +463,18 @@ func validateRouteDetourCycles(routes map[string]Route, ordered []Route, err iss
 	}
 }
 
+// A local source is an opaque bookmark reference, never a filesystem path.
+var localSourceURL = regexp.MustCompile(`^steer-local:[0-9a-f]{32}$`)
+
+func (s Subscription) IsLocalSource() bool { return localSourceURL.MatchString(s.URL) }
+
 func validateSubscription(value Subscription, err issueFn) {
+	if value.IsLocalSource() {
+		if value.DownloadRoute != "" || value.UpdateInterval != "" {
+			err("INVALID_LOCAL_SOURCE", "subscription", value.ID, "url", "file sources are manual and cannot have a download route")
+		}
+		return
+	}
 	parsed, parseErr := url.Parse(value.URL)
 	if parseErr != nil || (!strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https")) || parsed.Host == "" {
 		err("INVALID_SUBSCRIPTION_URL", "subscription", value.ID, "url", "subscription URL must be an absolute HTTP or HTTPS URL")

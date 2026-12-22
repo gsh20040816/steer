@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package subscription parses the deliberately small, interoperable node
-// subscription format accepted by Steer: one standard proxy URI per line or
-// one Base64-wrapped block containing those lines.  It never preserves an
-// opaque JSON blob; every field is lowered into model.Node and validated.
+// Package subscription converts URI lists, sing-box and Mihomo documents
+// into validated nodes. It never forwards opaque settings to the runtime.
 package subscription
 
 import (
@@ -38,19 +36,25 @@ type SkippedReason struct {
 
 func ParseList(raw string) ParseResult {
 	result := ParseResult{Nodes: []model.Node{}}
-	text := strings.TrimSpace(raw)
+	text := strings.TrimSpace(strings.TrimPrefix(raw, "\uFEFF"))
 	if text == "" {
 		return result
 	}
 	if sbResult, ok := parseSingBoxDocument(text); ok {
 		return sbResult
 	}
+	if result, ok := parseMihomoDocument(text); ok {
+		return result
+	}
 	if !strings.Contains(text, "://") {
 		decoded, err := decodeBase64(text)
 		if err == nil {
-			candidate := strings.TrimSpace(decoded)
+			candidate := strings.TrimSpace(strings.TrimPrefix(decoded, "\uFEFF"))
 			if sbResult, ok := parseSingBoxDocument(candidate); ok {
 				return sbResult
+			}
+			if result, ok := parseMihomoDocument(candidate); ok {
+				return result
 			}
 			if strings.Contains(candidate, "://") {
 				text = candidate
@@ -105,6 +109,8 @@ func skippedReason(err error) SkippedReason {
 	reason.Parameter = quotedParameter(message)
 	if strings.Contains(message, "unsupported node URI scheme") {
 		reason.Code, reason.Detail = "UNSUPPORTED_SCHEME", "不支持的节点协议"
+	} else if message == "unsupported Mihomo option" {
+		reason.Code, reason.Detail = "UNSUPPORTED_PARAMETER", "包含不支持的 Mihomo 节点参数"
 	} else if strings.Contains(message, "unsupported URI parameter") {
 		reason.Code, reason.Detail = "UNSUPPORTED_PARAMETER", "包含不支持的分享链接参数"
 	} else if strings.Contains(message, "must be boolean") {

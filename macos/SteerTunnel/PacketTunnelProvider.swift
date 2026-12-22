@@ -7,7 +7,7 @@ import NetworkExtension
 
 @objc(PacketTunnelProvider)
 final class PacketTunnelProvider: NEPacketTunnelProvider {
-    private let workerQueue = DispatchQueue(label: "com.bovmelo.steer.packet-tunnel")
+    private let workerQueue = DispatchQueue(label: SteerConstants.tunnelBundleIdentifier)
     private var pathMonitor: NWPathMonitor?
     private var runtimePaths: NEStoragePaths?
     private var appliedSettings: NENetworkSettingsPayload?

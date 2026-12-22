@@ -3,9 +3,15 @@
 import Foundation
 
 public enum SteerConstants {
-    public static let appBundleIdentifier = "com.bovmelo.steer"
-    public static let tunnelBundleIdentifier = "com.bovmelo.steer.packet-tunnel"
-    public static let appGroupIdentifier = "group.com.bovmelo.steer"
+    public static func setting(_ key: String, fallback: String = "") -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
+              !value.isEmpty, !value.contains("$(") else { return fallback }
+        return value
+    }
+    public static let appBundleIdentifier = setting("SteerAppIdentifier", fallback: "org.example.steer")
+    public static let tunnelBundleIdentifier = setting("SteerTunnelIdentifier", fallback: appBundleIdentifier + ".packet-tunnel")
+    public static let appGroupIdentifier = setting("SteerAppGroup", fallback: "group." + appBundleIdentifier)
+    public static let teamIdentifier = setting("SteerTeamIdentifier")
     public static let vpnLocalizedDescription = "Steer"
     public static let vpnServerAddress = "Steer Packet Tunnel"
     public static let candidateOptionKey = "SteerSessionToken"

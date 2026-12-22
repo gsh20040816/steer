@@ -9,17 +9,17 @@ final class DistributionTests: XCTestCase {
         cask "steer" do
           version "0.16.10"
           sha256 "\(String(repeating: "a", count: 64))"
-          url "https://github.com/Bovmelo/steer/releases/download/v#{version}/steer-macos-arm64.zip"
+          url "https://github.com/fixture/steer/releases/download/v#{version}/steer-macos-arm64.zip"
           app "Steer.app"
         end
         """
-        let remote = try SteerCask.version(Data(cask.utf8))
+        let remote = try SteerCask.version(Data(cask.utf8), repository: "fixture/steer")
         XCTAssertEqual(remote, "0.16.10")
         XCTAssertTrue(SteerCask.newer(remote, than: "0.16.9"))
         XCTAssertFalse(SteerCask.newer(remote, than: remote))
         XCTAssertFalse(SteerCask.newer(remote, than: "0.17.0"))
-        for field in ["sha256", "app \"Steer.app\"", "Bovmelo/steer", "0.16.10"] {
-            XCTAssertThrowsError(try SteerCask.version(Data(cask.replacingOccurrences(of: field, with: "x").utf8)))
+        for field in ["sha256", "app \"Steer.app\"", "fixture/steer", "0.16.10"] {
+            XCTAssertThrowsError(try SteerCask.version(Data(cask.replacingOccurrences(of: field, with: "x").utf8), repository: "fixture/steer"))
         }
         XCTAssertThrowsError(try SteerCask.version(Data("{\"tag_name\":\"v0.18.0\"}".utf8)))
     }
@@ -28,7 +28,7 @@ final class DistributionTests: XCTestCase {
         XCTAssertTrue(TunnelActivation.allowsReplacement(current: "9", incoming: "12"))
         XCTAssertFalse(TunnelActivation.allowsReplacement(current: "120", incoming: "12"))
         XCTAssertTrue(TunnelActivation.allowsReplacement(current: "12", incoming: "12"))
-        XCTAssertEqual(SteerConstants.systemExtensionPath, "Contents/Library/SystemExtensions/com.bovmelo.steer.packet-tunnel.systemextension")
+        XCTAssertEqual(SteerConstants.systemExtensionPath, "Contents/Library/SystemExtensions/\(SteerConstants.tunnelBundleIdentifier).systemextension")
     }
 
     func testSnapshotRestrictsProviderAndSubscriptionWrites() {

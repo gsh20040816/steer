@@ -18,6 +18,7 @@ import (
 
 	"github.com/gsh20040816/steer/go/internal/geodata"
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/gsh20040816/steer/go/internal/sources"
 	"go4.org/netipx"
 )
 
@@ -25,12 +26,14 @@ import (
 // capabilities while keeping node-only subscriptions side-effect-free on the
 // Saved configuration file.
 type UpdateOptions struct {
-	DownloadClient  DownloadClient
-	ExclusivePolicy bool
-	AllowWireGuard  bool
-	AllowDNSHosts   bool
-	AvailableGeo    map[string]bool
-	SaveConfig      func(config model.Intent) error
+	FollowBusinessDNS bool
+	LocalSource       *LocalSource
+	DownloadClient    DownloadClient
+	ExclusivePolicy   bool
+	AllowWireGuard    bool
+	AllowDNSHosts     bool
+	AvailableGeo      map[string]bool
+	SaveConfig        func(config model.Intent) error
 }
 
 // AvailableGeoFromDirectory reads the installed geodata manifest when present
@@ -219,6 +222,7 @@ func PruneOrphanPolicyObjects(config model.Intent) (model.Intent, bool) {
 }
 
 type singBoxFullConfig struct {
+	Proxies     json.RawMessage      `json:"proxies"` // never treat a Mihomo document as a rule source
 	DNS         *singBoxDNSSection   `json:"dns"`
 	HTTPClients []singBoxHTTPClient  `json:"http_clients"`
 	Endpoints   []json.RawMessage    `json:"endpoints"`
@@ -511,6 +515,9 @@ func applyPolicySubscription(
 	var doc singBoxFullConfig
 	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
 		return policySyncResult{}, fmt.Errorf("policy subscription requires a valid sing-box JSON document: %w", err)
+	}
+	if doc.Proxies != nil {
+		return policySyncResult{}, fmt.Errorf("policy subscription requires a sing-box JSON document")
 	}
 	if doc.Route == nil && len(doc.Outbounds) == 0 && len(doc.Endpoints) == 0 {
 		return policySyncResult{}, fmt.Errorf("policy subscription requires a sing-box JSON document with outbounds or route rules")
@@ -1497,7 +1504,9 @@ func applyPolicySubscription(
 			if !ok {
 				continue
 			}
-			profile.QueryRoute = directRouteID
+			if !opts.FollowBusinessDNS {
+				profile.QueryRoute = directRouteID
+			}
 			if detourTag != "" {
 				routeID, exists := ensureRouteForOutboundTag(detourTag)
 				if !exists || routeID == "" || routeID == blockRouteID {
@@ -1510,7 +1519,7 @@ func applyPolicySubscription(
 			if srv.Tag != "" {
 				dnsProfileByServerTag[strings.TrimSpace(srv.Tag)] = profile.ID
 			}
-			if profile.QueryRoute == directRouteID {
+			if profile.QueryRoute == "" || profile.QueryRoute == directRouteID {
 				if directDNSProfileID == "" {
 					directDNSProfileID = profile.ID
 				}
@@ -1566,7 +1575,7 @@ func applyPolicySubscription(
 			Enabled:            true,
 			Name:               geoExpr,
 			Format:             "binary",
-			URL:                "https://gsh20040816.github.io/steer/geodata/latest/rules/steer-" + geoKind + "-" + geoCat + ".srs",
+			URL:                sources.GeoRules + "/steer-" + geoKind + "-" + geoCat + ".srs",
 			Detour:             synthesizedGeoDetourID,
 			UpdateInterval:     "24h",
 			SourceSubscription: configured.ID,

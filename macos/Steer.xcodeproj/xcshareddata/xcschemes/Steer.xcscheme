@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "0C47D6610D81A8BFCCF9BF94"
+               BlueprintIdentifier = "0CBDD33D8C94232AE1867205"
                BuildableName = "Steer.app"
                BlueprintName = "Steer"
                ReferencedContainer = "container:Steer.xcodeproj">
@@ -36,7 +36,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "0C47D6610D81A8BFCCF9BF94"
+            BlueprintIdentifier = "0CBDD33D8C94232AE1867205"
             BuildableName = "Steer.app"
             BlueprintName = "Steer"
             ReferencedContainer = "container:Steer.xcodeproj">

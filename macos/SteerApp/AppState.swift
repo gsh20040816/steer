@@ -368,7 +368,7 @@ struct IntentDiffChange: Codable, Sendable, Equatable, Identifiable {
         case "main": return "基础设置"
         case "bootstrap": return "引导 DNS"
         case "nodes": return "节点"
-        case "subscriptions": return "订阅"
+        case "subscriptions": return "来源"
         case "routes": return "路由"
         case "dns_profiles": return "DNS 配置"
         case "local_proxies": return "本地入口"
@@ -475,7 +475,7 @@ struct IntentDiffPayload: Codable, Sendable, Equatable {
         }
         let mode = willRestart ? "将重启核心" : (hotSwitchOnly ? "热切换（无需重启）" : "将应用变更")
         let grouped = Dictionary(grouping: changes, by: \.sectionLabel)
-        let orderedLabels = ["基础设置", "引导 DNS", "路由", "分流规则", "远程规则集", "节点", "DNS 配置", "订阅", "本地入口", "WireGuard"]
+        let orderedLabels = ["基础设置", "引导 DNS", "路由", "分流规则", "远程规则集", "节点", "DNS 配置", "来源", "本地入口", "WireGuard"]
         var parts: [String] = []
         for label in orderedLabels {
             guard let items = grouped[label], !items.isEmpty else { continue }
@@ -894,8 +894,8 @@ struct SubscriptionRuntimeStatus: Decodable, Identifiable, Sendable {
         switch summary {
         case "subscription request timed out": return "连接超时，检查网络后重试"
         case "subscription download failed": return "下载失败，请检查网络和订阅地址"
-        case "subscription contains no valid nodes": return "未找到可用节点，请检查订阅类型"
-        case "policy subscription requires a sing-box policy document": return "请改用完整策略链接，或仅同步节点"
+        case "subscription contains no valid nodes": return "未找到可用节点，请检查来源格式；Mihomo 需要包含 proxies 节点"
+        case "policy subscription requires a sing-box policy document": return "规则仅支持 sing-box 完整策略。导入 Mihomo 请只勾选「自动应用节点」。"
         case "subscription URL is invalid": return "请检查订阅地址"
         case "subscription update interval is invalid": return "请检查更新间隔"
         case "subscription server returned HTTP 401", "subscription server returned HTTP 403": return "无权访问，请检查订阅链接是否过期"
@@ -3036,7 +3036,7 @@ final class AppModel: ObservableObject {
             ("dns-", "DNS"),
             ("ruleset-", "远程规则集"),
             ("rule-", "自定义规则"),
-            ("subscription-", "订阅"),
+            ("subscription-", "来源"),
         ] where trimmed.hasPrefix(prefix) {
             return fallback
         }
@@ -3701,7 +3701,12 @@ final class AppModel: ObservableObject {
         return status.automaticRoute ?? ""
     }
 
+    func isFileSource(_ item: DraftItem) -> Bool {
+        LocalSourceFile.isLocal(draftItemObject(for: "subscriptions", at: item.index)?["url"]?.stringValue ?? "")
+    }
+
     func subscriptionDownloadLabel(_ item: DraftItem) -> String {
+        if isFileSource(item) { return "本地文件" }
         let url = draftItemObject(for: "subscriptions", at: item.index)?["url"]?.stringValue ?? ""
         let chosen = subscriptionDownloadID(item)
         let id = chosen.isEmpty ? automaticDownloadID(id: item.identifier, url: url) : chosen
@@ -3917,7 +3922,7 @@ final class AppModel: ObservableObject {
               !wasDirtyBeforeImport,
               systemComponentsInstalled,
               !savedRevision.isEmpty else {
-            message = "已添加到草稿，保存后可在订阅页同步"
+            message = "已添加到草稿，保存后可在「来源」页同步"
             return
         }
 
@@ -3936,7 +3941,7 @@ final class AppModel: ObservableObject {
         let expectedRevision = savedRevision
         let draftSequence = draftMutationSequence
         isBusy = true
-        message = "正在保存并同步订阅…"
+        message = "正在保存并同步来源…"
         Task {
             var didSave = false
             do {
@@ -3963,7 +3968,7 @@ final class AppModel: ObservableObject {
         let operationID = "update:\(id)"
         guard pendingDraftAction == nil else { return }
         guard subscriptionStatus(id)?.enabled != false else {
-            message = "已停用的订阅不能更新；请先启用并保存配置"
+            message = "已停用的来源不能更新；请先启用并保存配置"
             return
         }
         // The saved node inventory can be updated independently of a missing
@@ -3971,7 +3976,7 @@ final class AppModel: ObservableObject {
         let item = draftItems(for: "subscriptions").first(where: { $0.identifier == id })
         let scope = item.map(subscriptionScope) ?? SubscriptionScope(nodes: true, rules: subscriptionStatus(id)?.isPolicyMode == true)
         guard item?.enabled != false, scope.nodes || scope.rules else {
-            message = "订阅已暂停，请先启用并选择要同步的内容"
+            message = "来源已暂停，请先启用并选择要同步的内容"
             return
         }
         if let item, let block = downloadBlock(item) {
@@ -3984,7 +3989,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard activeSubscriptionOperationIDs.insert(operationID).inserted else { return }
-        message = "正在同步订阅…"
+        message = "正在同步来源…"
         Task {
             defer { activeSubscriptionOperationIDs.remove(operationID) }
             var failure: Error?
@@ -4005,16 +4010,16 @@ final class AppModel: ObservableObject {
                 }
             }
             if let failure {
-                let latest = subscriptionStatus(id)?.failureHint
+                let latest = (failure as? LocalSourceFile.Failure)?.errorDescription ?? subscriptionStatus(id)?.failureHint
                 let summary = latest ?? subscriptionNodeFailureText(failure)
-                message = "订阅更新失败：\(summary)"
+                message = "来源更新失败：\(summary)"
                 return
             }
             let status = subscriptionStatus(id)
             let detail = [scope.nodes ? status?.inventorySummary : nil, scope.rules ? status?.policySummary : nil]
                 .compactMap { $0 }.joined(separator: " · ")
             if !scope.rules && !isRunning {
-                message = "订阅节点已更新，当前运行配置未改变。仍被路由引用的失效节点已自动保留。" + detail
+                message = "来源节点已更新，当前运行配置未改变。仍被路由引用的失效节点已自动保留。" + detail
                 return
             }
             let result = !isRunning ? "已保存，下次连接生效" :
@@ -5403,6 +5408,9 @@ final class AppModel: ObservableObject {
             return port.isEmpty ? listen : "\(listen):\(port)"
         }
         if key == "subscriptions" || key == "rule_sets" {
+            if key == "subscriptions", let token = object["url"]?.stringValue, LocalSourceFile.isLocal(token) {
+                return LocalSourceFile.name(token) ?? "请重新选择文件"
+            }
             // Keep path tokens, user info and signed queries out of the list and its tooltip.
             let url = URLComponents(string: object["url"]?.stringValue ?? "")?.host ?? "—"
             let detour = object["detour"]?.stringValue ?? ""
@@ -5520,7 +5528,7 @@ final class AppModel: ObservableObject {
         case "local_proxies": return "未命名本地代理"
         case "rule_sets": return "未命名规则集"
         case "rules": return "未命名规则"
-        case "subscriptions": return "未命名订阅"
+        case "subscriptions": return "未命名来源"
         default: return "未命名项目"
         }
     }

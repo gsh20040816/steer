@@ -2,6 +2,9 @@
 
 import CryptoKit
 import Foundation
+#if canImport(SteerShared)
+import SteerShared
+#endif
 
 extension IPRegion {
     // Only suppress a matching prefix in the rendered label, never in the saved name.
@@ -27,7 +30,7 @@ actor NodeRegionCache {
     }
 
     static let shared = NodeRegionCache(file: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
-        .first?.appendingPathComponent("com.bovmelo.steer/node-regions-v1.json"))
+        .first?.appendingPathComponent(SteerConstants.appBundleIdentifier + "/node-regions-v1.json"))
     private let file: URL?
     private var entries: [String: Entry] = [:]
     private var retryAfter: [String: Date] = [:]

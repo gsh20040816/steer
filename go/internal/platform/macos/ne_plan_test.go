@@ -3,7 +3,10 @@
 package macos
 
 import (
+	"encoding/json"
+	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gsh20040816/steer/go/internal/compiler"
@@ -52,6 +55,9 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 
 	plan := NewPlan(value)
 	target := plan.NECompilerTarget()
+	if !target.FollowBusinessDNS || !plan.CompilerTarget().FollowBusinessDNS {
+		t.Fatal("both macOS targets must follow business routes by default")
+	}
 	tunInbound := target.Inbounds[0].(map[string]any)
 	if tunInbound["auto_route"] != false || tunInbound["mtu"] != NETunMTU {
 		t.Fatalf("unexpected TUN inbound: %v", tunInbound)
@@ -118,5 +124,45 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 	}
 	if !slices.Contains(fullSettings.IPv6ExcludedRoutes, NERouteIPv6{DestinationAddress: "fe80::", NetworkPrefixLength: 10}) {
 		t.Fatalf("full-tunnel WireGuard must preserve fe80::/10 AirDrop/link-local exclusion")
+	}
+}
+
+func TestPrivateRuleCaptureAndOrdering(t *testing.T) {
+	v := validIntent()
+	v.Routes = append(v.Routes, model.Route{ID: "deny", Kind: "block", Enabled: true}, model.Route{ID: "off", Kind: "single"})
+	v.Rules = append([]model.Rule{
+		{ID: "deny", Enabled: true, Route: "deny", DNSProfile: "dns", IPMatch: []string{"192.168.2.3", "10.1.0.0/16", "100.80.0.0/16", "fd10::/64", "127.0.0.1", "169.254.1.1", "ff02::1", "geoip:private", "203.0.113.0/24"}},
+		{ID: "skip", Route: "deny", IPMatch: []string{"10.2.0.0/16"}},
+		{ID: "local", Enabled: true, Route: "deny", Inbound: []string{"local"}, IPMatch: []string{"10.3.0.0/16"}},
+		{ID: "direct", Enabled: true, Route: "direct", IPMatch: []string{"10.4.0.0/16"}},
+		{ID: "off", Enabled: true, Route: "off", IPMatch: []string{"10.5.0.0/16"}},
+	}, v.Rules...)
+	p := NewPlan(v)
+	x, err := p.computeExcludedPrefixes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ip, want := range map[string]bool{"10.1.0.5": false, "192.168.2.3": false, "192.168.2.4": true, "fd10::4": false, "100.80.0.1": false, "10.2.0.1": true, "10.3.0.1": true, "10.4.0.1": true, "10.5.0.1": true, "127.0.0.1": true, "169.254.1.1": true, "ff02::1": true, "fe80::1": true} {
+		got := false
+		for _, raw := range x {
+			if netip.MustParsePrefix(raw).Contains(netip.MustParseAddr(ip)) {
+				got = true
+			}
+		}
+		if got != want {
+			t.Errorf("excluded %s=%t", ip, got)
+		}
+	}
+	settings, err := p.NetworkSettings()
+	if err != nil || !settings.CapturePrivateRules || !slices.Contains(settings.IPv4IncludedRoutes, NERouteIPv4{"192.168.2.3", "255.255.255.255"}) {
+		t.Fatal("missing explicit inclusion", err)
+	}
+	v.Rules = []model.Rule{{ID: "deny", Enabled: true, Route: "deny", DNSProfile: "dns", IPMatch: []string{"10.1.0.0/16"}}, v.Rules[len(v.Rules)-1]}
+	rs := compiler.Compile(v, NewPlan(v).NECompilerOptions(t.TempDir())).SingBox["route"].(map[string]any)["rules"]
+	raw, _ := json.Marshal(rs)
+	deny := strings.LastIndex(string(raw), "10.1.0.0/16")
+	fallback := strings.LastIndex(string(raw), "10.0.0.0/8")
+	if deny < 0 || fallback <= deny {
+		t.Fatalf("LAN fallback shadowed rule: %s", raw)
 	}
 }

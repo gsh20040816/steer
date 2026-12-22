@@ -10,6 +10,32 @@ import (
 	model "github.com/gsh20040816/steer/go/internal/intent"
 )
 
+func TestMissingDNSDetourUsesPlatformDefault(t *testing.T) {
+	sample := strings.Replace(samplePolicyConfigJSON(), `"server": "202.120.190.208", "detour": "direct"`, `"server": "202.120.190.208"`, 1)
+	for _, tc := range []struct {
+		follow bool
+		want   string
+	}{{false, "direct"}, {true, ""}} {
+		cfg := basePolicyTestIntent("https://sub.example/policy.json")
+		result, err := applyPolicySubscription(cfg, cfg.Subscriptions[0], sample, nil, UpdateOptions{AllowWireGuard: true, FollowBusinessDNS: tc.follow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, profile := range result.Candidate.DNSProfiles {
+			if profile.Server == "202.120.190.208" {
+				found = true
+				if profile.QueryRoute != tc.want {
+					t.Fatalf("follow=%t: got %q, want %q", tc.follow, profile.QueryRoute, tc.want)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing DNS server")
+		}
+	}
+}
+
 func TestPolicyKeepsDirectWireGuardSelector(t *testing.T) {
 	for _, first := range []string{"direct", "wg-101", "not-a-member"} {
 		t.Run(first, func(t *testing.T) {

@@ -24,6 +24,10 @@ type Underlay struct {
 // nodes, enabled WireGuard peers, direct DNS profiles, and declared
 // infrastructure domains.
 func CollectUnderlay(intent model.Intent) Underlay {
+	return Target{}.collectUnderlay(intent)
+}
+
+func (target Target) collectUnderlay(intent model.Intent) Underlay {
 	var v4, v6, domains, wgDomains []string
 	wgSet := map[string]bool{}
 
@@ -88,7 +92,7 @@ func CollectUnderlay(intent model.Intent) Underlay {
 		if !rule.Enabled {
 			continue
 		}
-		if routes[intent.DNSQueryRoute(rule.DNSProfile, rule.Route)].Kind == "direct" {
+		if routes[intent.DNSQueryRoute(rule.DNSProfile, rule.Route, target.FollowBusinessDNS)].Kind == "direct" {
 			if group, ok := intent.DNSGroupFor(rule.DNSProfile, rule.Route); ok {
 				for _, id := range group.ActiveMembers() {
 					if profile, ok := profiles[id]; ok && profile.Enabled {

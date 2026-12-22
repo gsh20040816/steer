@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build the offline IP registration index from an NRO delegated statistics report.
 
-Source: https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats
+Source: see the nro entry in go/internal/sources/defaults.json.
 Only the allocation ranges and country codes are retained. No ASNs or holder IDs.
 """
 import gzip

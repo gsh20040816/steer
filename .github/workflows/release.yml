@@ -20,14 +20,12 @@ env:
   SING_BOX_VERSION: 1.14.4
 
 jobs:
-  prepare:
-    name: Verify tag & resolve Geo seed
+  verify:
+    name: Verify tag and CI
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.gate.outputs.version }}
-      geodata_version: ${{ steps.geo.outputs.version }}
-      geodata_sha256: ${{ steps.geo.outputs.sha256 }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -37,11 +35,13 @@ jobs:
       - name: Verify tag ancestry, package versions, and CI gate
         id: gate
         env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch --no-tags origin master:refs/remotes/origin/master
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+          git fetch --no-tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"
           version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]
           base="${version%%-*}"
           case "$version" in
             *-*)
@@ -52,13 +52,38 @@ jobs:
             *)
               openwrt_version="$version"
               arch_version="$version"
-              gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=master&event=push&status=success" \
+              gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=$(jq -rn --arg branch "$DEFAULT_BRANCH" '$branch|@uri')&event=push&status=success" \
                 --jq '.total_count' | grep -qv '^0$'
               ;;
           esac
           grep -Fqx "PKG_VERSION:=$openwrt_version" steer/Makefile
           grep -Fqx "pkgver=$arch_version" packaging/archlinux/steer/PKGBUILD
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    name: Resolve release configuration and Geo seed
+    needs: verify
+    environment: release
+    runs-on: ubuntu-latest
+    env:
+      HOMEBREW_TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+      GEODATA_URL: ${{ vars.GEODATA_URL }}
+    outputs:
+      version: ${{ needs.verify.outputs.version }}
+      mac_only: ${{ steps.config.outputs.mac_only }}
+      geodata_version: ${{ steps.geo.outputs.version }}
+      geodata_sha256: ${{ steps.geo.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: config
+        env:
+          MAC_ONLY: ${{ vars.STEER_MACOS_ONLY }}
+        run: |
+          [[ "${MAC_ONLY:-false}" =~ ^(true|false)$ ]]
+          echo "mac_only=${MAC_ONLY:-false}" >> "$GITHUB_OUTPUT"
 
       - name: Check stable Homebrew tap access
         if: ${{ !contains(github.ref_name, '-') }}
@@ -70,7 +95,7 @@ jobs:
         id: geo
         run: |
           mkdir -p "$RUNNER_TEMP/geodata-seed"
-          curl -fsSL https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst \
+          curl --proto "=https" -fsSL "${GEODATA_URL:-$(jq -r .geo go/internal/sources/defaults.json)}" \
             | tar --zstd -xf - -C "$RUNNER_TEMP/geodata-seed"
           manifest="$RUNNER_TEMP/geodata-seed/manifest.json"
           echo "version=$(jq -r '.upstream.version' "$manifest")" >> "$GITHUB_OUTPUT"
@@ -83,7 +108,8 @@ jobs:
           retention-days: 30
 
   openwrt:
-    if: vars.STEER_MACOS_ONLY != 'true'
+    environment: release
+    if: needs.prepare.outputs.mac_only != 'true'
     name: OpenWrt 25.12.5 x86_64
     needs: prepare
     runs-on: ubuntu-latest
@@ -159,7 +185,7 @@ jobs:
           retention-days: 30
 
   linux:
-    if: vars.STEER_MACOS_ONLY != 'true'
+    if: needs.prepare.outputs.mac_only != 'true'
     name: Linux x86_64 & aarch64
     needs: prepare
     runs-on: ubuntu-latest
@@ -173,6 +199,11 @@ jobs:
         with:
           name: geodata-seed
           path: ${{ runner.temp }}/geodata-seed
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
 
       - name: Build static Linux binaries (steer + steerd) & package
         env:
@@ -203,8 +234,17 @@ jobs:
   macos:
     name: Notarized macOS arm64 ZIP
     needs: prepare
-    runs-on: xcode-27
+    runs-on: macos-latest
+    environment: release
     env:
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APP_BUNDLE_ID: ${{ vars.APP_BUNDLE_ID }}
+      TUNNEL_BUNDLE_ID: ${{ vars.TUNNEL_BUNDLE_ID }}
+      APP_GROUP_ID: ${{ vars.APP_GROUP_ID }}
+      HOMEBREW_TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+      GEODATA_URL: ${{ vars.GEODATA_URL }}
+      NRO_URL: ${{ vars.NRO_URL }}
       STEER_VERSION: ${{ needs.prepare.outputs.version }}
 
     steps:
@@ -245,11 +285,12 @@ jobs:
           retention-days: 30
 
   publish:
+    environment: release
     name: Assemble, attest & publish GitHub Release
     needs: [prepare, openwrt, linux, macos]
     if: >-
       !cancelled() && needs.prepare.result == 'success' && needs.macos.result == 'success' &&
-      ((vars.STEER_MACOS_ONLY == 'true' && needs.openwrt.result == 'skipped' && needs.linux.result == 'skipped') ||
+      ((needs.prepare.outputs.mac_only == 'true' && needs.openwrt.result == 'skipped' && needs.linux.result == 'skipped') ||
        (needs.openwrt.result == 'success' && needs.linux.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
@@ -262,7 +303,8 @@ jobs:
       - name: Download platform artifacts & generate checksums
         env:
           GH_TOKEN: ${{ github.token }}
-          MAC_ONLY: ${{ vars.STEER_MACOS_ONLY }}
+          MAC_ONLY: ${{ needs.prepare.outputs.mac_only }}
+          GEO_VERSION: ${{ needs.prepare.outputs.geodata_version }}
         run: |
           mkdir -p release-dist
           if [[ "$MAC_ONLY" != true ]]; then
@@ -277,7 +319,7 @@ jobs:
             echo "Source tag: $GITHUB_REF_NAME"
             echo "Source revision: $GITHUB_SHA"
             if [[ "$MAC_ONLY" != true ]]; then echo "OpenWrt: $OPENWRT_RELEASE ($OPENWRT_TARGET)"; fi
-            echo "Geo data: ${{ needs.prepare.outputs.geodata_version }} (${{ needs.prepare.outputs.geodata_sha256 }})"
+            echo "Geo data: $GEO_VERSION (${{ needs.prepare.outputs.geodata_sha256 }})"
             echo "sing-box version: $SING_BOX_VERSION"
             if [ -f input/macos/BUILD-METADATA.txt ]; then
               grep -E '^(macOS SDK|Xcode|Swift|Go|Signing): ' input/macos/BUILD-METADATA.txt
@@ -309,7 +351,11 @@ jobs:
             --title "Steer $GITHUB_REF_NAME"
 
   homebrew:
-    name: Sync published ZIP to Bovmelo/homebrew-tap
+    name: Sync published ZIP to Homebrew
+    environment: release
+    env:
+      HOMEBREW_TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
@@ -336,8 +382,8 @@ jobs:
 
   pages:
     name: Deploy stable OpenWrt repository
-    if: ${{ vars.STEER_MACOS_ONLY != 'true' && !contains(github.ref_name, '-') }}
-    needs: publish
+    if: ${{ needs.prepare.outputs.mac_only != 'true' && !contains(github.ref_name, '-') }}
+    needs: [prepare, publish]
     concurrency:
       group: pages-site
       cancel-in-progress: false

@@ -87,7 +87,7 @@ version validate apply health status probe subscription geo-catalog cleanup
 4. sing-box、nftables、iproute2 和 ca-certificates 由系统包管理器提供；geoview 只在 CI 生成 Geo 数据时用到。
 5. 打 `v*` tag 时，OpenWrt、Linux、macOS 的正式产物都从这个 tag 的源码重新构建，不复用其他 CI 运行的产物。
 
-macOS 使用 `NEPacketTunnelProvider` System Extension（`com.bovmelo.steer.packet-tunnel.systemextension`）、App Group（`group.com.bovmelo.steer`）与进程内静态链接的 `libsteerne.a`。SwiftUI 界面和 LuCI、Linux 网页地位相同，不要在 Swift 层重新实现规则、路由、DNS、订阅、校验或编译的逻辑。
+macOS 使用 `NEPacketTunnelProvider` System Extension（`TUNNEL_BUNDLE_ID.systemextension`）、App Group（`APP_GROUP_ID`）与进程内静态链接的 `libsteerne.a`。SwiftUI 界面和 LuCI、Linux Qt 地位相同，不要在 Swift 层重新实现规则、路由、DNS、订阅、校验或编译的逻辑。
 
 界面代码可以有平台自己的布局和控件绑定，但不能自己维护一份协议支持表或完整的校验逻辑。生成的界面描述文件必须来自 `internal/uispec`，`check-ui-contract.py` 会检查三端是否一致。
 
@@ -95,7 +95,7 @@ macOS 使用 `NEPacketTunnelProvider` System Extension（`com.bovmelo.steer.pack
 
 `tests/integration/run-openwrt-vm.sh` 只能在一次性的 OpenWrt 25.12.5 x86/64 虚拟机上运行，它会覆盖 UCI、运行目录、nftables 和 procd。覆盖的内容包括：公开 RPC、通过真实 ucode RPC 导入单条/多行/Base64 节点、正常应用/重载/重启、DNS 转发规则、sing-box 1.14 原生 MAC 规则、停用后重新启用，以及非法配置被直接拒绝。
 
-`tests/integration/run-linux-system.sh` 只能在设置了 `STEER_LINUX_SYSTEM_TEST=1` 的一次性特权 systemd 容器里运行。推送到 master 和每个 PR 的 CI 都会用固定的 Debian 镜像、官方 sing-box 1.14.4 musl 版和当前的 SRS 数据，在独立的网络命名空间里测试本机和转发流量的 IPv4/IPv6 TCP、UDP、DNS，监听端口的访问限制，停用/启用，服务重启和 nftables 重启后的恢复。这些 Linux 专属的检查只放在平台集成测试里，不放进共享核心的测试。
+`tests/integration/run-linux-system.sh` 只能在设置了 `STEER_LINUX_SYSTEM_TEST=1` 的一次性特权 systemd 容器里运行。分支推送和每个 PR 的 CI 都会用固定的 Debian 镜像、官方 sing-box 1.14.4 musl 版和当前的 SRS 数据，在独立的网络命名空间里测试本机和转发流量的 IPv4/IPv6 TCP、UDP、DNS，监听端口的访问限制，停用/启用，服务重启和 nftables 重启后的恢复。这些 Linux 专属的检查只放在平台集成测试里，不放进共享核心的测试。
 
 发布条件：
 

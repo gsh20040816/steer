@@ -16,13 +16,13 @@ ASSETS_DIR = MACOS_DIR / "SteerApp" / "Assets.xcassets"
 APPICON_DIR = ASSETS_DIR / "AppIcon.appiconset"
 
 DEFAULT_VERSION = "0.15.8"
-DEVELOPMENT_TEAM = "LAZVVSZ5H6"
-APP_BUNDLE_ID = "com.bovmelo.steer"
-TUNNEL_BUNDLE_ID = "com.bovmelo.steer.packet-tunnel"
+APP_BUNDLE_ID = "$(STEER_APP_ID)"
+TUNNEL_BUNDLE_ID = "$(STEER_TUNNEL_ID)"
+SOURCE_DEFAULTS = json.loads((MACOS_DIR.parent / "go/internal/sources/defaults.json").read_text())
 
 
 def pbx_id(key: str) -> str:
-    return hashlib.sha1(f"com.bovmelo.steer.pbx:{key}".encode("utf-8")).hexdigest()[:24].upper()
+    return hashlib.sha1(f"steer.pbx:{key}".encode("utf-8")).hexdigest()[:24].upper()
 
 
 def generate_appicon() -> None:
@@ -133,19 +133,17 @@ def generate_pbxproj() -> None:
         f'\t\t{tun_ent_ref} /* SteerTunnel.entitlements */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SteerTunnel.entitlements; sourceTree = "<group>"; }};',
         f'\t\t{libsteerne_ref} /* libsteerne.a */ = {{isa = PBXFileReference; lastKnownFileType = archive.ar; name = libsteerne.a; path = Build/SteerNECore/libsteerne.a; sourceTree = "<group>"; }};',
         f'\t\t{app_product_ref} /* Steer.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Steer.app; sourceTree = BUILT_PRODUCTS_DIR; }};',
-        f'\t\t{tun_product_ref} /* {TUNNEL_BUNDLE_ID}.systemextension */ = {{isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = {TUNNEL_BUNDLE_ID}.systemextension; sourceTree = BUILT_PRODUCTS_DIR; }};',
+        f'\t\t{tun_product_ref} /* {TUNNEL_BUNDLE_ID}.systemextension */ = {{isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = "{TUNNEL_BUNDLE_ID}.systemextension"; sourceTree = BUILT_PRODUCTS_DIR; }};',
     ])
 
     assets_bf = pbx_id("buildfile:app:Assets.xcassets")
     uninstaller_bf = pbx_id("buildfile:app:uninstall-embedded-payload.sh")
-    embed_tun_bf = pbx_id("buildfile:app:EmbedSteerTunnel")
     lib_app_bf = pbx_id("buildfile:app:libsteerne.a")
     lib_tun_bf = pbx_id("buildfile:tunnel:libsteerne.a")
     build_files.extend([
         f"\t\t{assets_bf} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref} /* Assets.xcassets */; }};",
         f"\t\t{uninstaller_bf} /* uninstall-embedded-payload.sh in Resources */ = {{isa = PBXBuildFile; fileRef = {uninstaller_ref} /* uninstall-embedded-payload.sh */; }};",
         f"\t\t{update_bf} /* update-steer.command in Resources */ = {{isa = PBXBuildFile; fileRef = {update_ref} /* update-steer.command */; }};",
-        f"\t\t{embed_tun_bf} /* {TUNNEL_BUNDLE_ID}.systemextension in Embed System Extensions */ = {{isa = PBXBuildFile; fileRef = {tun_product_ref} /* {TUNNEL_BUNDLE_ID}.systemextension */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};",
         f"\t\t{lib_app_bf} /* libsteerne.a in Frameworks */ = {{isa = PBXBuildFile; fileRef = {libsteerne_ref} /* libsteerne.a */; }};",
         f"\t\t{lib_tun_bf} /* libsteerne.a in Frameworks */ = {{isa = PBXBuildFile; fileRef = {libsteerne_ref} /* libsteerne.a */; }};",
     ])
@@ -246,19 +244,17 @@ def generate_pbxproj() -> None:
 		}};
 /* End PBXContainerItemProxy section */
 
-/* Begin PBXCopyFilesBuildPhase section */
+/* Embed the actual product: PBXCopyFiles resolves file references before command-line overrides. */
 		{app_embed_phase} /* Embed System Extensions */ = {{
-			isa = PBXCopyFilesBuildPhase;
+			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "$(CONTENTS_FOLDER_PATH)/Library/SystemExtensions";
-			dstSubfolderSpec = 16;
-			files = (
-				{embed_tun_bf} /* {TUNNEL_BUNDLE_ID}.systemextension in Embed System Extensions */,
-			);
+			inputPaths = ("$(BUILT_PRODUCTS_DIR)/$(STEER_TUNNEL_ID).systemextension",);
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/SystemExtensions/$(STEER_TUNNEL_ID).systemextension",);
 			name = "Embed System Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/ditto \\\"$SCRIPT_INPUT_FILE_0\\\" \\\"$SCRIPT_OUTPUT_FILE_0\\\"";
 		}};
-/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 {chr(10).join(file_refs)}
@@ -388,11 +384,11 @@ def generate_pbxproj() -> None:
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {{
 					{app_target_id} = {{
-						DevelopmentTeam = {DEVELOPMENT_TEAM};
+
 						ProvisioningStyle = Automatic;
 					}};
 					{tun_target_id} = {{
-						DevelopmentTeam = {DEVELOPMENT_TEAM};
+
 						ProvisioningStyle = Automatic;
 					}};
 				}};
@@ -489,7 +485,11 @@ def generate_pbxproj() -> None:
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = {DEVELOPMENT_TEAM};
+				STEER_APP_ID = org.example.steer;
+				STEER_TUNNEL_ID = "$(STEER_APP_ID).packet-tunnel";
+				STEER_APP_GROUP = "group.$(STEER_APP_ID)";
+				STEER_GEO_SOURCE = "{SOURCE_DEFAULTS['geo']}";
+				STEER_NRO_SOURCE = "{SOURCE_DEFAULTS['nro']}";
 				ENABLE_HARDENED_RUNTIME = YES;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
@@ -520,7 +520,11 @@ def generate_pbxproj() -> None:
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = {DEVELOPMENT_TEAM};
+				STEER_APP_ID = org.example.steer;
+				STEER_TUNNEL_ID = "$(STEER_APP_ID).packet-tunnel";
+				STEER_APP_GROUP = "group.$(STEER_APP_ID)";
+				STEER_GEO_SOURCE = "{SOURCE_DEFAULTS['geo']}";
+				STEER_NRO_SOURCE = "{SOURCE_DEFAULTS['nro']}";
 				ENABLE_HARDENED_RUNTIME = YES;
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
@@ -546,7 +550,7 @@ def generate_pbxproj() -> None:
 				CODE_SIGN_ENTITLEMENTS = SteerApp/SteerApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = SteerApp/Info.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = {APP_BUNDLE_ID};
+				PRODUCT_BUNDLE_IDENTIFIER = "{APP_BUNDLE_ID}";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			}};
 			name = Debug;
@@ -558,7 +562,7 @@ def generate_pbxproj() -> None:
 				CODE_SIGN_ENTITLEMENTS = SteerApp/SteerApp.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = SteerApp/Info.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = {APP_BUNDLE_ID};
+				PRODUCT_BUNDLE_IDENTIFIER = "{APP_BUNDLE_ID}";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			}};
 			name = Release;

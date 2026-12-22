@@ -22,6 +22,7 @@ import (
 // Read just the saved resolver settings. This operation runs in the app and
 // must not start the tunnel, load subscriptions or initialize a missing config.
 type nodeDNS struct {
+	Routes    []model.Route      `json:"routes"`
 	Bootstrap model.Bootstrap    `json:"bootstrap"`
 	Profiles  []model.DNSProfile `json:"dns_profiles"`
 }
@@ -79,9 +80,17 @@ func localNodeName(host string) bool {
 // Retry only synthetic responses, never NXDOMAIN, private names, or timeouts.
 // Require the same IP, a verified certificate, a direct route and standard path.
 func (c nodeDNS) canRetryHTTPS() bool {
+	// An empty query_route follows business traffic and is not explicit
+	// permission to send node names over a direct HTTPS connection.
+	direct := map[string]bool{}
+	for _, r := range c.Routes {
+		if r.ID != "" && r.Enabled && r.Kind == "direct" {
+			direct[r.ID] = true
+		}
+	}
 	for _, p := range c.Profiles {
 		if p.Enabled && p.Protocol == "https" && p.Server == c.Bootstrap.Server &&
-			p.ServerPort == 443 && !p.Insecure && p.QueryRoute == "" &&
+			p.ServerPort == 443 && !p.Insecure && direct[p.QueryRoute] &&
 			(p.Path == "" || p.Path == "/dns-query") &&
 			(p.TLSServerName == "" || p.TLSServerName == p.Server) {
 			return true

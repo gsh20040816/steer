@@ -36,6 +36,7 @@ jobs:
       - name: Resolve latest Loyalsoldier release
         id: upstream
         env:
+          GEODATA_URL: ${{ vars.GEODATA_URL }}
           GH_TOKEN: ${{ github.token }}
         run: |
           release="$(gh api /repos/Loyalsoldier/v2ray-rules-dat/releases/latest)"
@@ -47,8 +48,9 @@ jobs:
             exit 1
           fi
           source_date_epoch="$(date --date="$published_at" +%s)"
+          geo_url="${GEODATA_URL:-$(jq -r .geo go/internal/sources/defaults.json)}"
           current_manifest="$(curl --fail --location --silent --show-error \
-            https://gsh20040816.github.io/steer/geodata/latest/manifest.json)"
+            "${geo_url%/*}/manifest.json")"
           read -r current_version current_sing_box_version current_geoview_ref < <(jq -r \
             '[.upstream.version, .tools.sing_box_version, .tools.geoview_ref] | @tsv' \
             <<<"$current_manifest")

@@ -5,6 +5,7 @@ package necore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 )
 
-var neRuntimeFiles = []generation.RuntimeFile{{Name: "platform.json"}}
+var neRuntimeFiles = []generation.RuntimeFile{{Name: "platform.json"}, {Name: "local-rules.json"}}
 
 // LegacyLaunchDaemonArtifactPaths is the single canonical list of system paths
 // left behind by the <= 0.15.8 LaunchDaemon runtime.
@@ -220,7 +221,7 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 		return prepareSubscriptionReload(paths, "")
 	case "prepare-refreshed":
 		return prepareSubscriptionReload(paths, readNERuntimeStatus(paths, true, "", nil).RuntimeDigest)
-	case "subscription-fetch", "subscription-update", "subscription-clean", "subscription-node-set":
+	case "subscription-fetch", "subscription-update", "subscription-file", "subscription-clean", "subscription-node-set":
 		return handleSubscription(ctx, paths, req)
 	default:
 		return errResp(fmt.Sprintf("unsupported operation %q", req.Operation))
@@ -852,7 +853,14 @@ func handleSubscription(ctx context.Context, paths EnvironmentPaths, req Operati
 		if err := macosplatform.CleanSubscriptionNodeWithGeoData(paths.ConfigPath, paths.StateDirectory, paths.GeoDataDirectory, req.ID, req.NodeID); err != nil {
 			return fail(err)
 		}
-	case "subscription-update", "subscription-fetch":
+	case "subscription-update", "subscription-fetch", "subscription-file":
+		var local *subscription.LocalSource
+		if req.Operation == "subscription-file" {
+			if req.ID == "" || req.Target == "" {
+				return errResp("file source requires id and target")
+			}
+			local = &subscription.LocalSource{URL: req.Target, Document: req.Document}
+		}
 		if req.ID == "" && !anySubscriptionUpdateDue(paths) {
 			return OperationResponse{OK: true}
 		}
@@ -863,9 +871,9 @@ func handleSubscription(ctx context.Context, paths EnvironmentPaths, req Operati
 		}
 		updateCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
-		updated, updateErr := macosplatform.UpdateWithDownloadClient(
+		updated, updateErr := macosplatform.UpdateSources(
 			updateCtx, nil, paths.ConfigPath, paths.StateDirectory, paths.GeoDataDirectory, req.ID,
-			DefaultTunnelManager.downloadClient(updateCtx, paths, req.TunnelConnected),
+			DefaultTunnelManager.downloadClient(updateCtx, paths, req.TunnelConnected), local,
 		)
 		if updateErr != nil && (req.ID != "" || len(updated) == 0) {
 			return fail(updateErr)
@@ -941,7 +949,7 @@ func prepareSubscriptionReload(paths EnvironmentPaths, previousDigest string) Op
 	return OperationResponse{OK: true, Prepare: &PreparePayload{
 		Enabled: true, CandidateGeneration: prep.candidate.Directory,
 		Unchanged: prep.unchanged, IntentDigest: prep.meta.IntentDigest,
-		RuntimeDigest: prep.compiled.RuntimeDigest,
+		RuntimeDigest: prep.compiled.RuntimeDigest, NetworkSettings: &prep.settings,
 	}}
 }
 
@@ -951,6 +959,33 @@ type preparedCandidate struct {
 	compiled  compiler.Output
 	settings  macosplatform.NENetworkSettings
 	unchanged bool
+}
+
+// Local rule-set paths stay constant across database upgrades. Include
+// only files actually used by this generation in the no-restart check.
+func localRuleDigests(doc map[string]any) (map[string]string, error) {
+	route, _ := doc["route"].(map[string]any)
+	sets, _ := route["rule_set"].([]any)
+	sums := map[string]string{}
+	for _, item := range sets {
+		set, _ := item.(map[string]any)
+		path, _ := set["path"].(string)
+		if set["type"] != "local" || sums[path] != "" {
+			continue
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		_, err = io.Copy(h, f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		sums[path] = fmt.Sprintf("%x", h.Sum(nil))
+	}
+	return sums, nil
 }
 
 func prepareNECandidate(paths EnvironmentPaths, value model.Intent) (out preparedCandidate, returnErr error) {
@@ -979,6 +1014,13 @@ func prepareNECandidate(paths EnvironmentPaths, value model.Intent) (out prepare
 	}()
 
 	if err := generation.WriteJSON(filepath.Join(candidateDir, "platform.json"), plan); err != nil {
+		return preparedCandidate{}, err
+	}
+	sums, err := localRuleDigests(compiled.SingBox)
+	if err != nil {
+		return preparedCandidate{}, fmt.Errorf("read local rules: %w", err)
+	}
+	if err := generation.WriteJSON(filepath.Join(candidateDir, "local-rules.json"), sums); err != nil {
 		return preparedCandidate{}, err
 	}
 	if err := generation.WriteJSON(filepath.Join(candidateDir, "network-settings.json"), settings); err != nil {

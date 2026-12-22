@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import importlib.util
 from pathlib import Path
+import os
 import plistlib
 import subprocess
 import sys
@@ -24,6 +25,9 @@ def module(name):
     return obj
 
 
+os.environ.update(APPLE_TEAM_ID="ABCDE12345", APP_BUNDLE_ID="org.example.steer",
+                  TUNNEL_BUNDLE_ID="org.example.steer.provider", APP_GROUP_ID="group.org.example.shared",
+                  RELEASE_REPOSITORY="example/app", HOMEBREW_TAP_REPOSITORY="example/homebrew-tools")
 tap = module("homebrew-tap")
 sign = module("distribution-profile")
 
@@ -68,9 +72,9 @@ class Distribution(unittest.TestCase):
 
     def test_profile(self):
         cert = b"test"
-        for bundle, target in [(sign.APP, "SteerApp"), (sign.APP + ".packet-tunnel", "SteerTunnel")]:
+        for bundle, target in [(sign.APP, "SteerApp"), (sign.TUNNEL, "SteerTunnel")]:
             base = plistlib.loads((ROOT / "macos" / target / (target + ".entitlements")).read_bytes())
-            rights = {**base, sign.NE: [sign.PROVIDER], "com.apple.application-identifier": sign.TEAM + "." + bundle,
+            rights = {**base, "com.apple.security.application-groups": [sign.GROUP], sign.NE: [sign.PROVIDER], "com.apple.application-identifier": sign.TEAM + "." + bundle,
                       "com.apple.developer.team-identifier": sign.TEAM}
             profile = dict(TeamIdentifier=[sign.TEAM], ProvisionsAllDevices=True, DeveloperCertificates=[cert],
                            ExpirationDate=datetime.datetime(2099, 1, 1), Entitlements=rights)
@@ -103,17 +107,21 @@ class Distribution(unittest.TestCase):
 brew() {
     echo "brew $1" >&2
     case "$1" in
-        list) echo 'steer 0.15.8' ;;
+        list) [[ "$4" == steer ]] || return 2; echo 'steer 0.15.8' ;;
         outdated) if [[ "$scenario" != current ]]; then echo steer; return 1; fi ;;
         fetch) if [[ "$scenario" == download ]]; then return 2; fi ;;
         --cache) echo "$archive_mock" ;;
-        info) echo '{}' ;;
+        info) [[ "$4" == example/tools/steer ]] || return 2; echo '{}' ;;
         upgrade) if [[ "$scenario" == install ]]; then return 2; fi ;;
     esac
 }
 plutil() {
     case "$2" in
-        *url) echo 'https://github.com/Bovmelo/steer/releases/download/v1.0.0/steer-macos-arm64.zip' ;;
+        CFBundleIdentifier) echo org.example.steer ;;
+        SteerTeamIdentifier) echo ABCDE12345 ;;
+        SteerTapRepository) echo example/homebrew-tools ;;
+        SteerReleaseRepository) echo example/app ;;
+        *url) echo 'https://github.com/example/app/releases/download/v1.0.0/steer-macos-arm64.zip' ;;
         *sha256) echo good ;;
         *) echo 1.0.0 ;;
     esac
@@ -125,19 +133,19 @@ scutil() {
     if [[ "$scenario" == unknown ]]; then return 1; fi
     echo 'Available network connection services in the current set (*=enabled):'
     if [[ "$scenario" == vpn ]]; then state=Connected; else state=Disconnected; fi
-    echo "* ($state) UUID VPN (com.bovmelo.steer) \"Steer\" [VPN:com.bovmelo.steer]"
+    echo "* ($state) UUID VPN (org.example.steer) \"Steer\" [VPN:org.example.steer]"
 }
-codesign() { echo verified >&2; }
+codesign() { if [[ "$scenario" == signer ]]; then return 1; fi; echo verified >&2; }
 open() { echo reopened >&2; }
 sleep() { :; }
 '''
         script = (SCRIPTS / "update-steer.command").read_text()
         with tempfile.NamedTemporaryFile() as archive:
-            for scenario in ("current", "hash", "download", "busy", "vpn", "unknown", "install", "ok"):
+            for scenario in ("signer", "current", "hash", "download", "busy", "vpn", "unknown", "install", "ok"):
                 run = subprocess.run(["bash", "-c", mocks + script], capture_output=True, text=True,
                                      env={"scenario": scenario, "archive_mock": archive.name, "PATH": "/usr/bin:/bin"})
                 self.assertEqual(run.returncode == 0, scenario in ("current", "ok"), (scenario, run.stderr))
-                self.assertEqual("request-quit" in run.stderr, scenario not in ("current", "hash", "download"))
+                self.assertEqual("request-quit" in run.stderr, scenario not in ("signer", "current", "hash", "download"))
                 self.assertEqual("brew upgrade" in run.stderr, scenario in ("install", "ok"))
                 self.assertEqual("reopened" in run.stderr, scenario == "ok")
 

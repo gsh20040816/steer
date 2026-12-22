@@ -21,7 +21,7 @@ struct ConfigurationInspection: Decodable, Sendable {
 enum InspectionTab: String, CaseIterable {
     case candidate = "配置预览"
     case loaded = "本次加载"
-    case sources = "订阅与来源"
+    case sources = "来源"
     case draft = "工作副本"
 }
 
@@ -341,11 +341,11 @@ struct ConfigurationSourcesView: View {
         let paused = items.contains { $0.identifier == target && !$0.enabled }
         return GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                if items.isEmpty { Text("没有订阅，当前使用本地配置。").foregroundStyle(.secondary) }
+                if items.isEmpty { Text("没有外部来源，当前使用本地配置。").foregroundStyle(.secondary) }
                 else {
                     Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
                         GridRow {
-                            Text("订阅").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("来源").frame(maxWidth: .infinity, alignment: .leading)
                             Text("自动应用节点")
                             Text("自动应用规则")
                             Text("下载出口")
@@ -371,9 +371,9 @@ struct ConfigurationSourcesView: View {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
         } label: {
             HStack {
-                Label("订阅范围", systemImage: "arrow.down.circle")
+                Label("同步范围", systemImage: "arrow.down.circle")
                 Spacer()
-                Button("管理订阅") { model.navigateToDestination("subscriptions") }.controlSize(.small)
+                Button("管理来源") { model.navigateToDestination("subscriptions") }.controlSize(.small)
             }
         }
     }

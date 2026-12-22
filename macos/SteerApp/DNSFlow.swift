@@ -89,7 +89,7 @@ extension AppModel {
            !route.isEmpty {
             return route
         }
-        return draftItems(for: "routes").first(where: { $0.enabled && $0.kind == "direct" })?.identifier ?? ""
+        return ""
     }
     func dnsAddress(_ id: String) -> String {
         guard let item = draftItems(for: "dns_profiles").first(where: { $0.identifier == id }),
@@ -482,7 +482,7 @@ private struct DNSGroupEditor: View {
         let addresses: Set<String> = regions.enabled ? Set(profiles.compactMap(\.serverIP)) : []
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(origin + (custom == nil ? " · 独立查询出口" : " + 本地修改")).lineLimit(1)
+                Text(origin + (custom == nil ? (group.exit.isEmpty ? " · 跟随业务" : " · 独立查询出口") : " + 本地修改")).lineLimit(1)
                 if references > 1 { Text("· \(references) 处共用").help("修改会影响使用同一 DNS 配置与业务出口的全部规则。") }
                 Spacer()
                 if custom != nil {
@@ -578,7 +578,7 @@ private struct DNSGroupEditor: View {
                     if !value.node.isEmpty {
                         Text("仅 DNS 固定使用该节点。业务仍走「\(model.dnsOutletTitle(key.route))」。")
                     } else if value.exit.isEmpty {
-                        Text("已显式跟随业务出口。切换业务组时，DNS 查询会一起切换。")
+                        Text("跟随业务出口。切换业务组时，DNS 查询会一起切换。")
                     } else if value.outlet != key.route {
                         Text("仅 DNS 走「\(model.dnsOutletTitle(value.outlet))」，业务仍走「\(model.dnsOutletTitle(key.route))」。")
                     } else {

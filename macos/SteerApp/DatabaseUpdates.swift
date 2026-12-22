@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+#if canImport(SteerShared)
+import SteerShared
+#endif
 import Network
 import SwiftUI
 
@@ -9,17 +12,29 @@ enum DatabaseKind: String, CaseIterable {
 
     var title: String { self == .geo ? "GeoSite / GeoIP" : "NRO 注册地数据库" }
 
-    var source: URL {
-        switch self {
-        case .geo:
-            return URL(string: "https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst")!
-        case .nro:
-            return URL(string: "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats")!
-        }
+    var defaultSource: String {
+        SteerConstants.setting(self == .geo ? "SteerGeoSource" : "SteerNROSource")
+    }
+    var sourceKey: String { "database.\(rawValue).source" }
+    var automaticKey: String { "database.\(rawValue).automatic" }
+    func source() throws -> URL {
+        try UpdateSource.url(UserDefaults.standard.string(forKey: sourceKey), fallback: defaultSource)
     }
 
     var intervalKey: String { "database.\(rawValue).intervalDays" }
     var retryKey: String { "database.\(rawValue).lastAttempt" }
+}
+
+enum UpdateSource {
+    static func url(_ override: String?, fallback: String) throws -> URL {
+        let value = (override ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: value.isEmpty ? fallback : value),
+              url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+              url.user == nil, url.password == nil, url.fragment == nil else {
+            throw BackendClientError.processFailed("请配置有效的 HTTPS 更新地址，不能包含用户名、密码或片段。")
+        }
+        return url
+    }
 }
 
 struct DatabaseInfo: Decodable, Equatable {
@@ -57,7 +72,7 @@ struct DatabaseSchedule {
     }
 
     func isDue(_ kind: DatabaseKind, info: DatabaseInfo?, now: Date) -> Bool {
-        if kind == .nro, defaults.object(forKey: Self.nroAutoKey) as? Bool == false { return false }
+        if defaults.object(forKey: kind.automaticKey) as? Bool == false { return false }
         if let lastTry = defaults.object(forKey: kind.retryKey) as? Date,
            (0..<3600).contains(now.timeIntervalSince(lastTry)) { return false }
         guard let date = info?.updated ?? info?.published else { return true }
@@ -131,15 +146,17 @@ final class DatabaseUpdates: ObservableObject {
 struct DatabaseSubscriptionView: View {
     let kind: DatabaseKind
     @ObservedObject private var updates = DatabaseUpdates.shared
-    @AppStorage(DatabaseSchedule.nroAutoKey) private var nroAutomatic = true
+    @AppStorage private var automatic: Bool
+    @AppStorage private var source: String
     @AppStorage private var interval: Int
 
     init(kind: DatabaseKind) {
         self.kind = kind
+        _automatic = AppStorage(wrappedValue: true, kind.automaticKey)
+        _source = AppStorage(wrappedValue: "", kind.sourceKey)
         _interval = AppStorage(wrappedValue: 7, kind.intervalKey)
     }
 
-    private var automatic: Bool { kind == .geo || nroAutomatic }
 
     var body: some View {
         let busy = updates.updating.contains(kind)
@@ -149,7 +166,7 @@ struct DatabaseSubscriptionView: View {
                 Label(kind.title, systemImage: kind == .geo ? "globe" : "map")
                     .font(.headline)
                 if kind == .geo {
-                    Label("固定开启", systemImage: "lock.fill")
+                    Label("本地规则已启用", systemImage: "lock.fill")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -177,18 +194,16 @@ struct DatabaseSubscriptionView: View {
                     .foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
-                if kind == .nro {
-                    Toggle("自动更新", isOn: $nroAutomatic).toggleStyle(.switch).controlSize(.small)
-                } else {
-                    Text("自动更新")
-                }
+                Toggle("自动更新", isOn: $automatic).toggleStyle(.switch).controlSize(.small)
                 Stepper("每 \(interval) 天", value: $interval, in: 1...90)
                     .fixedSize().disabled(!automatic)
                     .help("可设置 1 到 90 天。Steer 运行时检查，退出期间到期的更新在下次打开时执行。")
             }
+            TextField("更新地址", text: $source, prompt: Text(kind.defaultSource))
+                .textFieldStyle(.roundedBorder)
             Text(kind == .geo
-                 ? "更新完整规则包和 IP 使用地数据。运行中的内核仍会按天更新已引用的规则。"
-                 : "联网时从 RIPE 更新，离线时使用本机缓存。仅在本机查询 IP。")
+                 ? "使用 HTTPS 规则包（tar.zst），留空恢复默认。关闭自动更新后继续使用本地规则；新规则在重新应用后生效。"
+                 : "使用 HTTPS NRO 统计文件，留空恢复默认，离线时使用本机缓存。仅在本机查询 IP。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let error = updates.errors[kind] {
                 Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
@@ -202,24 +217,33 @@ struct DatabaseSubscriptionView: View {
             }
         }
         .onChange(of: interval) { _ in updates.checkSchedule() }
-        .onChange(of: nroAutomatic) { _ in updates.checkSchedule() }
+        .onChange(of: automatic) { _ in updates.checkSchedule() }
     }
 }
 
 struct IPSettingsView: View {
-    @AppStorage("showIPRegionFlags") private var enabled = true
+    @AppStorage("showIPRegionFlags") private var enabled = false
+    @AppStorage("resolveNodeRegions") private var resolve = false
+    @AppStorage("homebrew.automatic") private var autoCheck = true
+    @AppStorage("homebrew.source") private var checkSource = ""
 
     var body: some View {
         Form {
             Section {
                 Toggle("显示 IP 国家或地区旗帜", isOn: $enabled)
+                Toggle("自动解析节点域名并缓存地区", isOn: $resolve).disabled(!enabled)
             } header: {
                 Text("IP 标注")
             } footer: {
-                Text("旗帜表示估算使用地，与注册地不同时标注「广播 IP」。打开节点库时，通过引导 DNS 解析节点域名，遇到虚拟地址时可用同一服务器已启用的 HTTPS DNS 重试。地区在本机查询并缓存，断网时沿用上次结果。关闭旗帜可停止自动解析。")
+                Text("旗帜表示估算使用地，与注册地不同时标注「广播 IP」。仅同时开启两项时，通过引导 DNS 解析节点列表中的域名，遇到虚拟地址时可用同一服务器显式指定直连的 HTTPS DNS 重试。地区在本机查询并缓存，断网时沿用上次结果。关闭旗帜可停止自动解析。")
             }
-            Section {
-                DatabaseSubscriptionView(kind: .nro)
+            Section { DatabaseSubscriptionView(kind: .nro) }
+            Section("应用更新") {
+                Toggle("自动检查 Homebrew 更新", isOn: $autoCheck)
+                TextField("检查地址", text: $checkSource, prompt: Text(SteerCask.defaultSource))
+                Text("仅支持 HTTPS Cask 文件，留空恢复默认。此处不改变安装使用的 Tap 和签名身份。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("立即检查") { HomebrewUpdates.shared.check(manual: true) }
             }
         }
         .formStyle(.grouped)

@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import Foundation
+#if canImport(SteerShared)
+import SteerShared
+#endif
 
 enum SteerCask {
-    static let source = URL(string: "https://raw.githubusercontent.com/Bovmelo/homebrew-tap/HEAD/Casks/steer.rb")!
+    static var defaultSource: String {
+        "https://raw.githubusercontent.com/\(SteerConstants.setting("SteerTapRepository"))/HEAD/Casks/steer.rb"
+    }
     static let command = "/Applications/Steer.app/Contents/Resources/update-steer.command"
     // Read only the constrained format emitted by the release job. Never evaluate Ruby.
-    static func version(_ data: Data) throws -> String {
+    static func version(_ data: Data, repository: String = SteerConstants.setting("SteerReleaseRepository")) throws -> String {
         guard data.count < 16384, let text = String(data: data, encoding: .utf8) else {
             throw BackendClientError.invalidResponse
         }
@@ -16,7 +21,7 @@ enum SteerCask {
               v.range(of: #"^version "[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}"$"#, options: .regularExpression) != nil,
               lines.contains(where: { $0.range(of: #"^sha256 "[a-f0-9]{64}"$"#, options: .regularExpression) != nil }),
               lines.contains("app \"Steer.app\""),
-              lines.contains("url \"https://github.com/Bovmelo/steer/releases/download/v#{version}/steer-macos-arm64.zip\"") else {
+              lines.contains("url \"https://github.com/\(repository)/releases/download/v#{version}/steer-macos-arm64.zip\"") else {
             throw BackendClientError.invalidResponse
         }
         return String(v.dropFirst(9).dropLast())
@@ -43,16 +48,22 @@ final class HomebrewUpdates {
     }
 
     func check(manual: Bool = false) {
-        guard !checking else { return }
+        guard !checking, manual || UserDefaults.standard.object(forKey: "homebrew.automatic") as? Bool != false else { return }
+        guard !SteerConstants.setting("SteerTapRepository").isEmpty,
+              !SteerConstants.setting("SteerReleaseRepository").isEmpty else {
+            if manual { show("无法检查更新", "此构建没有配置 Homebrew 发布仓库。") }
+            return
+        }
         if !manual, let previous = UserDefaults.standard.object(forKey: last) as? Date,
            Date().timeIntervalSince(previous) < 86400 { return }
         checking = true
         Task {
             defer { checking = false }
             do {
-                let request = URLRequest(url: SteerCask.source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                let source = try UpdateSource.url(UserDefaults.standard.string(forKey: "homebrew.source"), fallback: SteerCask.defaultSource)
+                let request = URLRequest(url: source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
                 let (data, response) = try await URLSession.shared.data(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BackendClientError.invalidResponse }
+                guard response.url?.scheme == "https", response.url?.host == source.host, (response as? HTTPURLResponse)?.statusCode == 200 else { throw BackendClientError.invalidResponse }
                 let version = try SteerCask.version(data)
                 let local = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
                 UserDefaults.standard.set(Date(), forKey: last)

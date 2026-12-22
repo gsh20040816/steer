@@ -468,6 +468,14 @@ final class OverviewPinTests: XCTestCase {
 }
 
 extension RoutingFlowTests {
+    func testDNSDefaultsToBusinessRoute() {
+        let model = AppModel()
+        model.rawJSON = #"{"routes":[{"id":"d","kind":"direct"},{"id":"p","kind":"single"}],"dns_profiles":[{"id":"resolver","protocol":"udp","server":"192.0.2.2"}]}"#
+        let key = DNSPathKey(profile: "resolver", route: "p")
+        let group = DNSGroupDraft(key: key, exit: model.dnsDefaultOutlet(key.profile))
+        XCTAssertEqual(group.outlet, "p")
+    }
+
     func testDNSOverlayEditingKeepsSubscriptionAndOtherPaths() throws {
         let model = AppModel()
         model.rawJSON = #"""

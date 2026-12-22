@@ -11,7 +11,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-TAP = "Bovmelo/homebrew-tap"
+TAP = os.environ["HOMEBREW_TAP_REPOSITORY"]
+RELEASE = os.environ["RELEASE_REPOSITORY"]
+if not re.fullmatch(r"[A-Za-z0-9-]+/homebrew-[A-Za-z0-9_.-]+", TAP) or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", RELEASE):
+    raise ValueError("invalid GitHub repository")
 FILE = "/contents/Casks/steer.rb"
 VERSION = r"[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}"
 
@@ -23,13 +26,13 @@ def render(version, sha):
   version "{version}"
   sha256 "{sha}"
 
-  url "https://github.com/Bovmelo/steer/releases/download/v#{{version}}/steer-macos-arm64.zip"
+  url "https://github.com/{RELEASE}/releases/download/v#{{version}}/steer-macos-arm64.zip"
   name "Steer"
   desc "Rule-based VPN client for macOS"
-  homepage "https://github.com/Bovmelo/steer"
+  homepage "https://github.com/{RELEASE}"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Steer.app"
 end
@@ -51,8 +54,8 @@ def update(tag, archive=None):
         raise ValueError("tap only accepts stable vX.Y.Z tags")
     version = tag[1:]
     repo = api()
-    if repo["full_name"] != TAP or repo["private"] or not repo["permissions"]["push"] or repo["archived"]:
-        raise RuntimeError("public writable Bovmelo/homebrew-tap required")
+    if repo["full_name"].lower() != TAP.lower() or repo["private"] or not repo["permissions"]["push"] or repo["archived"]:
+        raise RuntimeError("public writable tap repository required")
     api("/branches/" + urllib.parse.quote(repo["default_branch"], safe=""))
     try:
         current = api(FILE)

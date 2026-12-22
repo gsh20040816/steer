@@ -21,8 +21,8 @@ Steer 是一个透明代理的配置和管理工具，底层用 sing-box 转发�
 - **IPv6 内核直连（可选）**：如果能根据规则提前确定某个 IPv6 流量一定走直连，就直接交给内核处理，不经过 sing-box。确定不了的仍走完整的规则匹配。
 - **OpenWrt**：用 UCI 存配置、LuCI 做界面、procd 管服务。流量由 sing-box TUN 接管，源 MAC 规则用 sing-box 1.14 的原生能力实现，nftables 只额外加了一小段 DNS 转发规则。
 - **Linux**：配置存成 JSON 文件，流量由 sing-box TUN 接管；nftables 规则同时处理本机和虚拟机/Docker 的 DNS，并在 nftables 服务重启后自动恢复；自带一个只监听本机地址的网页管理界面。
-- **macOS**：SwiftUI 图形界面通过进程内静态链接的 `libsteerne.a` 与 App Group（`group.com.bovmelo.steer`）读写、校验配置和管理订阅；流量与系统默认 DNS 由内嵌 `com.bovmelo.steer.packet-tunnel.systemextension`（`NEPacketTunnelProvider`）配合内嵌 `sing-box 1.14.4` 接管。热重载时外层 VPN 会话不断开；运行配置实际发生变化时会重建内嵌 `sing-box` 实例（现有活动连接会中断，启动失败时自动恢复上一运行实例）。
-- **三个界面风格统一**：LuCI、Linux 网页和 macOS 应用各自保留平台习惯，但字段、选项和「状态 / 配置 / 服务 / 高级」的页面结构都来自同一份自动生成的界面描述文件。
+- **macOS**：SwiftUI 图形界面通过进程内静态链接的 `libsteerne.a` 与 App Group（`APP_GROUP_ID`）读写、校验配置和管理订阅；流量与系统默认 DNS 由内嵌 `TUNNEL_BUNDLE_ID.systemextension`（`NEPacketTunnelProvider`）配合内嵌 `sing-box 1.14.4` 接管。热重载时外层 VPN 会话不断开；运行配置实际发生变化时会重建内嵌 `sing-box` 实例（现有活动连接会中断，启动失败时自动恢复上一运行实例）。
+- **macOS**：支持分流图、DNS 解析组、域名诊断和配置检查。DNS 默认跟随业务主出口，可通过服务器查询出口或解析组覆盖。详见 [macOS 使用说明](docs/MACOS.md)。
 - **Geo 数据**：CI 把 Loyalsoldier 的 GeoSite/GeoIP 转成 sing-box 的 SRS 格式，随安装包附带一份，离线也能启动。sing-box 每 24 小时会去 GitHub Pages 检查一次更新。
 
 ## 不做什么
@@ -73,7 +73,7 @@ steer subscription status
 
 GitHub Release 里有 `steer-linux-x86_64.tar.zst` 和 `steer-linux-aarch64.tar.zst`，包里带了一份 Geo 数据，但不包含 sing-box、geoview 或 DAT 数据库。本仓库不打 deb、rpm、Arch 等发行版的包；发行版维护者请从源码 tag 构建，并安装为 `/usr/bin/steer`。
 
-macOS 首个稳定版 Cask 发布后，可用 `brew install --cask bovmelo/tap/steer` 安装。在 Steer 菜单中点「检查更新…」即可下载、断开 VPN 并升级。[安装和更新说明](macos/DISTRIBUTION.md)
+macOS 稳定版发布后，可用 `brew install --cask owner/tap/steer` 安装（替换为发布方的 tap）。在 Steer 菜单中点「检查更新…」即可下载、断开 VPN 并升级。[安装和更新说明](macos/DISTRIBUTION.md)
 
 ## OpenWrt 软件源
 

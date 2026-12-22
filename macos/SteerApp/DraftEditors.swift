@@ -89,6 +89,8 @@ struct DraftItemEditor: View {
     let target: DraftEditorTarget
     @Environment(\.dismiss) private var dismiss
     @State private var object: [String: JSONValue]
+    @State private var fileMode: Bool
+    @State private var sourceFile: URL?
     @State private var errorMessage = ""
 
     private var isManagedSelector: Bool {
@@ -98,7 +100,11 @@ struct DraftItemEditor: View {
     init(model: AppModel, target: DraftEditorTarget) {
         self.model = model
         self.target = target
-        _object = State(initialValue: target.object)
+        var initial = target.object
+        let local = target.key == "subscriptions" && LocalSourceFile.isLocal(draftString(initial, "url"))
+        if local { initial["url"] = .string("") }
+        _object = State(initialValue: initial)
+        _fileMode = State(initialValue: local)
     }
 
     var body: some View {
@@ -144,7 +150,7 @@ struct DraftItemEditor: View {
                         )
                     }
                 case "dns_profiles":
-                    DNSDraftForm(object: $object)
+                    DNSDraftForm(model: model, object: $object)
                 case "local_proxies":
                     LocalProxyDraftForm(object: $object)
                 case "rules":
@@ -156,7 +162,8 @@ struct DraftItemEditor: View {
                 case "rule_sets":
                     RuleSetDraftForm(model: model, object: $object)
                 case "subscriptions":
-                    SubscriptionDraftForm(object: $object, model: model)
+                    SubscriptionDraftForm(object: $object, model: model, fileMode: $fileMode,
+                                          sourceFile: $sourceFile, original: draftString(target.object, "url"))
                 default:
                     Section {
                         Label("该对象没有可用的原生编辑器。", systemImage: "exclamationmark.triangle")
@@ -179,7 +186,7 @@ struct DraftItemEditor: View {
                     let scope = SubscriptionScope(object)
                     let automatic = model.automaticDownloadID(id: draftString(object, "id"), url: draftString(object, "url"))
                     let canSync = (object["enabled"]?.boolValue ?? true) && (scope.nodes || scope.rules)
-                        && model.downloadBlock(route: draftString(object, "download_route"), automatic: automatic) == nil
+                        && (fileMode || model.downloadBlock(route: draftString(object, "download_route"), automatic: automatic) == nil)
                     if canSync { Button("仅保存") { save(sync: false, persist: true) } }
                     Button(canSync ? "保存并同步" : "保存") { save(sync: canSync, persist: true) }
                         .buttonStyle(.borderedProminent)
@@ -199,17 +206,37 @@ struct DraftItemEditor: View {
         var value = normalizedObject(object, key: target.key)
         if target.key == "subscriptions" {
             if persist && !model.canStartSubscriptionEdit { return }
-            let address = draftString(value, "url").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let url = URLComponents(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                  let host = url.host, !host.isEmpty else {
-                errorMessage = "请输入完整的 HTTP 或 HTTPS 订阅地址"
+            if let index = target.index, model.draftItemObject(for: target.key, at: index) != target.object {
+                errorMessage = "来源已更新，请关闭后重新编辑"
                 return
             }
-            value["url"] = .string(address)
-            if draftString(value, "name").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value["name"] = .string(host) }
-            if let index = target.index, model.draftItemObject(for: target.key, at: index) != target.object {
-                errorMessage = "订阅已更新，请关闭后重新编辑"
-                return
+            let defaultName: String
+            if fileMode {
+                let token: String
+                do {
+                    if let sourceFile { token = try LocalSourceFile.register(sourceFile) }
+                    else { token = draftString(target.object, "url") }
+                } catch { errorMessage = error.localizedDescription; return }
+                guard let filename = LocalSourceFile.name(token) else {
+                    errorMessage = "请选择本地文件"
+                    return
+                }
+                defaultName = filename
+                value["url"] = .string(token)
+                value.removeValue(forKey: "download_route")
+                value.removeValue(forKey: "update_interval")
+            } else {
+                let address = draftString(value, "url").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let url = URLComponents(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                      let host = url.host, !host.isEmpty else {
+                    errorMessage = "请输入完整的 HTTP 或 HTTPS 订阅地址"
+                    return
+                }
+                defaultName = host
+                value["url"] = .string(address)
+            }
+            if draftString(value, "name").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                value["name"] = .string(defaultName)
             }
         }
         if target.key == "routes", let problem = model.selectorProblem(in: value) {
@@ -251,7 +278,7 @@ struct NodeImportSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("导入节点")
                     .font(.title2.weight(.semibold))
-                Text("每行一个分享链接，也支持 Base64 包装的订阅内容。")
+                Text("可粘贴分享链接列表、Base64、sing-box JSON 或 Mihomo 配置。")
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1075,6 +1102,7 @@ private struct RouteDraftForm: View {
 }
 
 private struct DNSDraftForm: View {
+    @ObservedObject var model: AppModel
     @Binding var object: [String: JSONValue]
     private var proto: String { draftString(object, "protocol") }
     private var protocolSpec: UIDNSProtocolSpec? { SteerUISpec.dnsProtocol(proto) }
@@ -1101,6 +1129,14 @@ private struct DNSDraftForm: View {
             }
             TextField("服务器", text: stringBinding($object, "server", required: true), prompt: Text("1.1.1.1"))
             TextField("端口", value: intBinding($object, "server_port"), format: .number)
+            Picker("查询出口", selection: stringBinding($object, "query_route")) {
+                Text("跟随业务路由（默认）").tag("")
+                ForEach(model.draftItems(for: "routes").filter { $0.enabled && $0.kind != "block" }) { route in
+                    Text(model.dnsOutletTitle(route.identifier)).tag(route.identifier)
+                }
+            }
+            Text("解析组的本地设置优先。使用 WireGuard 时，请确认上游地址在隧道允许范围内。")
+                .font(.caption).foregroundStyle(.secondary)
             Picker("域名解析策略", selection: stringBinding($object, "domain_strategy")) {
                 Text("跟随默认").tag("")
                 ForEach(SteerUISpec.contract.bootstrapStrategies) { option in
@@ -1549,27 +1585,54 @@ struct SubscriptionDownloadPicker: View {
 private struct SubscriptionDraftForm: View {
     @Binding var object: [String: JSONValue]
     @ObservedObject var model: AppModel
+    @Binding var fileMode: Bool
+    @Binding var sourceFile: URL?
+    let original: String
+
+    private func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.title = "选择来源文件"
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { sourceFile = url }
+    }
 
     private var scope: Binding<SubscriptionScope> {
         Binding(get: { SubscriptionScope(object) }, set: { $0.write(to: &object) })
     }
 
     var body: some View {
-        Section("订阅源") {
-            Toggle("启用订阅", isOn: boolBinding($object, "enabled"))
+        Section("来源") {
+            Toggle("启用来源", isOn: boolBinding($object, "enabled"))
             TextField("名称", text: stringBinding($object, "name"))
-            TextField("订阅地址", text: stringBinding($object, "url", required: true), prompt: Text("https://example.com/subscription"))
-            SubscriptionDownloadPicker(model: model, selection: stringBinding($object, "download_route"),
-                automatic: model.automaticDownloadID(id: draftString(object, "id"), url: draftString(object, "url")))
-            HStack {
-                TextField("更新间隔", text: stringBinding($object, "update_interval"), prompt: Text("留空仅手动更新"))
-                Menu("常用间隔") {
-                    Button("仅手动") { object.removeValue(forKey: "update_interval") }
-                    ForEach([1, 6, 12, 24], id: \.self) { hours in
-                        Button("每 \(hours) 小时") { object["update_interval"] = .string("\(hours)h") }
-                    }
-                }.fixedSize()
+            Picker("类型", selection: $fileMode) {
+                Text("订阅链接").tag(false)
+                Text("本地文件").tag(true)
+            }.pickerStyle(.segmented)
+            if fileMode {
+                LabeledContent("文件") {
+                    Text(sourceFile?.lastPathComponent ?? LocalSourceFile.name(original) ?? "未选择文件")
+                        .lineLimit(1).truncationMode(.middle)
+                    Button("选择文件…") { chooseFile() }
+                }
+                Text("每次手动同步都会重新读取文件。支持 UTF-8 文本，最大 16 MiB。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                TextField("订阅地址", text: stringBinding($object, "url", required: true), prompt: Text("https://example.com/subscription"))
+                SubscriptionDownloadPicker(model: model, selection: stringBinding($object, "download_route"),
+                    automatic: model.automaticDownloadID(id: draftString(object, "id"), url: draftString(object, "url")))
+                HStack {
+                    TextField("更新间隔", text: stringBinding($object, "update_interval"), prompt: Text("留空仅手动更新"))
+                    Menu("常用间隔") {
+                        Button("仅手动") { object.removeValue(forKey: "update_interval") }
+                        ForEach([1, 6, 12, 24], id: \.self) { hours in
+                            Button("每 \(hours) 小时") { object["update_interval"] = .string("\(hours)h") }
+                        }
+                    }.fixedSize()
+                }
             }
+            Text("支持分享链接列表、Base64、sing-box JSON 和 Mihomo YAML / JSON。Mihomo 仅导入 proxies 节点，不下载 proxy-providers 或导入规则。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         Section("同步内容") {
             SubscriptionScopeControls(scope: scope)
@@ -1577,14 +1640,16 @@ private struct SubscriptionDraftForm: View {
                 if let currentSource = model.selectedRuleSource, currentSource != draftString(object, "id") {
                     Text("同步成功后将替换原订阅的分流规则、路由、DNS 和 WireGuard。").foregroundStyle(.orange)
                 }
-                Text(scope.wrappedValue.nodes ? "使用完整策略链接，同时导入节点和分流规则。" : "仅更新规则。需要的节点必须已存在，且配置一致。")
+                Text(scope.wrappedValue.nodes ? "仅支持 sing-box 完整策略，同时导入节点和分流规则。" : "仅更新规则。需要的节点必须已存在，且配置一致。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !scope.wrappedValue.rules && scope.wrappedValue.nodes {
                 Text("只添加节点，保留已有分流规则和出口组。").font(.caption).foregroundStyle(.secondary)
             }
-            Text("连接时按间隔更新。仅保存设置不会立即下载。")
-                .font(.caption).foregroundStyle(.secondary)
+            if !fileMode {
+                Text("连接时按间隔更新。仅保存设置不会立即下载。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }

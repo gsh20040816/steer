@@ -29,6 +29,7 @@ public struct NERouteIPv6Payload: Codable, Sendable, Equatable {
 }
 
 public struct NENetworkSettingsPayload: Codable, Sendable, Equatable {
+    public let capturePrivateRules: Bool?
     public let tunnelRemoteAddress: String
     public let mtu: Int
     public let ipv4Addresses: [String]
@@ -43,6 +44,7 @@ public struct NENetworkSettingsPayload: Codable, Sendable, Equatable {
     public let matchDomains: [String]
 
     enum CodingKeys: String, CodingKey {
+        case capturePrivateRules = "capture_private_rules"
         case tunnelRemoteAddress = "tunnel_remote_address"
         case mtu
         case ipv4Addresses = "ipv4_addresses"
@@ -144,7 +146,7 @@ public struct NETunnelStartRequest: Encodable, Sendable {
 
 public enum SteerNECoreBridge {
     private static let cgoQueue = DispatchQueue(
-        label: "com.bovmelo.steer.ne-core",
+        label: SteerConstants.appBundleIdentifier + ".ne-core",
         qos: .userInitiated,
         attributes: .concurrent
     )

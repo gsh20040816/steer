@@ -8,7 +8,10 @@ public protocol TunnelExchange {
 
 public enum TunnelIdentity {
     public static func requirement(_ identifier: String) -> String {
-        "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"LAZVVSZ5H6\""
+        let team = SteerConstants.teamIdentifier
+        guard team.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil,
+              identifier.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil else { return "never" }
+        return "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
     }
 }
 

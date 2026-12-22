@@ -2,9 +2,83 @@
 
 import Foundation
 import XCTest
+import SteerShared
 @testable import SteerApp
 
 final class SubscriptionStatusTests: XCTestCase {
+    func testLocalSourceSyncThroughEmbeddedCore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = NEBackendClient(paths: .resolve(overrideRoot: dir))
+        let snapshot = try await backend.loadConfiguration()
+        let file = dir.appendingPathComponent("来源.yaml")
+        let yaml = "proxies: [{name: test, type: socks5, server: node.example, port: 1080}]"
+        try yaml.write(to: file, atomically: true, encoding: .utf8)
+        let token = try LocalSourceFile.register(file)
+        defer { UserDefaults.standard.removeObject(forKey: token) }
+        XCTAssertTrue(LocalSourceFile.isLocal(token))
+        XCTAssertEqual(LocalSourceFile.name(token), file.lastPathComponent)
+        XCTAssertFalse(token.contains(dir.path))
+        XCTAssertFalse(LocalSourceFile.isLocal(file.absoluteString))
+        XCTAssertThrowsError(try LocalSourceFile.read(file.absoluteString))
+
+        var config = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(snapshot.document.utf8)) as? [String: Any])
+        config["subscriptions"] = [["id": "local", "enabled": true, "url": token],
+                                   ["id": "remote", "enabled": true, "url": "https://example.invalid"]]
+        let document = String(decoding: try JSONSerialization.data(withJSONObject: config), as: UTF8.self)
+        _ = try await backend.save(document: document, expectedRevision: snapshot.revision)
+
+        let remote = try await backend.sourceRefreshRequest(id: "remote")
+        XCTAssertEqual(remote.operation, "subscription-update")
+        XCTAssertNil(remote.document)
+        let due = try await backend.sourceRefreshRequest(id: nil)
+        XCTAssertNil(due.document)
+        func sync(_ override: String? = nil) async throws -> Bool {
+            var request = try await backend.sourceRefreshRequest(id: "local")
+            XCTAssertEqual(request.operation, "subscription-file")
+            XCTAssertEqual(request.target, token)
+            if let override { request.target = override }
+            let response = try await SteerNECoreBridge.invokeAsync(request)
+            return (try JSONSerialization.jsonObject(with: response) as? [String: Any])?["ok"] as? Bool == true
+        }
+        let first = try await sync()
+        XCTAssertTrue(first)
+        let inventory = try await backend.subscriptionNodes()
+        XCTAssertEqual(inventory.subscriptions.first?.nodes.first?.object["name"]?.stringValue, "test")
+        try yaml.replacingOccurrences(of: "test", with: "changed").write(to: file, atomically: true, encoding: .utf8)
+        let second = try await sync()
+        XCTAssertTrue(second)
+        let updated = try await backend.subscriptionNodes()
+        XCTAssertEqual(updated.subscriptions.first?.nodes.first?.object["name"]?.stringValue, "changed")
+        let wrong = try await sync("steer-local:" + String(repeating: "0", count: 32))
+        XCTAssertFalse(wrong)
+        try "proxies: []".write(to: file, atomically: true, encoding: .utf8)
+        let invalid = try await sync()
+        XCTAssertFalse(invalid)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertThrowsError(try LocalSourceFile.read(token))
+        let remaining = try await backend.subscriptionNodes()
+        XCTAssertEqual(remaining, updated)
+        let final = try await backend.loadConfiguration()
+        XCTAssertFalse(final.document.contains("node.example"))
+        XCTAssertFalse(final.document.contains(dir.path))
+    }
+
+    func testRejectNonTextAndOversizedFile() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data([0xff, 0]).write(to: file)
+        let token = try LocalSourceFile.register(file)
+        defer { UserDefaults.standard.removeObject(forKey: token) }
+        XCTAssertThrowsError(try LocalSourceFile.read(token))
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(LocalSourceFile.limit + 1))
+        try handle.close()
+        XCTAssertThrowsError(try LocalSourceFile.read(token)) {
+            XCTAssertEqual($0 as? LocalSourceFile.Failure, .oversized)
+        }
+    }
+
     private struct FixtureDocument: Decodable {
         let schemaVersion: Int
         let subscriptionNodes: SubscriptionNodeInventory

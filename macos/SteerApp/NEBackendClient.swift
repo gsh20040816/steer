@@ -1,10 +1,74 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+import Darwin
 import NetworkExtension
 #if canImport(SteerShared)
 import SteerShared
 #endif
+
+// Bookmarks stay in the user's app preferences. Only an opaque reference is
+// saved in the configuration shared with the privileged tunnel provider.
+enum LocalSourceFile {
+    static let prefix = "steer-local:"
+    static let limit = 16 << 20
+
+    enum Failure: LocalizedError {
+        case unavailable, oversized, invalidText
+        var errorDescription: String? {
+            switch self {
+            case .unavailable: return "无法读取本地文件，请编辑来源并重新选择文件。"
+            case .oversized: return "文件不能超过 16 MiB。"
+            case .invalidText: return "请选择非空的 UTF-8 文本文件。"
+            }
+        }
+    }
+
+    static func isLocal(_ address: String) -> Bool {
+        address.hasPrefix(prefix) && address.utf8.count == prefix.utf8.count + 32 &&
+            address.dropFirst(prefix.count).allSatisfy { "0123456789abcdef".contains($0) }
+    }
+
+    static func register(_ url: URL, defaults: UserDefaults = .standard) throws -> String {
+        guard url.isFileURL, let bookmark = try? url.bookmarkData(options: .minimalBookmark) else {
+            throw Failure.unavailable
+        }
+        let token = prefix + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        defaults.set(["bookmark": bookmark, "name": url.lastPathComponent], forKey: token)
+        return token
+    }
+
+    static func name(_ token: String, defaults: UserDefaults = .standard) -> String? {
+        guard isLocal(token) else { return nil }
+        return defaults.dictionary(forKey: token)?["name"] as? String
+    }
+
+    static func read(_ token: String, defaults: UserDefaults = .standard) throws -> String {
+        var stale = false
+        guard isLocal(token),
+              let data = defaults.dictionary(forKey: token)?["bookmark"] as? Data,
+              let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting],
+                                 relativeTo: nil, bookmarkDataIsStale: &stale),
+              url.isFileURL else { throw Failure.unavailable }
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw Failure.unavailable }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Failure.unavailable }
+        guard info.st_size <= limit else { throw Failure.oversized }
+        var bytes = Data()
+        do {
+            while bytes.count <= limit, let chunk = try file.read(upToCount: min(65536, limit + 1 - bytes.count)),
+                  !chunk.isEmpty { bytes.append(chunk) }
+        } catch { throw Failure.unavailable }
+        guard bytes.count <= limit else { throw Failure.oversized }
+        guard !bytes.isEmpty, !bytes.contains(0), let text = String(data: bytes, encoding: .utf8) else {
+            throw Failure.invalidText
+        }
+        return text
+    }
+}
 
 struct NEBackendClient: BackendClient {
     let paths: NEStoragePaths
@@ -393,7 +457,7 @@ struct NEBackendClient: BackendClient {
 
         let manager: NETunnelProviderManager
         do {
-            manager = try await Self.ensureTunnelManager()
+            manager = try await Self.ensureTunnelManager(capturePrivate: prepare.networkSettings?.capturePrivateRules == true)
         } catch {
             return await recordFailedApply(
                 candidateDir: prepare.candidateGeneration,
@@ -707,9 +771,27 @@ struct NEBackendClient: BackendClient {
         try await refreshSubscription(id: nil)
     }
 
-    private func refreshSubscription(id: String?) async throws {
-        var req = NEOperationRequest(operation: "subscription-update", paths: paths)
+    func sourceRefreshRequest(id: String?) async throws -> NEOperationRequest {
+        let address: String?
+        if let id {
+            address = try await subscriptionStatuses().first { $0.id == id }?.url
+        } else {
+            address = nil
+        }
+        let local = address.flatMap { LocalSourceFile.isLocal($0) ? $0 : nil }
+        var req = NEOperationRequest(operation: local == nil ? "subscription-update" : "subscription-file", paths: paths)
         req.id = id
+        if let local {
+            req.target = local
+            req.document = try await Task.detached(priority: .userInitiated) {
+                try LocalSourceFile.read(local)
+            }.value
+        }
+        return req
+    }
+
+    private func refreshSubscription(id: String?) async throws {
+        let req = try await sourceRefreshRequest(id: id)
         let response: CoreResponseEnvelope<EmptyPayload>
         if let session = try await Self.loadTunnelManager()?.connection as? NETunnelProviderSession,
            session.status != .disconnected && session.status != .invalid {
@@ -717,13 +799,19 @@ struct NEBackendClient: BackendClient {
                 throw BackendClientError.processFailed("Steer 正在切换连接，请稍后重试")
             }
             let before = try await overviewState()
-            let data = try await TunnelClient.refresh(paths, subscription: id)
-            response = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: data)
+            if req.operation == "subscription-file" {
+                // Parse in the app, then stage only the validated state for reload.
+                response = try await invokeCore(req)
+            } else {
+                let data = try await TunnelClient.refresh(paths, subscription: id)
+                response = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: data)
+            }
             if response.ok, before.saved.enabled, before.saved.validation.ok, !before.pendingApply,
                session.status == .connected {
                 let refreshed = try await invokeCore(NEOperationRequest(operation: "prepare-refreshed", paths: paths))
                 guard refreshed.ok else { throw BackendClientError.processFailed(refreshed.error ?? "同步后配置无效") }
                 if let prepare = refreshed.prepare, session.status == .connected {
+                    _ = try await Self.ensureTunnelManager(capturePrivate: prepare.networkSettings?.capturePrivateRules == true)
                     var reload = NEOperationRequest(operation: "reload", paths: paths)
                     reload.id = try await TunnelClient.stage(paths, digest: prepare.intentDigest).token
                     reload.unchanged = prepare.unchanged
@@ -805,10 +893,11 @@ struct NEBackendClient: BackendClient {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        let (download, response) = try await session.download(from: kind.source)
+        let source = try kind.source()
+        let (download, response) = try await session.download(from: source)
         defer { try? FileManager.default.removeItem(at: download) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.url?.scheme == "https", http.url?.host == kind.source.host else {
+              http.url?.scheme == "https", http.url?.host == source.host else {
             throw BackendClientError.processFailed("无法下载\(kind.title)，请检查网络后重试。")
         }
         var request = NEOperationRequest(operation: "database-install", paths: paths)
@@ -1165,7 +1254,7 @@ struct NEBackendClient: BackendClient {
         try await tunnelManagerCache.load(forceReload: forceReload)
     }
 
-    private static func ensureTunnelManager() async throws -> NETunnelProviderManager {
+    private static func ensureTunnelManager(capturePrivate: Bool? = nil) async throws -> NETunnelProviderManager {
         let existing = try await loadTunnelManager(forceReload: true)
         if existing == nil || existing?.connection.status == .disconnected || existing?.connection.status == .invalid {
             try await TunnelActivation.activate()
@@ -1173,14 +1262,21 @@ struct NEBackendClient: BackendClient {
         let manager = existing ?? NETunnelProviderManager()
         let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
 
+        // Changing the VPN routing flags on an active session is not a hot
+        // reload. Keep the running session intact and surface the required restart.
+        let capture = capturePrivate ?? (existing != nil && proto.enforceRoutes && !proto.excludeLocalNetworks)
+        let routeFlagsMatch = proto.excludeLocalNetworks == !capture && proto.enforceRoutes == capture
+        if !routeFlagsMatch, existing != nil, manager.connection.status != .disconnected,
+           manager.connection.status != .invalid {
+            throw BackendClientError.processFailed("私网接管范围已改变。请断开 Steer 后重新连接以应用新路由。")
+        }
         let alreadyConfigured = existing != nil
             && manager.isEnabled
             && manager.localizedDescription == SteerConstants.vpnLocalizedDescription
             && proto.providerBundleIdentifier == SteerConstants.tunnelBundleIdentifier
             && proto.serverAddress == SteerConstants.vpnServerAddress
             && !proto.includeAllNetworks
-            && proto.excludeLocalNetworks
-            && !proto.enforceRoutes
+            && routeFlagsMatch
         if alreadyConfigured {
             tunnelManagerCache.update(manager)
             return manager
@@ -1188,12 +1284,11 @@ struct NEBackendClient: BackendClient {
 
         proto.providerBundleIdentifier = SteerConstants.tunnelBundleIdentifier
         proto.serverAddress = SteerConstants.vpnServerAddress
-        // Keep captiveagent hotspot probes, Bonjour/mDNS, and directly attached
-        // local networks outside the tunnel. (excludeAPNs / excludeCellularServices /
-        // excludeDeviceCommunication only take effect when includeAllNetworks == true.)
+        // For explicit private destinations the NE included/excluded routes
+        // control LAN access, including directly attached subnets.
         proto.includeAllNetworks = false
-        proto.excludeLocalNetworks = true
-        proto.enforceRoutes = false
+        proto.excludeLocalNetworks = !capture
+        proto.enforceRoutes = capture
         manager.protocolConfiguration = proto
         manager.localizedDescription = SteerConstants.vpnLocalizedDescription
         manager.isEnabled = true

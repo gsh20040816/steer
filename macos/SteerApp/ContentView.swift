@@ -1203,7 +1203,7 @@ struct DraftCollectionDescriptor {
     static let dns = Self(key: "dns_profiles", title: "DNS 解析配置", emptyMessage: "尚未添加 DNS 解析配置", addLabel: "添加配置", symbol: "network")
     static let ruleSets = Self(key: "rule_sets", title: "远程规则集", emptyMessage: "尚未添加自定义远程规则集", addLabel: "添加规则集", symbol: "tray.and.arrow.down")
     static let rules = Self(key: "rules", title: "顺序规则", emptyMessage: "尚未添加规则", addLabel: "添加规则", symbol: "list.number")
-    static let subscriptions = Self(key: "subscriptions", title: "订阅", emptyMessage: "尚未添加订阅", addLabel: "添加订阅", symbol: "arrow.down.circle")
+    static let subscriptions = Self(key: "subscriptions", title: "来源", emptyMessage: "尚未添加来源，可使用订阅链接或本地文件", addLabel: "添加来源", symbol: "arrow.down.circle")
     static let proxies = Self(key: "local_proxies", title: "本地代理", emptyMessage: "尚未添加本地代理", addLabel: "添加入口", symbol: "rectangle.connected.to.line.below")
 }
 
@@ -1222,7 +1222,7 @@ private struct SubscriptionStaleList: View {
             HStack {
                 Label("已失效节点", systemImage: "clock.badge.exclamationmark")
                     .font(.headline)
-                Text(status.name?.isEmpty == false ? status.name! : "未命名订阅")
+                Text(status.name?.isEmpty == false ? status.name! : "未命名来源")
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text("\(status.stale.count) 项")
@@ -1274,12 +1274,12 @@ private struct SubscriptionSourcePanel: View {
 
     private var guide: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("什么时候改订阅？").font(.headline)
-            guideRow("增加节点", "添加订阅，只勾选「自动应用节点」。在节点库查看全部来源，已有出口组保持原样。")
+            Text("如何使用来源？").font(.headline)
+            guideRow("增加节点", "添加订阅链接或本地文件，只勾选「自动应用节点」。Mihomo 仅导入 proxies，保留已有出口组。")
             guideRow("更换整套规则", "选择完整策略订阅，点「保存并同步」。同步成功后才会替换原来的托管规则、路由、DNS 和 WireGuard。")
             guideRow("订阅在内网", "编辑订阅的「下载出口」，选择对应的 WireGuard。先连接 Steer，再同步。其他流量仍按分流规则处理。")
             guideRow("临时换出口", "去「分流与出口」切换对应组，新连接立即使用所选出口。无需修改订阅。")
-            guideRow("暂停更新", "取消节点勾选或暂停规则更新，已导入内容会保留。删除订阅会清理它管理的内容。")
+            guideRow("暂停更新", "取消节点勾选或暂停规则更新，已导入内容会保留。删除来源会清理它管理的内容。")
         }.padding(18).frame(width: 336, alignment: .leading)
     }
 
@@ -1330,7 +1330,7 @@ private struct SubscriptionSourcePanel: View {
             }
             if model.isDirty {
                 Text(model.subscriptionSyncTarget == nil
-                     ? "先保存修改，再同步需要更新的订阅。取消勾选会保留已导入的内容。"
+                     ? "先保存修改，再同步需要更新的来源。取消勾选会保留已导入的内容。"
                      : "点「保存并同步」立即更新。仅保存会等到下次同步。")
                     .foregroundStyle(.secondary)
             }
@@ -1440,7 +1440,7 @@ struct DraftCollectionView: View {
         }
         var groups = [NodeCollectionGroup(id: "_manual", label: "手动节点", count: manualCount)]
         if subscriptionCounts.count > 1 {
-            groups.append(NodeCollectionGroup(id: ":subscriptions", label: "全部订阅", count: allItems.count - manualCount))
+            groups.append(NodeCollectionGroup(id: ":subscriptions", label: "全部来源", count: allItems.count - manualCount))
         }
         for subscription in model.draftItems(for: "subscriptions") {
             groups.append(NodeCollectionGroup(
@@ -1736,13 +1736,13 @@ struct DraftCollectionView: View {
             }
         } message: {
             Text(descriptor.key == "subscriptions"
-                 ? "此操作只修改工作副本；保存后，这个订阅的节点也会一并删除。"
+                 ? "此操作只修改工作副本；保存后，这个来源的节点也会一并删除。"
                  : "此操作只修改工作副本，应用前仍可重新载入系统配置。")
         }
     }
 
     private func nodeTable(items: [DraftItem], isSubscriptionNodeGroup: Bool) -> some View {
-        let hosts = regions.enabled ? Set(items.compactMap(\.nodeDomain)) : []
+        let hosts = regions.enabled && regions.resolveNodeRegions ? Set(items.compactMap(\.nodeDomain)) : []
         let key = regions.revisionKey(hosts)
         return VStack(spacing: 0) {
             nodeListHeader(isSubscriptionNodeGroup: isSubscriptionNodeGroup)
@@ -2335,11 +2335,11 @@ struct DraftCollectionView: View {
     private func nodeRegion(_ item: DraftItem) -> IPRegion? {
         guard regions.enabled, descriptor.key == "nodes" else { return nil }
         if let ip = item.serverIP { return regions[ip] }
-        return item.nodeDomain.flatMap { nodeRegions[$0]?.region }
+        return regions.resolveNodeRegions ? item.nodeDomain.flatMap { nodeRegions[$0]?.region } : nil
     }
 
     private func nodeFlagHelp(_ item: DraftItem, _ region: IPRegion) -> String {
-        if let host = item.nodeDomain, let entry = nodeRegions[host] {
+        if regions.enabled, regions.resolveNodeRegions, let host = item.nodeDomain, let entry = nodeRegions[host] {
             return "\(host) → \(entry.ip)\n\(region.summary)\n上次解析：\(entry.resolved.formatted())"
         }
         return (item.serverIP ?? "") + "\n" + region.summary
@@ -2390,7 +2390,8 @@ struct DraftCollectionView: View {
                 let scope = model.subscriptionScope(item)
                 let paused = !item.enabled || (!scope.nodes && !scope.rules)
                 Text(detail).font(.callout).lineLimit(2).help(detail)
-                let path = "下载 · " + model.subscriptionDownloadLabel(item)
+                let path = model.isFileSource(item) ? "本地文件 · " + item.detail
+                    : "订阅链接 · " + item.detail + " · 下载出口：" + model.subscriptionDownloadLabel(item)
                 Text(path).font(.caption).lineLimit(1).help(path)
                 if model.subscriptionOperationInProgress(item.identifier) {
                     Text("正在同步…").foregroundStyle(.secondary).font(.caption)
@@ -2787,8 +2788,9 @@ struct DiagnosticsView: View {
         case "INVALID_CACHE_CAPACITY": return "DNS 缓存容量必须在 1,024 到 10,000,000 之间"
         case "INVALID_PORT": return "端口号必须在 1 到 65535 之间"
         case "INVALID_PROBE_URL": return "探测地址必须是有效的 HTTPS URL，且不能包含凭据或 # 片段"
-        case "INVALID_SUBSCRIPTION_URL": return "订阅地址必须是有效的 HTTP 或 HTTPS URL"
-        case "MULTIPLE_RULE_SOURCES": return "请在订阅页选择唯一的分流规则来源"
+        case "INVALID_SUBSCRIPTION_URL": return "请填写 HTTP 或 HTTPS 订阅链接，或选择本地文件"
+        case "INVALID_LOCAL_SOURCE": return "本地文件仅支持手动同步，无需下载出口"
+        case "MULTIPLE_RULE_SOURCES": return "请在「来源」页选择唯一的分流规则来源"
         case "INVALID_SUBSCRIPTION_MODE": return "订阅模式无效（仅支持仅节点或完整分流策略）"
         case "INVALID_RULESET_FORMAT": return "远程规则集格式无效（仅支持 binary 或 source）"
         case "INVALID_RULESET_URL": return "远程规则集地址必须是有效的 HTTP 或 HTTPS URL"
@@ -2986,7 +2988,7 @@ private extension AppPage {
     var navigationLabel: String {
         switch self {
         case .overview: return "概览"
-        case .subscriptions: return "订阅"
+        case .subscriptions: return "来源"
         case .rules: return "分流与出口"
         case .dns: return "DNS"
         case .diagnostics: return "连接与诊断"

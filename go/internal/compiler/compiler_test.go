@@ -4,10 +4,12 @@ package compiler
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/gsh20040816/steer/go/internal/sources"
 )
 
 func representativeIntent() model.Intent {
@@ -41,6 +43,32 @@ func testOptions() Options {
 	}}
 }
 
+func TestLocalGeoUsesNoRemoteUpdater(t *testing.T) {
+	opts := testOptions()
+	opts.GeoDataDirectory = "/seed"
+	opts.Target.LocalGeoDirectory = opts.GeoDataDirectory
+	v := representativeIntent()
+	v.RuleSets = []model.RuleSet{
+		{ID: "s", Enabled: true, Name: "geoip:cn", Format: "binary", URL: sources.GeoRules + "/steer-geoip-cn.srs", SourceSubscription: "sub"},
+		{ID: "custom", Enabled: true, Name: "geoip:cn", Format: "binary", URL: "https://example.org/user.srs", SourceSubscription: "sub"},
+	}
+	v.Rules[1].RuleSet = []string{"s", "custom"}
+	sets := Compile(v, opts).SingBox["route"].(map[string]any)["rule_set"].([]any)
+	if len(sets) != 3 {
+		t.Fatalf("sets: %#v", sets)
+	}
+	for _, item := range sets {
+		set := item.(map[string]any)
+		if set["tag"] == ruleSetTag("custom") {
+			if set["url"] != "https://example.org/user.srs" {
+				t.Fatalf("custom set changed: %#v", set)
+			}
+		} else if set["type"] != "local" || set["url"] != nil || !strings.HasPrefix(set["path"].(string), "/seed/rules/") {
+			t.Fatalf("unexpected Geo update: %#v", set)
+		}
+	}
+}
+
 func TestCompilePathIsolationAndProjection(t *testing.T) {
 	bundle := Compile(representativeIntent(), testOptions())
 	dns := bundle.SingBox["dns"].(map[string]any)
@@ -56,7 +84,7 @@ func TestCompilePathIsolationAndProjection(t *testing.T) {
 		t.Fatalf("Geo rule-sets were not grouped: %#v", sets)
 	}
 	remote := sets[0].(map[string]any)
-	if remote["type"] != "remote" || remote["url"] != "https://gsh20040816.github.io/steer/geodata/latest/rules/{tag}.srs" || remote["initial_path"] != "/usr/share/steer/geodata-seed/rules/{tag}.srs" {
+	if remote["type"] != "remote" || remote["url"] != sources.GeoRules+"/{tag}.srs" || remote["initial_path"] != "/usr/share/steer/geodata-seed/rules/{tag}.srs" {
 		t.Fatalf("unexpected remote Geo rule-set: %#v", remote)
 	}
 	cache := bundle.SingBox["experimental"].(map[string]any)["cache_file"].(map[string]any)
@@ -81,9 +109,19 @@ func TestCompilePathIsolationAndProjection(t *testing.T) {
 	}
 }
 
-func TestDNSQueryRouteOnlyFollowsBusinessWhenExplicit(t *testing.T) {
+func TestDNSQueryRouteFollowsBusinessUnlessOverridden(t *testing.T) {
 	intent := representativeIntent()
-	compiled := Compile(intent, testOptions()).SingBox["dns"].(map[string]any)
+	intent.Rules = intent.Rules[3:]
+	intent.Rules[0].Route = "proxy"
+	intent.DNSProfiles[0].Server = "9.9.9.9"
+	opts := testOptions()
+	legacy := Compile(intent, opts)
+	opts.Target.FollowBusinessDNS = true
+	follow := Compile(intent, opts)
+	if !slices.Contains(legacy.Underlay.IPv4, "9.9.9.9") || slices.Contains(follow.Underlay.IPv4, "9.9.9.9") {
+		t.Fatalf("DNS bypass disagrees with target: direct=%v follow=%v", legacy.Underlay, follow.Underlay)
+	}
+	compiled := follow.SingBox["dns"].(map[string]any)
 	find := func(dns map[string]any, tag string) map[string]any {
 		for _, raw := range dns["servers"].([]any) {
 			server := raw.(map[string]any)
@@ -95,13 +133,21 @@ func TestDNSQueryRouteOnlyFollowsBusinessWhenExplicit(t *testing.T) {
 		return nil
 	}
 	proxyPath := dnsPathTag("public", "proxy")
+	if server := find(legacy.SingBox["dns"].(map[string]any), proxyPath); server == nil || server["detour"] != nil {
+		t.Fatalf("default direct changed: %#v", server)
+	}
+	if server := find(compiled, proxyPath); server == nil || server["detour"] != routeTag("proxy") {
+		t.Fatalf("default DNS lost business route: %#v", server)
+	}
+	intent.DNSProfiles[0].QueryRoute = "direct"
+	compiled = Compile(intent, opts).SingBox["dns"].(map[string]any)
 	if server := find(compiled, proxyPath); server == nil || server["detour"] != nil {
-		t.Fatalf("business proxy route leaked into default DNS egress: %#v", server)
+		t.Fatalf("explicit direct ignored: %#v", server)
 	}
 	intent.Main.DNSGroups = []model.DNSGroup{{
 		Profile: "public", Route: "proxy", Members: []string{"public"}, Strategy: "manual",
 	}}
-	compiled = Compile(intent, testOptions()).SingBox["dns"].(map[string]any)
+	compiled = Compile(intent, opts).SingBox["dns"].(map[string]any)
 	server := find(compiled, proxyPath)
 	if server == nil || server["detour"] != routeTag("proxy") {
 		t.Fatalf("explicit follow-business DNS group lost its proxy detour: %#v", server)

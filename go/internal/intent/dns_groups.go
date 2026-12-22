@@ -42,11 +42,9 @@ func (v Intent) DNSGroupFor(profile, route string) (DNSGroup, bool) {
 	return DNSGroup{}, false
 }
 
-// DNSQueryRoute resolves a DNS path independently from its business route.
-// A saved group with an empty Exit is the explicit "follow business" choice
-// retained for compatibility with existing local overlays. Without a group,
-// the DNS profile's query_route wins and an empty query_route means Direct.
-func (v Intent) DNSQueryRoute(profile, businessRoute string) string {
+// DNSQueryRoute: local overlay > explicit profile detour > platform default.
+// A block action is not a transport; do not turn it into a DNS detour.
+func (v Intent) DNSQueryRoute(profile, businessRoute string, followBusiness bool) string {
 	if group, ok := v.DNSGroupFor(profile, businessRoute); ok {
 		return group.Outbound()
 	}
@@ -55,12 +53,19 @@ func (v Intent) DNSQueryRoute(profile, businessRoute string) string {
 			return item.QueryRoute
 		}
 	}
+	direct := ""
 	for _, route := range v.Routes {
-		if route.Enabled && route.Kind == "direct" {
+		if !route.Enabled {
+			continue
+		}
+		if followBusiness && route.ID == businessRoute && route.Kind != "block" {
 			return route.ID
 		}
+		if route.Kind == "direct" && direct == "" {
+			direct = route.ID
+		}
 	}
-	return ""
+	return direct
 }
 
 func validateDNSGroups(v Intent, profiles map[string]DNSProfile, routes map[string]Route, fail issueFn) {

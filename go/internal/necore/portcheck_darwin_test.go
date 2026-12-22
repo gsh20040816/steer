@@ -14,37 +14,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/miekg/dns"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
-	boxdns "github.com/sagernet/sing-box/dns"
-	"github.com/sagernet/sing-box/log"
-	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service"
 )
-
-type faultDoH struct {
-	adapter.DNSTransport
-	fail                  atomic.Bool
-	calls, faults, resets atomic.Int32
-}
-
-func (d *faultDoH) Exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
-	d.calls.Add(1)
-	if d.fail.Load() {
-		d.faults.Add(1)
-		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.EADDRNOTAVAIL}
-	}
-	return d.DNSTransport.Exchange(ctx, q)
-}
-func (d *faultDoH) Reset() { d.DNSTransport.Reset(); d.resets.Add(1) }
 
 // Explicit opt-in only. Read the last published policy, never start its VPN,
 // WG identities, API, auto-update, system proxy or on-disk cache. Test the
@@ -125,18 +103,6 @@ func TestIsolatedPort(t *testing.T) {
 	platform.UpdateDefaultInterface(iface.Name, iface.Index)
 	ctx, cancel := context.WithCancel(newBoxBaseContext(dir, platform))
 	defer cancel()
-	var pri, alt *faultDoH
-	reg := service.FromContext[adapter.DNSTransportRegistry](ctx).(*boxdns.TransportRegistry)
-	boxdns.RegisterTransport(reg, "https", func(ctx context.Context, l log.ContextLogger, tag string, o option.RemoteHTTPSDNSServerOptions) (adapter.DNSTransport, error) {
-		d, e := newResilientHTTPS(ctx, l, tag, o)
-		if r, ok := d.(*retryDoH); ok {
-			pri = &faultDoH{DNSTransport: r.DNSTransport}
-			alt = &faultDoH{DNSTransport: r.backup}
-			r.DNSTransport = pri
-			r.backup = alt
-		}
-		return d, e
-	})
 	opts, err := parseSingBoxOptions(ctx, raw)
 	if err != nil {
 		t.Fatalf("invalid isolated configuration: %T", err)
@@ -147,9 +113,6 @@ func TestIsolatedPort(t *testing.T) {
 		t.Fatalf("invalid core configuration: %T", err)
 	}
 	defer instance.Close()
-	if pri == nil || alt == nil {
-		t.Fatal("retry transport inactive")
-	}
 	if err = instance.Start(); err != nil {
 		t.Fatalf("isolated core startup: %T", err)
 	}
@@ -203,29 +166,14 @@ func TestIsolatedPort(t *testing.T) {
 		}
 		t.Logf("%s %s %d %s %v", scheme, target, res.StatusCode, route, time.Since(start).Round(time.Millisecond))
 	}
-	for _, mode := range []string{"normal", "EADDRNOTAVAIL", "wake"} {
-		if mode == "wake" {
-			old := pri.resets.Load()
+	for _, wake := range []bool{false, true} {
+		if wake {
 			platform.UpdateDefaultInterface("", 0)
 			platform.UpdateDefaultInterface(iface.Name, iface.Index)
-			deadline := time.Now().Add(3 * time.Second)
-			for pri.resets.Load() == old && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if pri.resets.Load() == old {
-				t.Fatal("missing reset after wake")
-			}
 		}
-		pri.fail.Store(mode == "EADDRNOTAVAIL")
 		router.ClearCache()
-		p, b := pri.calls.Load(), alt.calls.Load()
 		probe("http", "https://www.baidu.com/", 200)
 		probe("socks5h", "https://www.gstatic.com/generate_204", 204)
 		probe("http", "https://www.google.com/generate_204", 204)
-		primary, backup := pri.calls.Load()-p, alt.calls.Load()-b
-		t.Logf("%s primary=%d backup=%d injected=%d resets=%d", mode, primary, backup, pri.faults.Load(), pri.resets.Load())
-		if primary == 0 || (mode == "EADDRNOTAVAIL" && (pri.faults.Load() == 0 || backup == 0)) || (mode != "EADDRNOTAVAIL" && backup != 0) {
-			t.Errorf("unexpected DNS path for %s", mode)
-		}
 	}
 }

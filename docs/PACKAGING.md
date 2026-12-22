@@ -3,7 +3,7 @@
 发布由三条流程组成：
 
 - **Geo 数据流程**：定时把 Loyalsoldier 的 Geo 数据转成 SRS 并发布到 GitHub Pages。
-- **CI**：推送到 master 和每个 PR 都在所有支持的平台上跑测试。其他分支和 tag 的推送不触发 CI，需要时可以手动运行。
+- **CI**：分支推送和 PR 运行检查；稳定版要求默认分支同一提交的推送 CI 成功。发布凭据只在 `release` Environment 配置，详见 [变量与密钥清单](../macos/DISTRIBUTION.md)。设置 `STEER_MACOS_ONLY=true` 可仅发布 macOS，以下多平台步骤按需执行。
 - **tag 发布流程**：推送 `v*` tag 后，从 tag 指向的源码构建、检查并发布 OpenWrt、Linux、macOS 的全部产物。
 
 用户设备上不再安装 geoview，也不再保存或转换 DAT 文件。
@@ -13,11 +13,11 @@
 1. 本仓库发布：源码 tag、x86_64/aarch64 的 Linux tar.zst、OpenWrt 25.12.5 x86_64 的 APK、Apple Silicon 的 macOS ZIP。不打 deb、rpm、pkg.tar 或 Nix 包。
 2. Geo 流程每 6 小时检查一次 Loyalsoldier 的最新版本，用固定版本的 geoview 和 sing-box 把完整的 GeoSite/GeoIP 转成 SRS。Pages 上只保留最新的 `geodata/latest`。
 3. 每份 Geo 数据都带一个清单（manifest），记录上游版本、DAT 文件的 SHA-256、转换工具的版本，以及每个分类对应 SRS 文件的路径、大小和 SHA-256。
-4. 应用配置时只检查实际用到的 Geo 文件是否存在；manifest 里的大小和 SHA-256 只做记录。sing-box 通过 `initial_path` 直接用本地文件启动，之后每 24 小时用直连去检查同名的远程 SRS 是否更新。
+4. 应用配置时只检查实际用到的 Geo 文件是否存在；manifest 里的大小和 SHA-256 只做记录。macOS 由应用校验完整规则包，扩展只读本地文件。Linux/OpenWrt 默认由 sing-box 通过 `initial_path` 直接用本地文件启动，之后每 24 小时用直连去检查同名的远程 SRS 是否更新。
 5. 安装包只依赖 `sing-box` 这个包名，不限版本。应用配置时，Steer 让实际安装的 sing-box 检查生成的配置并读取它的编译选项，不兼容就报错，让用户换合适的版本。CI、Geo 转换、OpenWrt 软件源里的 sing-box 和 macOS ZIP 目前都用官方 `1.14.4`（`tests/check-release-consistency.py` 保证几处版本一致）。Geo 数据的 manifest 只记录生成它的 geoview 和 sing-box 版本，读取时不要求和当前代码一致，所以升级转换工具不需要和 Pages 上的数据同步切换。这些都不是 Linux/Arch 上的最低版本要求，能不能用以实际检查为准。
-6. master 分支不构建、也不保存正式发布包。tag 必须指向 `origin/master` 上已有的提交；稳定版 tag 还要求同一个提交在 master 上的 CI 已经通过。GitHub Actions 出故障时，预发布版可以用完整的本地检查代替 master CI；tag 推送事件丢了的话，可以手动触发同一个 tag 的发布。两种方式都必须是 tag（`GITHUB_REF_TYPE=tag`），走完全相同的构建、检查、证明和发布流程。预发布不会覆盖稳定版的 OpenWrt 软件源。
+6. 默认分支不构建、也不保存正式发布包。tag 必须指向 远端默认分支 上已有的提交；稳定版 tag 还要求同一个提交在 默认分支 上的 CI 已经通过。GitHub Actions 出故障时，预发布版可以用完整的本地检查代替 默认分支 CI；tag 推送事件丢了的话，可以手动触发同一个 tag 的发布。两种方式都必须是 tag（`GITHUB_REF_TYPE=tag`），走完全相同的构建、检查、证明和发布流程。预发布不会覆盖稳定版的 OpenWrt 软件源。
 
-当前稳定版是 `v0.15.8`。OpenWrt APK、Arch 的 `pkgver`、Git tag、Linux 和 macOS 产物都用 `0.15.8`。
+本分支打包版本是 `v0.15.8`。OpenWrt APK、Arch 的 `pkgver`、Git tag、Linux 和 macOS 产物都用 `0.15.8`。
 
 ## Geo 数据
 
@@ -159,14 +159,14 @@ packaging/archlinux/steer/
 ## 构建和发布流程
 
 ```text
-推送到 master / PR 的 CI（不限并发）
+推送到 默认分支 / PR 的 CI（不限并发）
   ├── Go 测试（-race）+ vet
   ├── Node/LuCI 测试
   ├── 翻译、版本一致性、界面描述文件检查
   ├── aarch64 Linux 交叉编译检查
   ├── Linux systemd 容器集成测试
   └── arm64 macOS 上 macOS 专属 Go 包和 Swift 的测试
-        ↓ tag 检查（提交在 master 上、版本号一致；稳定版还要同一提交的 CI 通过）
+        ↓ tag 检查（提交在 默认分支 上、版本号一致；稳定版还要同一提交的 CI 通过）
 v* tag 发布流程
         ↓
 下载 Pages 上的 Geo 数据
@@ -202,10 +202,10 @@ git diff --check
 
 发版步骤：
 
-1. 把改动推到 master。稳定版等对应的 CI 通过；预发布版如果碰上 Actions 故障，记下本地完整检查的结果。
+1. 把改动推到 默认分支。稳定版等对应的 CI 通过；预发布版如果碰上 Actions 故障，记下本地完整检查的结果。
 2. 给同一个提交打版本 tag 并推送。如果 Actions 没有因为 tag 推送启动构建，手动触发这个 tag。
-3. `release.yml` 检查提交是否在 master 上、tag 和源码里的版本号是否一致；稳定版还检查 master CI。然后从 tag 源码构建所有平台。
+3. `release.yml` 检查提交是否在 默认分支 上、tag 和源码里的版本号是否一致；稳定版还检查 默认分支 CI。然后从 tag 源码构建所有平台。
 4. 汇总任务只下载本次构建的 OpenWrt、Linux、macOS 产物，生成统一的构建信息和校验和。
 5. 构件证明完成后创建 GitHub Release。只有稳定版 tag 会更新 Pages 上的 OpenWrt 软件源；预发布只创建 prerelease。
 
-最终的 Release 包含四个 APK、两个 Linux tar.zst、一个 macOS arm64 ZIP、`BUILD-METADATA.txt` 和 `SHA256SUMS`。发布任务不会下载 master 或其他构建的正式产物。
+最终的 Release 包含四个 APK、两个 Linux tar.zst、一个 macOS arm64 ZIP、`BUILD-METADATA.txt` 和 `SHA256SUMS`。发布任务不会下载 默认分支 或其他构建的正式产物。

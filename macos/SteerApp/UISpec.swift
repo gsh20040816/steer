@@ -568,8 +568,14 @@ enum SteerUISpec {
     static func inboundReferences(
         root: [String: JSONValue], targetCollection: String, targetID: String
     ) -> [UIObjectReference] {
-        // Older shared contracts do not include route selector membership.
+        // Keep the macOS editor’s reference guards independent of other clients.
         var relations = contract.collectionReferences
+        if !relations.contains(where: { $0.sourceCollection == "dns_profiles" && $0.field == "query_route" }) {
+            relations.append(UICollectionReference(
+                targetCollection: "routes", sourceCollection: "dns_profiles",
+                sourceObjectType: "dns_profile", field: "query_route", multiple: false
+            ))
+        }
         if !relations.contains(where: { $0.sourceCollection == "routes" && $0.field == "members" }) {
             relations.append(UICollectionReference(
                 targetCollection: "routes", sourceCollection: "routes",

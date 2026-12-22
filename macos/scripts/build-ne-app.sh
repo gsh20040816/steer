@@ -15,7 +15,8 @@ if [ "${STEER_FETCH_GEODATA:-0}" = "1" ] && [ ! -f "$macos_dir/Resources/geodata
 	tmp_archive="$(mktemp -t steer-geodata.XXXXXX.tar.zst)"
 	trap 'rm -f "$tmp_archive"' EXIT HUP INT TERM
 	mkdir -p "$macos_dir/Resources/geodata-seed"
-	curl -fsSL "https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst" -o "$tmp_archive"
+	default_geo=$(plutil -extract geo raw "$macos_dir/../go/internal/sources/defaults.json")
+	curl -fsSL "${GEODATA_URL:-$default_geo}" -o "$tmp_archive"
 	tar --zstd -xf "$tmp_archive" -C "$macos_dir/Resources/geodata-seed"
 fi
 
@@ -30,6 +31,15 @@ set -- \
 	-configuration "$configuration" \
 	-derivedDataPath "$derived_data"
 
+# Pass the same identity to the host, provider, entitlements and Info.plists.
+if [ -n "${APPLE_TEAM_ID:-}" ]; then set -- "$@" DEVELOPMENT_TEAM="$APPLE_TEAM_ID"; fi
+if [ -n "${APP_BUNDLE_ID:-}" ]; then set -- "$@" STEER_APP_ID="$APP_BUNDLE_ID"; fi
+if [ -n "${TUNNEL_BUNDLE_ID:-}" ]; then set -- "$@" STEER_TUNNEL_ID="$TUNNEL_BUNDLE_ID"; fi
+if [ -n "${APP_GROUP_ID:-}" ]; then set -- "$@" STEER_APP_GROUP="$APP_GROUP_ID"; fi
+if [ -n "${HOMEBREW_TAP_REPOSITORY:-}" ]; then set -- "$@" STEER_TAP_REPO="$HOMEBREW_TAP_REPOSITORY"; fi
+if [ -n "${RELEASE_REPOSITORY:-}" ]; then set -- "$@" STEER_RELEASE_REPO="$RELEASE_REPOSITORY"; fi
+if [ -n "${GEODATA_URL:-}" ]; then set -- "$@" STEER_GEO_SOURCE="$GEODATA_URL"; fi
+if [ -n "${NRO_URL:-}" ]; then set -- "$@" STEER_NRO_SOURCE="$NRO_URL"; fi
 if [ -n "${STEER_MARKETING_VERSION:-}" ]; then
 	set -- "$@" MARKETING_VERSION="$STEER_MARKETING_VERSION"
 fi

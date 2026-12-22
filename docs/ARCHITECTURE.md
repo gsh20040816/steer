@@ -108,7 +108,7 @@ Steer 不设置全局的 `dns.strategy`，也不在 DNS 规则上设置查询级
 
 ## macOS 数据面
 
-macOS 采用 `NEPacketTunnelProvider`（`com.bovmelo.steer.packet-tunnel.systemextension`）加进程内静态链接的 `sing-box 1.14.4`（`go/internal/necore`），不再依赖 root LaunchDaemon 或 `networksetup` 改写物理网卡 DNS：
+macOS 采用 `NEPacketTunnelProvider`（`TUNNEL_BUNDLE_ID.systemextension`）加进程内静态链接的 `sing-box 1.14.4`（`go/internal/necore`），不再依赖 root LaunchDaemon 或 `networksetup` 改写物理网卡 DNS：
 
 - **路由与系统 DNS**：由 `PacketTunnelProvider` 调用 `setTunnelNetworkSettings` 下发 IPv4/IPv6 默认路由、MTU `4064`（适配 Darwin NE 页大小余量）、排除网段与作为系统默认解析器的 `NEDNSSettings`（`198.18.0.2` / `fdfe:dcba:9876::2`，`matchDomains: [""]`）。隧道断开或异常退出时，macOS 内核自动回收虚拟路由与 DNS，无需额外看护进程恢复。
 - **热点认证与 AirDrop 兼容**：`NETunnelProviderProtocol` 保持 `includeAllNetworks = false`、`enforceRoutes = false` 并开启 `excludeLocalNetworks = true`；内核 `excludedRoutes` 排除回环、链路本地（`169.254.0.0/16`、`fe80::/10`）、组播（`224.0.0.0/4`、`ff00::/8`）及私网/CGNAT/ULA（并自动按 WireGuard `AllowedIPs` 精确挖除私网/ULA，保留回环、链路本地与组播）；`NWPathMonitor` 严禁绑定 `awdl0`/`llw0`；运行时在内存中为 `captive.apple.com`、`netcts.cdn-apple.com` 注入高优先级物理网卡 Scoped DHCP DNS 直通，并在用户规则之后追加本地后缀兜底直通。
@@ -138,7 +138,7 @@ macOS 采用 `NEPacketTunnelProvider`（`com.bovmelo.steer.packet-tunnel.systeme
 
 - OpenWrt 由 procd 调用内部的 `_start`，完成校验、编译、准备和启用。
 - Linux 由 systemd 调用内部的 `_run`，必要时准备启动用的运行配置，然后直接 `exec` 成 sing-box。
-- macOS 由系统 `nesessionmanager` 拉起 `com.bovmelo.steer.packet-tunnel.systemextension`（`PacketTunnelProvider.startTunnel`），在进程内调用 `libsteerne.a` 启动内嵌 `sing-box`（未配置 On-Demand，系统重启后需用户手动或在菜单栏重新连接）。
+- macOS 由系统 `nesessionmanager` 拉起 `TUNNEL_BUNDLE_ID.systemextension`（`PacketTunnelProvider.startTunnel`），在进程内调用 `libsteerne.a` 启动内嵌 `sing-box`（未配置 On-Demand，系统重启后需用户手动或在菜单栏重新连接）。
 
 这几个入口（以及 Linux 的 `web`、macOS 首次加载 App Group 配置时）发现配置还是 schema 9 时，先在操作锁里执行一次幂等迁移，把订阅节点移进节点存储。
 

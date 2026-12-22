@@ -245,8 +245,7 @@ type DNSProfile struct {
 	Protocol   string `json:"protocol"`
 	Server     string `json:"server"`
 	ServerPort int    `json:"server_port"`
-	// QueryRoute is the DNS server's own transport route. Empty means the
-	// enabled Direct route; it never implicitly follows a business rule.
+	// QueryRoute overrides the platform DNS default (business route on macOS).
 	QueryRoute         string `json:"query_route,omitempty"`
 	DomainStrategy     string `json:"domain_strategy,omitempty"`
 	TLSServerName      string `json:"tls_server_name,omitempty"`

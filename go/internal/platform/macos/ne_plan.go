@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	"go4.org/netipx"
@@ -41,6 +42,7 @@ type NERouteIPv6 struct {
 // NENetworkSettings is the deterministic projection of Plan into Apple's
 // NEPacketTunnelNetworkSettings model.
 type NENetworkSettings struct {
+	CapturePrivateRules bool          `json:"capture_private_rules,omitempty"`
 	TunnelRemoteAddress string        `json:"tunnel_remote_address"`
 	MTU                 int           `json:"mtu"`
 	IPv4Addresses       []string      `json:"ipv4_addresses"`
@@ -62,7 +64,8 @@ type NENetworkSettings struct {
 // and ICMP policy remain identical.
 func (plan Plan) NECompilerTarget() compiler.Target {
 	return compiler.Target{
-		TUNAddresses: append([]string{}, plan.Resources.TunAddresses...),
+		FollowBusinessDNS: true,
+		TUNAddresses:      append([]string{}, plan.Resources.TunAddresses...),
 		Inbounds: []any{
 			map[string]any{
 				"type": "tun", "tag": "steer-tun", "address": plan.Resources.TunAddresses,
@@ -71,6 +74,7 @@ func (plan Plan) NECompilerTarget() compiler.Target {
 		},
 		DNSCapture:           compiler.DNSCapture{Mode: compiler.DNSCaptureTUNPort53Hijack, InboundTags: []string{"steer-tun"}},
 		SniffInboundTags:     []string{"steer-tun"},
+		PrivateRulesFirst:    len(plan.PrivateRuleRoutes) > 0,
 		DirectRouteAddress:   append([]string{}, privateRouteAddress...),
 		ICMPDirectFallback:   true,
 		RequiredCapabilities: []string{"tun"},
@@ -82,16 +86,18 @@ func (plan Plan) NECompilerOptions(stateDirectory string, geoDataDirectory ...st
 	if len(geoDataDirectory) > 0 && geoDataDirectory[0] != "" {
 		seedDirectory = geoDataDirectory[0]
 	}
+	target := plan.NECompilerTarget()
+	target.LocalGeoDirectory = seedDirectory
 	return compiler.Options{
 		StateDirectory:   stateDirectory,
 		GeoDataDirectory: seedDirectory,
-		Target:           plan.NECompilerTarget(),
+		Target:           target,
 	}
 }
 
 // computeExcludedPrefixes excludes reserved, link-local, multicast (Bonjour/mDNS/AirDrop),
 // and RFC1918/CGNAT/ULA private LAN subnets (such as hotel/campus captive portal gateways)
-// directly in the macOS kernel routing table, while carving out any explicit WireGuard AllowedIPs
+// directly in the macOS kernel routing table, while carving out explicit rule destinations and WireGuard AllowedIPs
 // (including full-tunnel 0.0.0.0/0 or ::/0 claims over private/ULA space, without ever removing
 // loopback, link-local, or multicast exclusions needed by AirDrop/Bonjour).
 func (plan Plan) computeExcludedPrefixes() ([]string, error) {
@@ -109,10 +115,10 @@ func (plan Plan) computeExcludedPrefixes() ([]string, error) {
 		}
 		privateBuilder.AddPrefix(prefix.Masked())
 	}
-	for _, wgRaw := range plan.WireGuardRoutes {
+	for _, wgRaw := range append(append([]string{}, plan.WireGuardRoutes...), plan.PrivateRuleRoutes...) {
 		prefix, err := netip.ParsePrefix(wgRaw)
 		if err != nil {
-			return nil, fmt.Errorf("parse WireGuard route %q: %w", wgRaw, err)
+			return nil, fmt.Errorf("parse claimed route %q: %w", wgRaw, err)
 		}
 		privateBuilder.RemovePrefix(prefix.Masked())
 	}
@@ -146,6 +152,7 @@ func (plan Plan) computeExcludedPrefixes() ([]string, error) {
 
 func (plan Plan) NetworkSettings() (NENetworkSettings, error) {
 	settings := NENetworkSettings{
+		CapturePrivateRules: len(plan.PrivateRuleRoutes) > 0,
 		TunnelRemoteAddress: SystemDNSServers[0],
 		MTU:                 NETunMTU,
 		IPv4Addresses:       []string{},
@@ -175,6 +182,11 @@ func (plan Plan) NetworkSettings() (NENetworkSettings, error) {
 	}
 
 	included := append(append([]string{}, defaultRouteAddress...), plan.WireGuardRoutes...)
+	for _, p := range plan.PrivateRuleRoutes {
+		if !slices.Contains(included, p) {
+			included = append(included, p)
+		}
+	}
 	for _, raw := range included {
 		if err := appendNERoute(&settings.IPv4IncludedRoutes, &settings.IPv6IncludedRoutes, raw); err != nil {
 			return NENetworkSettings{}, err

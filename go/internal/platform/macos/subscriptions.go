@@ -40,10 +40,10 @@ func validatorForGeoData(geoDataDirectory string) func(model.Intent) model.Valid
 }
 
 func UpdateConfiguredSubscriptionsWithGeoData(ctx context.Context, client *http.Client, configPath, stateDirectory, geoDataDirectory, id string) ([]SubscriptionSnapshot, error) {
-	return UpdateWithDownloadClient(ctx, client, configPath, stateDirectory, geoDataDirectory, id, nil)
+	return UpdateSources(ctx, client, configPath, stateDirectory, geoDataDirectory, id, nil, nil)
 }
 
-func UpdateWithDownloadClient(ctx context.Context, client *http.Client, configPath, stateDirectory, geoDataDirectory, id string, download subscription.DownloadClient) ([]SubscriptionSnapshot, error) {
+func UpdateSources(ctx context.Context, client *http.Client, configPath, stateDirectory, geoDataDirectory, id string, download subscription.DownloadClient, local *subscription.LocalSource) ([]SubscriptionSnapshot, error) {
 	store := SavedStore(configPath, stateDirectory)
 	saved, expectedRevision, err := store.LoadSaved()
 	if err != nil {
@@ -51,11 +51,13 @@ func UpdateWithDownloadClient(ctx context.Context, client *http.Client, configPa
 	}
 	normalizedGeo := normalizeGeoDataDirectory(geoDataDirectory)
 	return subscription.UpdateWithOptions(ctx, client, saved, store.nodes(), stateDirectory, id, validatorForGeoData(normalizedGeo), subscription.UpdateOptions{
-		DownloadClient:  download,
-		ExclusivePolicy: true,
-		AllowWireGuard:  true,
-		AllowDNSHosts:   true,
-		AvailableGeo:    subscription.AvailableGeoFromDirectory(normalizedGeo),
+		DownloadClient:    download,
+		LocalSource:       local,
+		ExclusivePolicy:   true,
+		AllowWireGuard:    true,
+		AllowDNSHosts:     true,
+		FollowBusinessDNS: true,
+		AvailableGeo:      subscription.AvailableGeoFromDirectory(normalizedGeo),
 		SaveConfig: func(cfg model.Intent) error {
 			_, currentRevision, loadErr := store.Load()
 			if loadErr != nil {

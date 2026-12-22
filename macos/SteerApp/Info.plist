@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>SteerAppIdentifier</key><string>$(STEER_APP_ID)</string>
+	<key>SteerTunnelIdentifier</key><string>$(STEER_TUNNEL_ID)</string>
+	<key>SteerAppGroup</key><string>$(STEER_APP_GROUP)</string>
+	<key>SteerTeamIdentifier</key><string>$(DEVELOPMENT_TEAM)</string>
+	<key>SteerTapRepository</key><string>$(STEER_TAP_REPO)</string>
+	<key>SteerReleaseRepository</key><string>$(STEER_RELEASE_REPO)</string>
+	<key>SteerGeoSource</key><string>$(STEER_GEO_SOURCE)</string>
+	<key>SteerNROSource</key><string>$(STEER_NRO_SOURCE)</string>
 	<key>NSSystemExtensionUsageDescription</key>
 	<string>Steer 使用系统网络扩展建立 VPN 隧道，按你的规则处理网络连接。</string>
 	<key>CFBundleDisplayName</key>
@@ -24,7 +32,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>com.bovmelo.steer.url</string>
+			<string>$(STEER_APP_ID).url</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>steer</string>

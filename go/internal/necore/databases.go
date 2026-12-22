@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gsh20040816/steer/go/internal/compiler"
 	"github.com/gsh20040816/steer/go/internal/geodata"
 	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
 	"github.com/klauspost/compress/zstd"
@@ -224,6 +225,12 @@ func installGeo(paths EnvironmentPaths, source io.Reader) error {
 		saved, _, err := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).Load()
 		if err != nil {
 			return fmt.Errorf("无法核对当前配置使用的 Geo 分类")
+		}
+		// Subscription-generated local Geo sets are referenced by rule-set
+		// ID rather than by geoip:/geosite: expressions in the user's rules.
+		projected := compiler.Compile(saved, macosplatform.NewPlan(saved).NECompilerOptions(paths.StateDirectory, stage))
+		if _, err := localRuleDigests(projected.SingBox); err != nil {
+			return fmt.Errorf("新版缺少已启用规则引用的本地规则文件: %w", err)
 		}
 		for _, issue := range macosplatform.ValidateWithGeoDataDirectory(saved, stage).Errors {
 			if issue.Code == geodata.ErrorCategoryNotFound {

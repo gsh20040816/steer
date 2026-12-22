@@ -6,12 +6,18 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$scripts/../.." && pwd)
 version=${STEER_VERSION:-0.15.8}
 output=${STEER_OUTPUT_DIRECTORY:-$root/dist-macos}
-for name in STEER_BUILD_NUMBER STEER_GEODATA_DIRECTORY APPLE_CERTIFICATE_P12_BASE64 \
+for name in APPLE_TEAM_ID APP_BUNDLE_ID TUNNEL_BUNDLE_ID APP_GROUP_ID HOMEBREW_TAP_REPOSITORY RELEASE_REPOSITORY \
+    STEER_BUILD_NUMBER STEER_GEODATA_DIRECTORY APPLE_CERTIFICATE_P12_BASE64 \
     APPLE_CERTIFICATE_PASSWORD APPLE_APP_PROVISION_PROFILE_BASE64 APPLE_TUNNEL_PROVISION_PROFILE_BASE64 \
     APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
     [[ -n "${!name:-}" ]] || { echo "Missing required $name" >&2; exit 1; }
 done
 [[ "$STEER_BUILD_NUMBER" =~ ^[1-9][0-9]*$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]
+[[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ && "$APP_BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]
+[[ "$TUNNEL_BUNDLE_ID" == "$APP_BUNDLE_ID".* && "$TUNNEL_BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]]
+[[ "$APP_GROUP_ID" =~ ^group\.[A-Za-z0-9.-]+$ ]]
+[[ "$HOMEBREW_TAP_REPOSITORY" =~ ^[A-Za-z0-9-]+/homebrew-[A-Za-z0-9_.-]+$ ]]
+[[ "$RELEASE_REPOSITORY" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]
 [[ "$APPLE_NOTARY_KEY_ID" =~ ^[A-Za-z0-9]+$ ]]
 [[ -s "$STEER_GEODATA_DIRECTORY/manifest.json" ]]
 work=$(mktemp -d)
@@ -44,7 +50,7 @@ STEER_VERSION="$version" STEER_MARKETING_VERSION="${version%%-*}" STEER_UNSIGNED
     STEER_CONFIGURATION=Release STEER_DERIVED_DATA="$work/build" "$scripts/build-ne-app.sh"
 app="$work/Steer.app"
 ditto "$work/build/Build/Products/Release/Steer.app" "$app"
-ext="$app/Contents/Library/SystemExtensions/com.bovmelo.steer.packet-tunnel.systemextension"
+ext="$app/Contents/Library/SystemExtensions/$TUNNEL_BUNDLE_ID.systemextension"
 [[ -d "$ext" && -x "$app/Contents/Resources/update-steer.command" && -s "$app/Contents/Resources/geodata-seed/manifest.json" ]]
 licenses="$app/Contents/Resources/LICENSES"
 mkdir -p "$licenses"
@@ -63,7 +69,7 @@ security import "$work/id.p12" -P "$password" -T /usr/bin/codesign -k "$chain" >
 unset password
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$chainpass" "$chain" >/dev/null
 fingerprint=$(security find-identity -v -p codesigning "$chain" |
-    awk '/"Developer ID Application: .+ \(LAZVVSZ5H6\)"/ {print $2}')
+    awk -v team="$APPLE_TEAM_ID" '/"Developer ID Application: / && index($0, "(" team ")") {print $2}')
 [[ "$fingerprint" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "Need one valid Developer ID Application identity" >&2; exit 1; }
 sign() {
     local bundle=$1 profile=$2 target=$3
@@ -98,6 +104,6 @@ mkdir -p "$output"
     echo "Xcode: $(xcodebuild -version | head -1)"
     echo "Swift: $(swift --version | head -1)"
     echo "Go: $(go version)"
-    echo "Signing: Developer ID Application (LAZVVSZ5H6), notarization Accepted, ticket verified"
+    echo "Signing: Developer ID Application ($APPLE_TEAM_ID), notarization Accepted, ticket verified"
 } > "$output/BUILD-METADATA.txt"
 install -m 0644 "$work/final.zip" "$output/steer-macos-arm64.zip"

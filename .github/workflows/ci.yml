@@ -4,13 +4,14 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - '**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
+  GEODATA_URL: ${{ vars.GEODATA_URL }}
   SING_BOX_VERSION: 1.14.4
 
 jobs:
@@ -100,7 +101,7 @@ jobs:
             "$RUNNER_TEMP/steer-linux-system/sing-box"
           curl --fail --location --silent --show-error \
             --output "$RUNNER_TEMP/steer-linux-system/geodata.tar.zst" \
-            https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst
+            "${GEODATA_URL:-$(jq -r .geo go/internal/sources/defaults.json)}"
           tar --zstd -xf "$RUNNER_TEMP/steer-linux-system/geodata.tar.zst" \
             -C "$RUNNER_TEMP/steer-linux-system/geodata-seed"
 
@@ -146,7 +147,7 @@ jobs:
 
   macos:
     name: Test macOS (arm64)
-    runs-on: xcode-27
+    runs-on: macos-latest
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -183,4 +184,7 @@ jobs:
       - name: Verify Xcode App + NEPacketTunnelProvider Extension bundle
         env:
           STEER_UNSIGNED_BUILD: "1"
+          APP_BUNDLE_ID: org.example.citest
+          TUNNEL_BUNDLE_ID: org.example.citest.provider
+          APP_GROUP_ID: group.org.example.citest
         run: ./macos/scripts/build-ne-app.sh

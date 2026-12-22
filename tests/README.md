@@ -99,7 +99,7 @@ STEER_UNSIGNED_BUILD=1 ./macos/scripts/build-ne-app.sh
 git diff --check
 ```
 
-推送到 master 和每个 PR 都会在 CI 里跑：Ubuntu 上的 Linux/OpenWrt 测试（`go test -race ./...` 同时覆盖无 tag 的 `internal/necore` 测试）、Linux systemd 容器集成测试、arm64 macOS 上编译 `libsteerne.a`、运行完整 NE tag 的 Go 测试、Swift 测试以及 `STEER_UNSIGNED_BUILD=1` 的 `Steer.app + com.bovmelo.steer.packet-tunnel.systemextension` Xcode 完整构建验证。其他分支和 tag 的推送不触发 CI，需要时可以手动运行。CI 不限制并发，也不保存正式发布包。
+分支推送和每个 PR 都会在 CI 里跑：Ubuntu 上的 Linux/OpenWrt 测试（`go test -race ./...` 同时覆盖无 tag 的 `internal/necore` 测试）、Linux systemd 容器集成测试、arm64 macOS 上编译 `libsteerne.a`、运行完整 NE tag 的 Go 测试、Swift 测试以及 `STEER_UNSIGNED_BUILD=1` 的 `Steer.app + TUNNEL_BUNDLE_ID.systemextension` Xcode 完整构建验证。tag 的推送不触发 CI，需要时可以手动运行。CI 不限制并发，也不保存正式发布包。
 
 打 tag 的规则：
 

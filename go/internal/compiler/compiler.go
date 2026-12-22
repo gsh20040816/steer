@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/gsh20040816/steer/go/internal/sources"
 )
 
 // BootstrapDNSServerTag is the DNS server compiled from bootstrap. Node and
@@ -51,6 +52,9 @@ type Target struct {
 	DNSInboundTags       []string   `json:"dns_inbound_tags"`
 	DNSCapture           DNSCapture `json:"dns_capture"`
 	SniffInboundTags     []string   `json:"sniff_inbound_tags"`
+	FollowBusinessDNS    bool       `json:"follow_business_dns,omitempty"`
+	LocalGeoDirectory    string     `json:"local_geo_directory,omitempty"`
+	PrivateRulesFirst    bool       `json:"private_rules_first,omitempty"`
 	DirectRouteAddress   []string   `json:"direct_route_address"`
 	ICMPDirectFallback   bool       `json:"icmp_direct_fallback,omitempty"`
 	RequiredCapabilities []string   `json:"required_capabilities"`
@@ -96,14 +100,14 @@ func Compile(intent model.Intent, options Options) Output {
 		options.GeoDataDirectory = "/usr/share/steer/geodata-seed"
 	}
 	if options.GeoDataBaseURL == "" {
-		options.GeoDataBaseURL = "https://gsh20040816.github.io/steer/geodata/latest/rules"
+		options.GeoDataBaseURL = sources.GeoRules
 	}
 	if options.ClashAPIListen == "" {
 		options.ClashAPIListen = DefaultClashAPIListen
 	}
 	geoSets := collectGeoRuleSets(intent, options.GeoDataDirectory, options.GeoDataBaseURL)
 	dnsPaths := collectDNSPaths(intent)
-	underlay := CollectUnderlay(intent)
+	underlay := options.Target.collectUnderlay(intent)
 	output := Output{
 		IntentDigest:         IntentDigest(intent),
 		RequiredCapabilities: requiredCapabilities(intent, options.Target),
@@ -318,7 +322,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		"server_port": intent.Bootstrap.ServerPort,
 	}}
 	for _, path := range dnsPaths {
-		queryRoute := intent.DNSQueryRoute(path.Profile, path.Route)
+		queryRoute := intent.DNSQueryRoute(path.Profile, path.Route, target.FollowBusinessDNS)
 		dnsServers = append(dnsServers, compileDNSPath(profiles[path.Profile], routes[queryRoute], path, intent.Bootstrap.Strategy))
 	}
 
@@ -358,7 +362,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		if len(target.SniffInboundTags) > 0 {
 			direct["inbound"] = target.SniffInboundTags
 		}
-		if len(endpoints) > 0 {
+		if target.PrivateRulesFirst || len(endpoints) > 0 {
 			privateFallback = append(privateFallback, direct)
 		} else {
 			routeRules = append(routeRules, direct)
@@ -490,7 +494,13 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 	}
 	customRuleSets := collectCustomRuleSets(intent)
 	ruleSets := []any{}
-	if len(geoRuleSets) > 0 {
+	if target.LocalGeoDirectory != "" {
+		// On macOS the app schedules and validates the entire database.
+		// Do not leave a second independent updater inside sing-box.
+		for _, rs := range geoRuleSets {
+			ruleSets = append(ruleSets, map[string]any{"type": "local", "tag": rs.Tag, "format": "binary", "path": rs.InitialPath})
+		}
+	} else if len(geoRuleSets) > 0 {
 		tags := make([]string, 0, len(geoRuleSets))
 		for _, ruleSet := range geoRuleSets {
 			tags = append(tags, ruleSet.Tag)
@@ -503,6 +513,16 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		})
 	}
 	for _, rs := range customRuleSets {
+		if target.LocalGeoDirectory != "" && rs.SourceSubscription != "" {
+			kind, category, ok := strings.Cut(rs.Name, ":")
+			if ok && (kind == "geosite" || kind == "geoip") && model.ValidGeoCategory(category) {
+				tag := "steer-" + kind + "-" + category
+				if rs.URL == sources.GeoRules+"/"+tag+".srs" {
+					ruleSets = append(ruleSets, map[string]any{"type": "local", "tag": ruleSetTag(rs.ID), "format": "binary", "path": strings.TrimRight(target.LocalGeoDirectory, "/") + "/rules/" + tag + ".srs"})
+					continue
+				}
+			}
+		}
 		interval := rs.UpdateInterval
 		if interval == "" {
 			interval = "24h"

@@ -57,7 +57,7 @@ macOS 版 Steer 从 0.11.1 起支持直接用 sing-box 的用户态 WireGuard en
 
 Endpoint 可以写域名。每条隧道可以选择跟随引导 DNS，或者优先 IPv4/IPv6、只用 IPv4/IPv6。Endpoint 域名固定用引导 DNS 解析，不会用必须经过隧道才能访问的 DNS，所以引导 DNS 要在隧道没连上时也能用。
 
-- `com.bovmelo.steer.packet-tunnel.systemextension` 启动约 10 秒后检查一次，之后每 60 秒直接通过引导 DNS（不使用缓存）检查一次 Endpoint 域名地址。
+- `TUNNEL_BUNDLE_ID.systemextension` 启动约 10 秒后检查一次，之后每 60 秒直接通过引导 DNS（不使用缓存）检查一次 Endpoint 域名地址。
 - 如果 DNS 返回的地址里还包含当前在用的地址，就继续用，避免多地址的顺序变化导致反复重连。解析失败时保留原地址，下一轮再试。
 - 解析出的地址写在 App Group `run/wireguard-endpoints.json` 缓存里，用户配置和生成的配置里仍然是域名。
 - 地址变化时，外层 VPN `utun` 会话不断开，扩展进程内会重建内嵌 `sing-box` 实例（**重建核心会使现有活动连接中断**；首次启动尚无地址缓存时，启动约 10 秒后固定解析地址也会触发一次核心重建。仅在新实例启动成功后才提交地址缓存；若启动失败则自动恢复原实例并在下一轮重试）。

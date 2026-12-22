@@ -74,8 +74,8 @@ struct ConnectionOwner: Equatable, Sendable {
     }
 }
 
-// Read only while the connection inspector is visible. One snapshot per
-// protocol, independent of flow count. Never send process paths to the tunnel.
+// Read only while the connection inspector is visible. The view retains matches by
+// connection identity and start time. Scan once for all unresolved flows. Never send process paths to the tunnel.
 enum ConnectionOwners {
     struct Query: Hashable, Sendable {
         let id: String
@@ -139,8 +139,9 @@ enum ConnectionOwners {
     static func lookup(_ queries: [Query]) -> [Query: ConnectionOwner] {
         var result: [Query: ConnectionOwner] = [:]
         var byPID: [Int32: ConnectionOwner] = [:]
+        let tables = snapshot(ports: Set(queries.map(\.port)))
         for (network, batch) in Dictionary(grouping: queries, by: \.network) {
-            let table = snapshot(network: network, ports: Set(batch.map(\.port)))
+            let table = tables[network] ?? [:]
             for q in batch {
                 guard !Task.isCancelled else { return [:] }
                 guard let sockets = table[q.port], let pid = matchingPID(q, sockets: sockets),
@@ -152,39 +153,55 @@ enum ConnectionOwners {
         return result
     }
 
-    private static func snapshot(network: String, ports: Set<UInt16>) -> [UInt16: [Socket]] {
-        let name = "net.inet.\(network.lowercased()).pcblist_n"
-        var length = 0
-        guard sysctlbyname(name, nil, &length, nil, 0) == 0, length >= 24, length <= 32 << 20 else { return [:] }
-        var bytes = Data(count: length)
-        guard bytes.withUnsafeMutableBytes({ sysctlbyname(name, $0.baseAddress, &length, nil, 0) }) == 0,
-              length <= bytes.count else { return [:] }
-        return bytes.withUnsafeBytes { raw in
-            var table: [UInt16: [Socket]] = [:]
-            func word(_ pos: Int) -> Int { Int(raw.loadUnaligned(fromByteOffset: pos, as: UInt32.self)) }
-            func port(_ pos: Int) -> UInt16 { UInt16(raw[pos]) << 8 | UInt16(raw[pos+1]) }
-            // XNU pcblist_n uses an xinpgen header, followed by 8-byte
-            // aligned records. Validate the layouts before reading offsets.
-            guard length >= 24, word(0) == 24 else { return [:] }
-            var i = 24
-            while i + 8 <= length {
-                let size = word(i)
-                guard size >= 8, i + size <= length else { return [:] }
-                if size == 104, word(i+4) == 16, i + 208 <= length,
-                   word(i+104) == 104, word(i+108) == 1, ports.contains(port(i+18)) {
-                    // xinpcb_n followed by xsocket_n.so_last_pid
-                    let flags = raw[i+44]
-                    if flags & 3 != 0 {
-                        let offset = flags & 1 != 0 ? 12 : 0
-                        let s = Socket(local: Data(raw[(i+64+offset)..<(i+80)]),
-                                       remote: Data(raw[(i+48+offset)..<(i+64)]),
-                                       remotePort: port(i+16), pid: Int32(truncatingIfNeeded: word(i+104+68)))
-                        table[port(i+18), default: []].append(s)
-                    }
-                }
-                i += (size + 7) & ~7
+    // Use the SDK's typed fields, never offsets into an XNU PCB snapshot.
+    // macOS may deny access to a process; in that case leave it unattributed.
+    private static func snapshot(ports: Set<UInt16>) -> [String: [UInt16: [Socket]]] {
+        guard !ports.isEmpty else { return [:] }
+        let count = Int(proc_listallpids(nil, 0))
+        guard count > 0, count < 1 << 20 else { return [:] }
+        var pids = [Int32](repeating: 0, count: count + 64)
+        let used = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        guard used > 0, used < pids.count else { return [:] }
+        var tables: [String: [UInt16: [Socket]]] = [:]
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        let infoSize = Int32(MemoryLayout<socket_fdinfo>.size)
+        for pid in pids.prefix(Int(used)) where pid > 0 {
+            guard !Task.isCancelled else { return [:] }
+            let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+            guard size > 0, size < 16 << 20 else { continue }
+            var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(size) / stride + 16)
+            let length = fds.withUnsafeMutableBytes {
+                proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
             }
-            return table
+            guard length > 0, Int(length) % stride == 0 else { continue }
+            for fd in fds.prefix(Int(length) / stride) where fd.proc_fdtype == PROX_FDTYPE_SOCKET {
+                guard !Task.isCancelled else { return [:] }
+                var info = socket_fdinfo()
+                guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, infoSize) == infoSize,
+                      let (network, port, socket) = decode(info.psi, pid: pid), ports.contains(port) else { continue }
+                tables[network, default: [:]][port, default: []].append(socket)
+            }
         }
+        return tables
+    }
+
+    static func decode(_ info: socket_info, pid: Int32) -> (String, UInt16, Socket)? {
+        let tcp = info.soi_protocol == IPPROTO_TCP && info.soi_kind == SOCKINFO_TCP
+        guard tcp || (info.soi_protocol == IPPROTO_UDP && info.soi_kind == SOCKINFO_IN),
+              info.soi_family == AF_INET || info.soi_family == AF_INET6 else { return nil }
+        let inet = tcp ? info.soi_proto.pri_tcp.tcpsi_ini : info.soi_proto.pri_in
+        let port = UInt16(bigEndian: UInt16(truncatingIfNeeded: inet.insi_lport))
+        let remotePort = UInt16(bigEndian: UInt16(truncatingIfNeeded: inet.insi_fport))
+        guard port != 0, remotePort != 0 else { return nil }
+        let local: Data
+        let remote: Data
+        if inet.insi_vflag & UInt8(INI_IPV4) != 0 {
+            local = withUnsafeBytes(of: inet.insi_laddr.ina_46.i46a_addr4) { Data($0) }
+            remote = withUnsafeBytes(of: inet.insi_faddr.ina_46.i46a_addr4) { Data($0) }
+        } else if inet.insi_vflag & UInt8(INI_IPV6) != 0 {
+            local = withUnsafeBytes(of: inet.insi_laddr.ina_6) { Data($0) }
+            remote = withUnsafeBytes(of: inet.insi_faddr.ina_6) { Data($0) }
+        } else { return nil }
+        return (tcp ? "TCP" : "UDP", port, Socket(local: local, remote: remote, remotePort: remotePort, pid: pid))
     }
 }

@@ -12,12 +12,12 @@ ADR 0002 采用 root `LaunchDaemon + 外部 sing-box + SCDynamicStore` 以绕开
 2. 必须自行维护 `SCDynamicStore` / `networksetup` 的系统 DNS 接管、轮询与崩溃恢复；
 3. 系统状态栏、系统设置 VPN 面板及第三方 VPN 共存缺少 macOS 原生生命周期感知。
 
-在具备付费 Apple Developer Team（`LAZVVSZ5H6`）的前提下，macOS 原生 `NEPacketTunnelProvider` 可由系统内核统一管理虚拟 `utun` 网卡、路由表与 `NEDNSSettings` 的挂载与瞬时回收。
+在具备付费 Apple Developer Team（`APPLE_TEAM_ID`）的前提下，macOS 原生 `NEPacketTunnelProvider` 可由系统内核统一管理虚拟 `utun` 网卡、路由表与 `NEDNSSettings` 的挂载与瞬时回收。
 
 ## 决定
 
 1. **采用 App Extension（`.appex`，`packet-tunnel-provider`）而非 System Extension（`.systemextension`）**：
-   - `Steer.app`（`com.bovmelo.steer`）与 `SteerTunnel.appex`（`com.bovmelo.steer.packet-tunnel`）均在当前登录用户上下文运行，天然共享 `~/Library/Group Containers/group.com.bovmelo.steer` 文件系统容器与 `flock` 文件锁，无需强制将应用移动到 `/Applications` 或通过 root XPC 跨用户同步配置与订阅存储。
+   - `Steer.app`（`APP_BUNDLE_ID`）与系统扩展（`TUNNEL_BUNDLE_ID`）通过校验签名的 XPC 传递配置快照，扩展独立准备运行目录，无需强制将应用移动到 `/Applications` 或通过 root XPC 跨用户同步配置与订阅存储。
    - **分发权衡（Apple TN3134）**：macOS 仅允许使用 `Apple Development`（已登记设备 UDID 的本机运行与 DMG 分发）或 `Apple Distribution`（App Store / TestFlight）激活 `.appex` 形态的 `packet-tunnel-provider`，不允许使用 `Developer ID Application` 公开直发 `.appex`。本分支定位于开发者自有 Team 与已登记设备使用，`package-ne-dmg.sh` 显式拦截 `Developer ID Application` 证书，且 `release.yml` 在缺少 Apple 签名 Secrets 时自动跳过 DMG 产物以避免发布无法激活的 ad-hoc 包。
 2. **静态嵌入 `sing-box 1.14.4` 与 `cronet-go`（`libsteerne.a`）**：
    - `SteerTunnel.appex` 运行于 App Sandbox 内，不能 `fork/exec` 外部 `sing-box` 二进制。通过 `go build -buildmode=c-archive` 编译 `go/cmd/steer-ne` 并用 `libtool -static` 合并 `libcronet.a`，在进程内直接驱动 `sing-box`（含 `with_gvisor`、`with_quic`、`with_wireguard`、`with_utls`、`with_clash_api`、`with_naive_outbound`）。

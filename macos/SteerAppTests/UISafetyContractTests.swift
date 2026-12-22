@@ -120,6 +120,18 @@ final class UISafetyContractTests: XCTestCase {
         return try JSONDecoder().decode(type, from: data)
     }
 
+    func testDNSQueryRouteProtectsRouteAndSourceOnMac() {
+        let root: [String: JSONValue] = [
+            "routes": .array([.object(["id": .string("exit"), "source_subscription": .string("sub")])]),
+            "dns_profiles": .array([.object(["id": .string("resolver"), "query_route": .string("exit")])])
+        ]
+        for (collection, id) in [("routes", "exit"), ("subscriptions", "sub")] {
+            let refs = SteerUISpec.inboundReferences(root: root, targetCollection: collection, targetID: id)
+            XCTAssertEqual(refs.map(\.field), ["query_route"])
+            XCTAssertEqual(refs.first?.sourceID, "resolver")
+        }
+    }
+
     func testSharedReferenceGuardContractMatchesSwift() throws {
         let document = try decode(ReferenceDocument.self, "ui/collection-reference-fixtures.json")
         XCTAssertEqual(document.schemaVersion, 1)

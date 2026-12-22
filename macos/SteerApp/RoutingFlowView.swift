@@ -607,7 +607,7 @@ struct RoutingFlowView: View {
                     Text("暂无启用的分流规则").font(.headline)
                     HStack {
                         Button("编辑规则") { model.navigateToDestination("rules") }
-                        Button("查看订阅") { model.navigateToDestination("subscriptions") }
+                        Button("查看来源") { model.navigateToDestination("subscriptions") }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

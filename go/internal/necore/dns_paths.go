@@ -18,6 +18,12 @@ import (
 	"github.com/sagernet/sing/service"
 )
 
+func neDNSRegistry() *boxdns.TransportRegistry {
+	r := include.DNSTransportRegistry()
+	registerDNSPaths(r)
+	return r
+}
+
 // Keep the normal registry and transports (including the build-tagged QUIC
 // implementations). Decorate only compiled Steer paths, not local or bootstrap.
 func registerDNSPaths(r *boxdns.TransportRegistry) {
@@ -38,14 +44,8 @@ func installDNSPath[T any](r, base *boxdns.TransportRegistry, kind string, exit 
 		return
 	}
 	boxdns.RegisterTransport(r, kind, func(ctx context.Context, l log.ContextLogger, tag string, o T) (adapter.DNSTransport, error) {
-		var t adapter.DNSTransport
-		var err error
-		// Explicit groups control every fallback themselves, even for AliDNS.
-		if https, ok := any(o).(option.RemoteHTTPSDNSServerOptions); ok && kind == C.DNSTypeHTTPS && !strings.Contains(tag, "-pool-") {
-			t, err = newResilientHTTPS(ctx, l, tag, https)
-		} else {
-			t, err = base.CreateDNSTransport(ctx, l, tag, kind, &o)
-		}
+		// One configured address means exactly one transport. DNSGroup owns failover.
+		t, err := base.CreateDNSTransport(ctx, l, tag, kind, &o)
 		if err != nil || !strings.HasPrefix(tag, "steer-dns-") || !strings.Contains(tag, "-via-") {
 			return t, err
 		}

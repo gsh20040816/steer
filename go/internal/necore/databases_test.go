@@ -126,6 +126,27 @@ func testGeoArchive(t *testing.T, version, problem string) []byte {
 	return archive.Bytes()
 }
 
+func TestLocalRuleDigestChangesAtSamePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "active.srs")
+	doc := map[string]any{"route": map[string]any{"rule_set": []any{
+		map[string]any{"type": "local", "path": path}, map[string]any{"type": "remote", "url": "https://example.org/rules"},
+	}}}
+	if _, err := localRuleDigests(doc); err == nil {
+		t.Fatal("missing local data accepted")
+	}
+	previous := ""
+	for _, value := range []string{"first", "second"} {
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sums, err := localRuleDigests(doc)
+		if err != nil || len(sums) != 1 || sums[path] == previous {
+			t.Fatalf("local digest: %v %v", sums, err)
+		}
+		previous = sums[path]
+	}
+}
+
 func TestGeoInstallPreservesPreviousVersion(t *testing.T) {
 	root := t.TempDir()
 	paths := EnvironmentPaths{ConfigPath: filepath.Join(root, "config.json"), StateDirectory: filepath.Join(root, "state"), RunDirectory: filepath.Join(root, "run"), GeoDataDirectory: filepath.Join(root, "geodata-seed")}

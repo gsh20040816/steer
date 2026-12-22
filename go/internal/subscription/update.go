@@ -48,6 +48,36 @@ func AutomaticUpdateDue(updateInterval string, fetchedAt, now time.Time) (bool, 
 
 const maxSubscriptionBytes = 16 << 20
 
+// LocalSource is supplied by the app for one explicit refresh. Never open
+// a path from the saved document or fall back to a network request.
+type LocalSource struct {
+	URL      string
+	Document string
+}
+
+func readSource(ctx context.Context, client *http.Client, saved model.Intent, configured model.Subscription, opts UpdateOptions) (string, error) {
+	if local := opts.LocalSource; local != nil || configured.IsLocalSource() {
+		if local == nil || !configured.IsLocalSource() || local.URL != configured.URL {
+			return "", fmt.Errorf("file source unavailable or changed")
+		}
+		if len(local.Document) > maxSubscriptionBytes {
+			return "", fmt.Errorf("subscription exceeds the 16 MiB size limit")
+		}
+		return local.Document, nil
+	}
+	if opts.DownloadClient != nil {
+		var err error
+		client, err = opts.DownloadClient(saved, configured)
+		if err != nil {
+			return "", err
+		}
+	} else if configured.DownloadRoute != "" {
+		return "", ErrDownloadRoute
+	}
+	body, err := FetchRaw(ctx, client, configured)
+	return string(body), err
+}
+
 func FetchRaw(ctx context.Context, client *http.Client, configured model.Subscription) ([]byte, error) {
 	parsedURL, parseErr := url.Parse(configured.URL)
 	if parseErr != nil || (!strings.EqualFold(parsedURL.Scheme, "http") && !strings.EqualFold(parsedURL.Scheme, "https")) || parsedURL.Host == "" {
@@ -80,7 +110,11 @@ func Fetch(ctx context.Context, client *http.Client, configured model.Subscripti
 	if err != nil {
 		return ParseResult{}, err
 	}
-	parsed := ParseList(string(body))
+	return parseFetchedNodes(string(body))
+}
+
+func parseFetchedNodes(body string) (ParseResult, error) {
+	parsed := ParseList(body)
 	if len(parsed.Nodes) == 0 {
 		return ParseResult{}, fmt.Errorf("subscription contains no valid nodes")
 	}
@@ -116,6 +150,9 @@ func UpdateWithOptions(
 	if opts.ExclusivePolicy && !saved.HasSingleRuleSource() {
 		return nil, fmt.Errorf("multiple subscriptions selected for rule updates")
 	}
+	if opts.LocalSource != nil && id == "" {
+		return nil, fmt.Errorf("file refresh requires a source ID")
+	}
 	scheduleTime := time.Now()
 	var result []Snapshot
 	var failures []error
@@ -150,32 +187,17 @@ func UpdateWithOptions(
 			}
 		}
 
-		download := client
-		var routeErr error
-		if opts.DownloadClient != nil {
-			download, routeErr = opts.DownloadClient(saved, configured)
-		} else if configured.DownloadRoute != "" {
-			// A platform without route-aware downloads must not silently go direct.
-			routeErr = ErrDownloadRoute
-		}
-		if routeErr != nil {
-			if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, routeErr, time.Now())); saveErr != nil {
-				routeErr = saveErr
+		body, fetchErr := readSource(ctx, client, saved, configured, opts)
+		if fetchErr != nil {
+			if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, fetchErr, time.Now())); saveErr != nil {
+				fetchErr = saveErr
 			}
-			failures = append(failures, NewUpdateError(configured.ID, routeErr))
+			failures = append(failures, NewUpdateError(configured.ID, fetchErr))
 			continue
 		}
 		old := SubscriptionNodes(saved, configured.ID)
 		if configured.AppliesRules() {
-			rawBody, err := FetchRaw(ctx, download, configured)
-			if err != nil {
-				if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, err, time.Now())); saveErr != nil {
-					err = saveErr
-				}
-				failures = append(failures, NewUpdateError(configured.ID, err))
-				continue
-			}
-			synced, syncErr := applyPolicySubscription(candidate, configured, string(rawBody), old, opts)
+			synced, syncErr := applyPolicySubscription(candidate, configured, body, old, opts)
 			if syncErr != nil {
 				if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, syncErr, time.Now())); saveErr != nil {
 					syncErr = saveErr
@@ -192,7 +214,7 @@ func UpdateWithOptions(
 			continue
 		}
 
-		fetched, err := Fetch(ctx, download, configured)
+		fetched, err := parseFetchedNodes(body)
 		if err != nil {
 			if saveErr := SaveSnapshot(stateDirectory, FailedSnapshot(configured, previous, err, time.Now())); saveErr != nil {
 				err = saveErr

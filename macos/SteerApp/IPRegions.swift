@@ -83,7 +83,8 @@ extension LiveConnectionItem {
 // One shared preference. Keep only the results for the IPs in each visible view.
 // The core reads the local files on its asynchronous queue, even when disconnected.
 struct IPRegionDisplay: DynamicProperty {
-    @AppStorage("showIPRegionFlags") var enabled = true
+    @AppStorage("showIPRegionFlags") var enabled = false
+    @AppStorage("resolveNodeRegions") var resolveNodeRegions = false
     @AppStorage("ipDatabaseRevision") private var revision = ""
     struct LookupKey: Equatable {
         let addresses: Set<String>

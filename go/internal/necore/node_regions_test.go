@@ -44,8 +44,8 @@ func TestNodeRegionAddressSelection(t *testing.T) {
 }
 
 func TestNodeRegionRetryStaysOnConfiguredServer(t *testing.T) {
-	profile := model.DNSProfile{Enabled: true, Protocol: "https", Server: "1.1.1.1", TLSServerName: "1.1.1.1", ServerPort: 443}
-	config := nodeDNS{Bootstrap: model.Bootstrap{Server: profile.Server}, Profiles: []model.DNSProfile{profile}}
+	profile := model.DNSProfile{QueryRoute: "local", Enabled: true, Protocol: "https", Server: "1.1.1.1", TLSServerName: "1.1.1.1", ServerPort: 443}
+	config := nodeDNS{Routes: []model.Route{{ID: "local", Enabled: true, Kind: "direct"}}, Bootstrap: model.Bootstrap{Server: profile.Server}, Profiles: []model.DNSProfile{profile}}
 	if !config.canRetryHTTPS() {
 		t.Fatal("expected same-server HTTPS")
 	}
@@ -55,6 +55,7 @@ func TestNodeRegionRetryStaysOnConfiguredServer(t *testing.T) {
 		func(p *model.DNSProfile) { p.Enabled = false },
 		func(p *model.DNSProfile) { p.Insecure = true },
 		func(p *model.DNSProfile) { p.QueryRoute = "proxy" },
+		func(p *model.DNSProfile) { p.QueryRoute = "" },
 		func(p *model.DNSProfile) { p.Path = "/custom" },
 		func(p *model.DNSProfile) { p.ServerPort = 8443 },
 		func(p *model.DNSProfile) { p.TLSServerName = "other.test" },

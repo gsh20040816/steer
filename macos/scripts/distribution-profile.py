@@ -2,20 +2,22 @@
 """Validate Developer ID profiles before signing; never dump profile or key data."""
 import datetime
 import hashlib
+import os
 import plistlib
 import subprocess
 import sys
 from pathlib import Path
 
-TEAM = "LAZVVSZ5H6"
-APP = "com.bovmelo.steer"
+TEAM = os.environ["APPLE_TEAM_ID"]
+APP = os.environ["APP_BUNDLE_ID"]
+TUNNEL = os.environ["TUNNEL_BUNDLE_ID"]
 NE = "com.apple.developer.networking.networkextension"
 PROVIDER = "packet-tunnel-provider-systemextension"
-GROUP = "group." + APP
+GROUP = os.environ["APP_GROUP_ID"]
 
 
 def entitlements(profile, identifier, fingerprint, base):
-    if identifier not in (APP, APP + ".packet-tunnel"):
+    if identifier not in (APP, TUNNEL):
         raise ValueError("unexpected bundle ID")
     if profile.get("TeamIdentifier") != [TEAM] or not profile.get("ProvisionsAllDevices") or profile.get("ProvisionedDevices"):
         raise ValueError("expected all-device Developer ID profile for Steer team")
@@ -33,7 +35,7 @@ def entitlements(profile, identifier, fingerprint, base):
         raise ValueError("host profile cannot install system extensions")
     if GROUP not in rights.get("com.apple.security.application-groups", []):
         raise ValueError("missing Steer app group")
-    return {**base, NE: [PROVIDER], "com.apple.developer.team-identifier": TEAM,
+    return {**base, "com.apple.security.application-groups": [GROUP], NE: [PROVIDER], "com.apple.developer.team-identifier": TEAM,
             "com.apple.application-identifier": qualified}
 
 

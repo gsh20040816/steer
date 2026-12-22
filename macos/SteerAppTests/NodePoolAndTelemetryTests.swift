@@ -617,6 +617,35 @@ extension NodePoolAndTelemetryTests {
         XCTAssertEqual(raw.inbound, "")
     }
 
+    func testSDKSocketInfoDecoding() throws {
+        var info = socket_info()
+        info.soi_family = AF_INET
+        info.soi_protocol = IPPROTO_TCP
+        info.soi_kind = Int32(SOCKINFO_TCP)
+        var inet = in_sockinfo()
+        inet.insi_vflag = UInt8(INI_IPV4)
+        inet.insi_lport = Int32(UInt16(49152).bigEndian)
+        inet.insi_fport = Int32(UInt16(443).bigEndian)
+        inet.insi_laddr.ina_46.i46a_addr4.s_addr = inet_addr("127.0.0.1")
+        info.soi_proto.pri_tcp.tcpsi_ini = inet
+        let tcp = try XCTUnwrap(ConnectionOwners.decode(info, pid: 42))
+        XCTAssertEqual(tcp.0, "TCP")
+        XCTAssertEqual(tcp.1, 49152)
+        XCTAssertEqual(tcp.2.local, ConnectionOwners.address("127.0.0.1"))
+        XCTAssertEqual(tcp.2.remotePort, 443)
+        info.soi_family = AF_INET6
+        info.soi_protocol = IPPROTO_UDP
+        info.soi_kind = Int32(SOCKINFO_IN)
+        inet.insi_vflag = UInt8(INI_IPV6)
+        inet.insi_laddr.ina_6 = in6addr_loopback
+        info.soi_proto.pri_in = inet
+        let udp = try XCTUnwrap(ConnectionOwners.decode(info, pid: 42))
+        XCTAssertEqual(udp.0, "UDP")
+        XCTAssertEqual(udp.2.local, ConnectionOwners.address("::1"))
+        info.soi_proto.pri_in.insi_fport = 0
+        XCTAssertNil(ConnectionOwners.decode(info, pid: 42))
+    }
+
     func testSocketTupleExcludesWrongPeerAndAmbiguity() throws {
         let q = try XCTUnwrap(ConnectionOwners.Query(testFlow("tun/steer-tun")))
         let dst = try XCTUnwrap(q.destination)

@@ -33,7 +33,7 @@
 
 **Linux**：JSON 配置、systemd、只监听本机的网页界面。详见 [Linux](LINUX.md)。
 
-**macOS**：JSON 配置（App Group 共享容器）、`NEPacketTunnelProvider` System Extension（`com.bovmelo.steer.packet-tunnel.systemextension`）、`NEDNSSettings` 默认解析器与内嵌 `sing-box` 静态核心（`libsteerne.a`），以及 SwiftUI 图形界面。图形界面和 LuCI、Linux 网页界面是同一层的东西，只调用后端核心，不自己实现规则或转发流量。详见 [macOS](MACOS.md)。
+**macOS**：JSON 配置（App Group 共享容器）、`NEPacketTunnelProvider` System Extension（`TUNNEL_BUNDLE_ID.systemextension`）、`NEDNSSettings` 默认解析器与内嵌 `sing-box` 静态核心（`libsteerne.a`），以及 SwiftUI 图形界面。图形界面和 LuCI、Linux Qt 界面是同一层的东西，只调用后端核心，不自己实现规则或转发流量。详见 [macOS](MACOS.md)。
 
 平台相关的东西不进共享配置格式。只要配置含义和 Apply 流程一致，各平台的目录、界面、接管网络的方式、权限和服务管理都可以不同。
 

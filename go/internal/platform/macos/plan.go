@@ -6,6 +6,9 @@
 package macos
 
 import (
+	"go4.org/netipx"
+	"net/netip"
+
 	"github.com/gsh20040816/steer/go/internal/compiler"
 	model "github.com/gsh20040816/steer/go/internal/intent"
 )
@@ -31,6 +34,7 @@ var routeExcludeIPv6 = []string{
 }
 
 type Plan struct {
+	PrivateRuleRoutes    []string  `json:"private_rule_routes,omitempty"`
 	WireGuardRoutes      []string  `json:"wireguard_routes,omitempty"`
 	WireGuardDefaultIPv4 bool      `json:"wireguard_default_ipv4,omitempty"`
 	WireGuardDefaultIPv6 bool      `json:"wireguard_default_ipv6,omitempty"`
@@ -40,6 +44,45 @@ type Plan struct {
 
 type Resources struct {
 	TunAddresses []string `json:"tun_addresses"`
+}
+
+// Only explicit destination IPs/CIDRs intended for the TUN may claim LAN
+// space. A default route, a source address or a listener-specific rule must
+// never turn into a system-wide exception.
+func privateRuleRoutes(v model.Intent) []string {
+	active := make(map[string]bool)
+	for _, r := range v.Routes {
+		active[r.ID] = r.Enabled && r.Kind != "direct"
+	}
+	var private, claims netipx.IPSetBuilder
+	for _, raw := range privateRouteAddress {
+		private.AddPrefix(netip.MustParsePrefix(raw))
+	}
+	allowed, _ := private.IPSet()
+	for _, rule := range v.Rules {
+		if !rule.Enabled || rule.Default || !active[rule.Route] || len(rule.Inbound) != 0 {
+			continue
+		}
+		for _, raw := range rule.IPMatch {
+			p, err := netip.ParsePrefix(raw)
+			if err != nil {
+				ip, err := netip.ParseAddr(raw)
+				if err != nil {
+					continue
+				}
+				p = netip.PrefixFrom(ip, ip.BitLen())
+			}
+			if allowed.ContainsPrefix(p.Masked()) {
+				claims.AddPrefix(p.Masked())
+			}
+		}
+	}
+	set, _ := claims.IPSet()
+	var result []string
+	for _, p := range set.Prefixes() {
+		result = append(result, p.String())
+	}
+	return result
 }
 
 func NewPlan(intent model.Intent) Plan {
@@ -64,6 +107,7 @@ func NewPlan(intent model.Intent) Plan {
 		}
 	}
 	return Plan{
+		PrivateRuleRoutes:    privateRuleRoutes(intent),
 		WireGuardRoutes:      prefixes,
 		WireGuardDefaultIPv4: defaultV4,
 		WireGuardDefaultIPv6: defaultV6,
@@ -83,7 +127,8 @@ func (plan Plan) CompilerTarget() compiler.Target {
 	routes := append(append([]string{}, defaultRouteAddress...), plan.WireGuardRoutes...)
 	excluded := append(append([]string{}, routeExcludeIPv4...), routeExcludeIPv6...)
 	return compiler.Target{
-		TUNAddresses: append([]string{}, plan.Resources.TunAddresses...),
+		FollowBusinessDNS: true,
+		TUNAddresses:      append([]string{}, plan.Resources.TunAddresses...),
 		Inbounds: []any{
 			map[string]any{
 				"type": "tun", "tag": "steer-tun", "address": plan.Resources.TunAddresses,
