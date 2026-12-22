@@ -1,0 +1,79 @@
+name: Homebrew Tap
+run-name: Homebrew ${{ inputs.mode }} · ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag (vX.Y.Z)
+        required: true
+        type: string
+      mode:
+        description: Check access only or publish a verified stable release
+        type: choice
+        options: [check, publish]
+        default: check
+        required: true
+
+permissions:
+  contents: read
+  attestations: read
+  id-token: write
+
+concurrency:
+  group: steer-homebrew-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  tap:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: homebrew
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag }}
+      HOMEBREW_TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate target before requesting a token
+        env:
+          CLIENT_ID: ${{ vars.HOMEBREW_APP_CLIENT_ID }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -n "$CLIENT_ID" && "$HOMEBREW_TAP_REPOSITORY" =~ ^[A-Za-z0-9-]+/homebrew-[A-Za-z0-9_.-]+$ ]]
+          [[ "${HOMEBREW_TAP_REPOSITORY%/*}" == "$GITHUB_REPOSITORY_OWNER" ]]
+      - name: Verify published ZIP, checksum and release workflow provenance
+        if: inputs.mode == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/published"
+          cd "$RUNNER_TEMP/published"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName |
+            jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft or .isPrerelease | not)'
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --pattern steer-macos-arm64.zip --pattern SHA256SUMS
+          grep -E '^[a-f0-9]{64}  (\./)?steer-macos-arm64\.zip$' SHA256SUMS | sha256sum -c -
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          gh attestation verify steer-macos-arm64.zip -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$TAG" --source-digest "$revision" --deny-self-hosted-runners
+      - name: Request a short-lived token for the Tap only
+        id: tap
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.HOMEBREW_APP_CLIENT_ID }}
+          repositories: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
+          permission-contents: write
+      - name: Check access or sync and read back the Cask
+        env:
+          TAP_INSTALLATION_TOKEN: ${{ steps.tap.outputs.token }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          args=()
+          if [[ "$MODE" == publish ]]; then
+            args=(--archive "$RUNNER_TEMP/published/steer-macos-arm64.zip")
+          fi
+          python3 macos/scripts/homebrew-tap.py "$TAG" "${args[@]}"

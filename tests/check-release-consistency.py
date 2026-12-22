@@ -29,8 +29,8 @@ def same(label: str, *pairs: tuple[str, str]) -> None:
 
 
 release = read(".github/workflows/release.yml")
-jobs = dict(re.findall(r"^  (\w+):\n((?:    [^\n]*\n|\n)+)", release, re.M))
-for job in ("prepare", "openwrt", "macos", "publish", "homebrew"):
+jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    [^\n]*\n|\n)+)", release, re.M))
+for job in ("prepare", "openwrt", "macos", "publish"):
     if "    environment: release" not in jobs.get(job, ""):
         errors.append(f"{job}: missing release environment")
 if "secrets." in jobs.get("verify", "") or "    environment:" in jobs.get("verify", ""):
@@ -41,6 +41,20 @@ for key in ("APPLE_TEAM_ID", "APP_BUNDLE_ID", "TUNNEL_BUNDLE_ID", "APP_GROUP_ID"
 for key in ("APPLE_NOTARY_KEY_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"):
     if "secrets." + key not in jobs.get("macos", ""):
         errors.append(f"macos: missing notary secret reference {key}")
+
+tap = read(".github/workflows/homebrew.yml")
+for job, mode in (("tap-check", "check"), ("homebrew", "publish")):
+    body = jobs.get(job, "")
+    if "environment:" in body or "secrets." in body or f"dispatch-homebrew.sh {mode}" not in body:
+        errors.append(f"{job}: must only dispatch the isolated Tap workflow")
+for required in ("environment: homebrew", "id-token: write", "actions/create-github-app-token@",
+                 "vars.HOMEBREW_APP_CLIENT_ID", "permission-contents: write",
+                 "repositories: ${{ vars.HOMEBREW_TAP_REPOSITORY }}", "gh attestation verify",
+                 "default: check", "steps.tap.outputs.token"):
+    if required not in tap:
+        errors.append(f"Homebrew workflow missing {required}")
+if "secrets." in tap or "private-key:" in tap or "HOMEBREW_TAP_TOKEN" in release + tap:
+    errors.append("Tap must use GitHub App OIDC without a static credential")
 
 # Third-party actions run with release secrets; tags can be moved, commits cannot.
 for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):

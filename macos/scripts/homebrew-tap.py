@@ -42,7 +42,7 @@ end
 def api(path="", payload=None):
     request = urllib.request.Request(
         "https://api.github.com/repos/" + TAP + path,
-        headers={"Authorization": "Bearer " + os.environ["HOMEBREW_TAP_TOKEN"],
+        headers={"Authorization": "Bearer " + os.environ["TAP_INSTALLATION_TOKEN"],
                  "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
         data=json.dumps(payload).encode() if payload else None, method="PUT" if payload else "GET")
     with urllib.request.urlopen(request, timeout=30) as response:

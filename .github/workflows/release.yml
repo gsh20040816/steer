@@ -60,14 +60,30 @@ jobs:
           grep -Fqx "pkgver=$arch_version" packaging/archlinux/steer/PKGBUILD
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  tap-check:
+    name: Check stable Tap access
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash macos/scripts/dispatch-homebrew.sh check
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
   prepare:
     name: Resolve release configuration and Geo seed
-    needs: verify
+    needs: [verify, tap-check]
     environment: release
     runs-on: ubuntu-latest
     env:
-      HOMEBREW_TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
-      RELEASE_REPOSITORY: ${{ github.repository }}
       GEODATA_URL: ${{ vars.GEODATA_URL }}
     outputs:
       version: ${{ needs.verify.outputs.version }}
@@ -84,12 +100,6 @@ jobs:
         run: |
           [[ "${MAC_ONLY:-false}" =~ ^(true|false)$ ]]
           echo "mac_only=${MAC_ONLY:-false}" >> "$GITHUB_OUTPUT"
-
-      - name: Check stable Homebrew tap access
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: python3 macos/scripts/homebrew-tap.py "$GITHUB_REF_NAME"
 
       - name: Fetch current Geo seed bundle
         id: geo
@@ -351,34 +361,22 @@ jobs:
             --title "Steer $GITHUB_REF_NAME"
 
   homebrew:
-    name: Sync published ZIP to Homebrew
-    environment: release
-    env:
-      HOMEBREW_TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
-      RELEASE_REPOSITORY: ${{ github.repository }}
+    name: Sync stable release to Homebrew
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
-    concurrency:
-      group: steer-homebrew-stable
-      cancel-in-progress: false
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Download and verify the published release
+      - run: bash macos/scripts/dispatch-homebrew.sh publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/published"
-          cd "$RUNNER_TEMP/published"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern steer-macos-arm64.zip --pattern SHA256SUMS
-          grep -E '^[a-f0-9]{64}  (\./)?steer-macos-arm64\.zip$' SHA256SUMS | sha256sum -c -
-      - name: Update and verify the stable Cask
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: python3 macos/scripts/homebrew-tap.py "$GITHUB_REF_NAME" --archive "$RUNNER_TEMP/published/steer-macos-arm64.zip"
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
   pages:
     name: Deploy stable OpenWrt repository

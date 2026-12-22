@@ -1,10 +1,10 @@
 # Steer 的 Homebrew 发布
 
-面向 Apple Silicon 和 macOS 13 以上系统。首次发布成功、tap 中出现 `Casks/steer.rb` 后，将下例的 `owner/tap` 换成发布方的 tap 名称后执行
+面向 Apple Silicon 和 macOS 13 以上系统。旧版内置发布源不会随仓库转移而改变，已有安装请先查看[旧 Tap 迁移说明](https://github.com/steer-org/homebrew-tap#从旧-tap-迁移)。新安装执行：
 
 ```sh
-brew tap owner/tap
-brew install --cask owner/tap/steer
+brew tap steer-org/tap
+brew install --cask steer-org/tap/steer
 ```
 
 旧开发版用户先在 Steer 中断开并退出，把原来的 `/Applications/Steer.app` 移到备份位置，再用上述命令安装。保留原 App Group、钥匙串和 VPN 配置。首次连接从 Steer 发起，按系统提示允许网络扩展与 VPN 配置。等待授权或重启时，授权完成后再从 Steer 连接。
@@ -15,7 +15,7 @@ brew install --cask owner/tap/steer
 /Applications/Steer.app/Contents/Resources/update-steer.command
 ```
 
-脚本先刷新 Brew，下载并检验目标版本的 ZIP，再请求正常退出。它会等候保存对话框和 VPN 停止，最多 90 秒。确认进程退出、系统中 Steer 的 VPN 已全部断开后才升级。失败时保留配置，请查看终端错误。升级完成后只打开应用，不主动连接。已断开并退出时也可以使用 `brew update && brew upgrade --cask owner/tap/steer`。卸载前先在应用内卸载系统组件。
+脚本先刷新 Brew，下载并检验目标版本的 ZIP，再请求正常退出。它会等候保存对话框和 VPN 停止，最多 90 秒。确认进程退出、系统中 Steer 的 VPN 已全部断开后才升级。失败时保留配置，请查看终端错误。升级完成后只打开应用，不主动连接。已断开并退出时也可以使用 `brew update && brew upgrade --cask steer-org/tap/steer`。卸载前先在应用内卸载系统组件。
 
 ## 首次发布的准备工作
 
@@ -41,7 +41,14 @@ Environment Variables：`APPLE_TEAM_ID`、`APP_BUNDLE_ID`、`TUNNEL_BUNDLE_ID`�
 | APPLE_NOTARY_KEY_BASE64 | 团队 API 密钥的 p8 文件 |
 | APPLE_NOTARY_KEY_ID | API Key ID |
 | APPLE_NOTARY_ISSUER_ID | 团队 Issuer ID |
-| HOMEBREW_TAP_TOKEN | 只允许写入上述 tap 的细粒度令牌 |
+
+## Homebrew 授权（GitHub App + OIDC）
+
+1. 在源码所属组织创建私有 GitHub App，仅安装到同组织的 Tap，权限为 Contents 读写、Metadata 只读。不需要 Webhook、个人令牌或 App 私钥。
+2. 创建独立的 `homebrew` Environment，只允许源码仓库的默认分支（官方为 `master`）。设置两个 Variables：`HOMEBREW_APP_CLIENT_ID`（公开的 Client ID）和 `HOMEBREW_TAP_REPOSITORY`（与 release 中相同）。这里不保存 Apple 凭据。
+3. App → Credentials → Workload federation：仅允许源码仓库默认分支的 `.github/workflows/homebrew.yml`、`workflow_dispatch` 事件；附加 `environment_node_id` 等于 `gh api repos/OWNER/REPO/environments/homebrew --jq .node_id` 的结果。重建环境或更名默认分支后需更新策略。
+4. 稳定版发布先调度 `check` 检查授权和版本，发布后调度 `publish`，两次均等待结果。手动检查时用默认模式 `check` 和不低于现有 Cask 的稳定版标签，不会写入。每次运行单独获取短期安装令牌并在结束后撤销。
+5. 发布模式要求非草稿、非预发布版本，校验 ZIP 的 SHA256 和 GitHub 构建来源证明（源码仓库、release.yml、标签、提交和托管运行器）。禁止用未经证明的历史安装包重写 Cask。
 
 ## 发布和验证
 
