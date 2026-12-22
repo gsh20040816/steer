@@ -20,14 +20,12 @@ env:
   SING_BOX_VERSION: 1.14.4
 
 jobs:
-  prepare:
-    name: Verify tag & resolve Geo seed
+  verify-tag:
+    name: Verify source version and master CI
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.gate.outputs.version }}
-      geodata_version: ${{ steps.geo.outputs.version }}
-      geodata_sha256: ${{ steps.geo.outputs.sha256 }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -59,6 +57,22 @@ jobs:
           grep -Fqx "PKG_VERSION:=$openwrt_version" steer/Makefile
           grep -Fqx "pkgver=$arch_version" packaging/archlinux/steer/PKGBUILD
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    # Bovmelo signs and notarizes on the release Mac. Never start a competing
+    # cloud build on tag push; the same tag/CI gate above still applies.
+    if: github.repository != 'Bovmelo/steer' || github.event_name == 'workflow_dispatch'
+    needs: verify-tag
+    name: Prepare cloud build and resolve Geo seed
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ needs.verify-tag.outputs.version }}
+      geodata_version: ${{ steps.geo.outputs.version }}
+      geodata_sha256: ${{ steps.geo.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Check stable Homebrew tap access
         if: ${{ !contains(github.ref_name, '-') }}

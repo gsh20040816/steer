@@ -29,7 +29,7 @@ def render(version, sha):
   homepage "https://github.com/Bovmelo/steer"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Steer.app"
 end

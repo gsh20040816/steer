@@ -10,7 +10,7 @@ command -v brew >/dev/null || fail "未找到 Homebrew。"
 echo "正在刷新 Homebrew。下载和校验完成后将退出 Steer，VPN 连接会中断。"
 brew update
 export HOMEBREW_NO_AUTO_UPDATE=1
-brew list --cask --versions "$cask" | grep -Eq '^([^ ]*/)?steer [0-9]' ||
+brew list --cask --versions steer | grep -Eq '^([^ ]*/)?steer [0-9]' ||
     fail "请先用 Homebrew 安装 Steer。"
 result=0
 outdated=$(brew outdated --cask --quiet "$cask") || result=$?

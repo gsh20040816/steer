@@ -1,6 +1,6 @@
 # Steer 的 Homebrew 发布
 
-面向 Apple Silicon 和 macOS 13 以上系统。首次发布成功、tap 中出现 `Casks/steer.rb` 后，用户只需执行
+面向 Apple Silicon 和 macOS 13 以上系统。执行：
 
 ```sh
 brew tap bovmelo/tap
@@ -17,7 +17,13 @@ brew install --cask bovmelo/tap/steer
 
 脚本先刷新 Brew，下载并检验目标版本的 ZIP，再请求正常退出。它会等候保存对话框和 VPN 停止，最多 90 秒。确认进程退出、系统中 Steer 的 VPN 已全部断开后才升级。失败时保留配置，请查看终端错误。升级完成后只打开应用，不主动连接。已断开并退出时也可以使用 `brew update && brew upgrade --cask bovmelo/tap/steer`。卸载前先在应用内卸载系统组件。
 
-## 首次发布的准备工作
+## Bovmelo/steer 的本机签名流程
+
+稳定版先等同一提交的 master 推送 CI 成功，再创建新的 `vX.Y.Z` 标签。推送标签时 Actions 仍验证提交和版本，但不会重复构建。不要移动旧标签。
+
+在发布 Mac 上从该提交构建、签名并公证，附加票据后重新打包并解压复验。只发布 `steer-macos-arm64.zip`、`BUILD-METADATA.txt` 和 `SHA256SUMS`。从 GitHub 重下载并核对后，才更新公开 tap 中的 `Casks/steer.rb`，再回读版本和校验值。签名私钥和 Apple API 密钥留在本机。
+
+## 可选的云端构建流程（仅供单独配置的环境）
 
 仅发布 macOS 时，在源码仓库的 Actions Variables 中设置 `STEER_MACOS_ONLY=true`。这会跳过 OpenWrt、Linux 和 Pages 发布，保留版本一致性及 master CI 检查。未设置时沿用多平台流程，还需要原来的 `OPENWRT_APK_PRIVATE_KEY` 和 Pages 权限。
 

@@ -64,7 +64,7 @@ final class NEBackendClientTests: XCTestCase {
 
         // 5. Embedded versions (including with_naive_outbound) and node import work in-process.
         let versions = try await client.versions()
-        XCTAssertEqual(versions.helper, "0.15.8")
+        XCTAssertEqual(versions.helper, "0.15.9")
         XCTAssertTrue(versions.singBox.contains("1.14.4"))
         XCTAssertTrue(versions.singBoxTags.contains("with_wireguard"))
         XCTAssertTrue(versions.singBoxTags.contains("with_naive_outbound"))

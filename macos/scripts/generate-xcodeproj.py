@@ -15,7 +15,7 @@ SCHEMES_DIR = PROJECT_DIR / "xcshareddata" / "xcschemes"
 ASSETS_DIR = MACOS_DIR / "SteerApp" / "Assets.xcassets"
 APPICON_DIR = ASSETS_DIR / "AppIcon.appiconset"
 
-DEFAULT_VERSION = "0.15.8"
+DEFAULT_VERSION = "0.15.9"
 DEVELOPMENT_TEAM = "LAZVVSZ5H6"
 APP_BUNDLE_ID = "com.bovmelo.steer"
 TUNNEL_BUNDLE_ID = "com.bovmelo.steer.packet-tunnel"
@@ -487,7 +487,7 @@ def generate_pbxproj() -> None:
 				CODE_SIGN_STYLE = Automatic;
 				REGISTER_APP_GROUPS = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = {DEVELOPMENT_TEAM};
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -518,7 +518,7 @@ def generate_pbxproj() -> None:
 				CODE_SIGN_STYLE = Automatic;
 				REGISTER_APP_GROUPS = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = {DEVELOPMENT_TEAM};
 				ENABLE_HARDENED_RUNTIME = YES;

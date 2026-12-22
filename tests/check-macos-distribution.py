@@ -103,7 +103,7 @@ class Distribution(unittest.TestCase):
 brew() {
     echo "brew $1" >&2
     case "$1" in
-        list) echo 'steer 0.15.8' ;;
+        list) [[ "$*" == "list --cask --versions steer" ]] || return 1; echo 'steer 0.15.8' ;;
         outdated) if [[ "$scenario" != current ]]; then echo steer; return 1; fi ;;
         fetch) if [[ "$scenario" == download ]]; then return 2; fi ;;
         --cache) echo "$archive_mock" ;;

@@ -4,7 +4,7 @@ Steer 是一个透明代理的配置和管理工具，底层用 sing-box 转发�
 
 代码分两层：共享的 Go 核心负责配置格式（项目里叫 Canonical Intent）、校验、编译、应用流程、订阅和测速；各平台的适配器负责网卡、防火墙和系统服务这些和操作系统打交道的部分。
 
-当前稳定版是 **0.15.8**，配置格式版本是 **schema 10**。支持三个平台：
+本分支的 **v0.15.9（Build 14）** 只发布 macOS Apple Silicon 安装包。配置格式版本是 **schema 10**。项目支持三个平台：
 
 - **OpenWrt 25.12.5 x86/64**：提供 APK 软件源。
 - **Linux（systemd）**：提供 x86_64 和 aarch64 的通用 tar.zst 包。
@@ -73,7 +73,7 @@ steer subscription status
 
 GitHub Release 里有 `steer-linux-x86_64.tar.zst` 和 `steer-linux-aarch64.tar.zst`，包里带了一份 Geo 数据，但不包含 sing-box、geoview 或 DAT 数据库。本仓库不打 deb、rpm、Arch 等发行版的包；发行版维护者请从源码 tag 构建，并安装为 `/usr/bin/steer`。
 
-macOS 首个稳定版 Cask 发布后，可用 `brew install --cask bovmelo/tap/steer` 安装。在 Steer 菜单中点「检查更新…」即可下载、断开 VPN 并升级。[安装和更新说明](macos/DISTRIBUTION.md)
+macOS 可用 `brew install --cask bovmelo/tap/steer` 安装。在 Steer 菜单中点「检查更新…」即可下载、断开 VPN 并升级。[安装和更新说明](macos/DISTRIBUTION.md)
 
 ## OpenWrt 软件源
 
