@@ -64,8 +64,7 @@ type NENetworkSettings struct {
 // and ICMP policy remain identical.
 func (plan Plan) NECompilerTarget() compiler.Target {
 	return compiler.Target{
-		FollowBusinessDNS: true,
-		TUNAddresses:      append([]string{}, plan.Resources.TunAddresses...),
+		TUNAddresses: append([]string{}, plan.Resources.TunAddresses...),
 		Inbounds: []any{
 			map[string]any{
 				"type": "tun", "tag": "steer-tun", "address": plan.Resources.TunAddresses,

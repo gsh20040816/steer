@@ -10,14 +10,11 @@ import (
 	model "github.com/steer-org/steer/go/internal/intent"
 )
 
-func TestMissingDNSDetourUsesPlatformDefault(t *testing.T) {
+func TestMissingDNSDetourFollowsBusinessRoute(t *testing.T) {
 	sample := strings.Replace(samplePolicyConfigJSON(), `"server": "202.120.190.208", "detour": "direct"`, `"server": "202.120.190.208"`, 1)
-	for _, tc := range []struct {
-		follow bool
-		want   string
-	}{{false, "direct"}, {true, ""}} {
+	for _, allowWireGuard := range []bool{false, true} {
 		cfg := basePolicyTestIntent("https://sub.example/policy.json")
-		result, err := applyPolicySubscription(cfg, cfg.Subscriptions[0], sample, nil, UpdateOptions{AllowWireGuard: true, FollowBusinessDNS: tc.follow})
+		result, err := applyPolicySubscription(cfg, cfg.Subscriptions[0], sample, nil, UpdateOptions{AllowWireGuard: allowWireGuard})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -25,8 +22,8 @@ func TestMissingDNSDetourUsesPlatformDefault(t *testing.T) {
 		for _, profile := range result.Candidate.DNSProfiles {
 			if profile.Server == "202.120.190.208" {
 				found = true
-				if profile.QueryRoute != tc.want {
-					t.Fatalf("follow=%t: got %q, want %q", tc.follow, profile.QueryRoute, tc.want)
+				if profile.QueryRoute != "" {
+					t.Fatalf("missing detour became explicit route %q", profile.QueryRoute)
 				}
 			}
 		}

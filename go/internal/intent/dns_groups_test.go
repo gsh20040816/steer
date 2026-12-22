@@ -49,18 +49,15 @@ func TestLocalDNSGroupValidation(t *testing.T) {
 
 func TestDNSProfileQueryRouteValidationAndBusinessDefault(t *testing.T) {
 	v := validIntent()
-	if got := v.DNSQueryRoute("dns", "proxy_route", false); got != "direct" {
-		t.Fatalf("default direct route changed: %q", got)
-	}
-	if got := v.DNSQueryRoute("dns", "proxy_route", true); got != "proxy_route" {
+	if got := v.DNSQueryRoute("dns", "proxy_route"); got != "proxy_route" {
 		t.Fatalf("empty query_route did not follow business route, got %q", got)
 	}
 	v.DNSProfiles[0].QueryRoute = "proxy_route"
-	if got := v.DNSQueryRoute("dns", "direct", true); got != "proxy_route" || !Validate(v).OK {
+	if got := v.DNSQueryRoute("dns", "direct"); got != "proxy_route" || !Validate(v).OK {
 		t.Fatalf("explicit profile query route failed: route=%q validation=%#v", got, Validate(v).Errors)
 	}
 	v.Main.DNSGroups = []DNSGroup{{Profile: "dns", Route: "direct", Members: []string{"dns"}, Strategy: "manual"}}
-	if got := v.DNSQueryRoute("dns", "direct", true); got != "direct" {
+	if got := v.DNSQueryRoute("dns", "direct"); got != "direct" {
 		t.Fatalf("explicit follow-business group returned %q", got)
 	}
 	v.Main.DNSGroups = nil

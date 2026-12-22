@@ -26,14 +26,13 @@ import (
 // capabilities while keeping node-only subscriptions side-effect-free on the
 // Saved configuration file.
 type UpdateOptions struct {
-	FollowBusinessDNS bool
-	LocalSource       *LocalSource
-	DownloadClient    DownloadClient
-	ExclusivePolicy   bool
-	AllowWireGuard    bool
-	AllowDNSHosts     bool
-	AvailableGeo      map[string]bool
-	SaveConfig        func(config model.Intent) error
+	LocalSource     *LocalSource
+	DownloadClient  DownloadClient
+	ExclusivePolicy bool
+	AllowWireGuard  bool
+	AllowDNSHosts   bool
+	AvailableGeo    map[string]bool
+	SaveConfig      func(config model.Intent) error
 }
 
 // AvailableGeoFromDirectory reads the installed geodata manifest when present
@@ -1503,9 +1502,6 @@ func applyPolicySubscription(
 			profile, detourTag, ok := convertSingBoxDNSServer(srv, configured.ID, usedIDs)
 			if !ok {
 				continue
-			}
-			if !opts.FollowBusinessDNS {
-				profile.QueryRoute = directRouteID
 			}
 			if detourTag != "" {
 				routeID, exists := ensureRouteForOutboundTag(detourTag)

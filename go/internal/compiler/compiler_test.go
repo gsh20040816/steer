@@ -115,11 +115,9 @@ func TestDNSQueryRouteFollowsBusinessUnlessOverridden(t *testing.T) {
 	intent.Rules[0].Route = "proxy"
 	intent.DNSProfiles[0].Server = "9.9.9.9"
 	opts := testOptions()
-	legacy := Compile(intent, opts)
-	opts.Target.FollowBusinessDNS = true
 	follow := Compile(intent, opts)
-	if !slices.Contains(legacy.Underlay.IPv4, "9.9.9.9") || slices.Contains(follow.Underlay.IPv4, "9.9.9.9") {
-		t.Fatalf("DNS bypass disagrees with target: direct=%v follow=%v", legacy.Underlay, follow.Underlay)
+	if slices.Contains(follow.Underlay.IPv4, "9.9.9.9") {
+		t.Fatalf("proxied DNS server bypasses the tunnel: %v", follow.Underlay)
 	}
 	compiled := follow.SingBox["dns"].(map[string]any)
 	find := func(dns map[string]any, tag string) map[string]any {
@@ -133,14 +131,15 @@ func TestDNSQueryRouteFollowsBusinessUnlessOverridden(t *testing.T) {
 		return nil
 	}
 	proxyPath := dnsPathTag("public", "proxy")
-	if server := find(legacy.SingBox["dns"].(map[string]any), proxyPath); server == nil || server["detour"] != nil {
-		t.Fatalf("default direct changed: %#v", server)
-	}
 	if server := find(compiled, proxyPath); server == nil || server["detour"] != routeTag("proxy") {
 		t.Fatalf("default DNS lost business route: %#v", server)
 	}
 	intent.DNSProfiles[0].QueryRoute = "direct"
-	compiled = Compile(intent, opts).SingBox["dns"].(map[string]any)
+	direct := Compile(intent, opts)
+	if !slices.Contains(direct.Underlay.IPv4, "9.9.9.9") {
+		t.Fatalf("explicit direct DNS server missing from underlay: %v", direct.Underlay)
+	}
+	compiled = direct.SingBox["dns"].(map[string]any)
 	if server := find(compiled, proxyPath); server == nil || server["detour"] != nil {
 		t.Fatalf("explicit direct ignored: %#v", server)
 	}
