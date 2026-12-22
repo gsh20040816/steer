@@ -67,6 +67,12 @@ jobs:
           client-id: ${{ vars.HOMEBREW_APP_CLIENT_ID }}
           repositories: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
           permission-contents: write
+      - name: Verify the installation token covers exactly the expected repository
+        env:
+          GH_TOKEN: ${{ steps.tap.outputs.token }}
+        run: |
+          gh api installation/repositories | jq -e --arg tap "$HOMEBREW_TAP_REPOSITORY" \
+            '.total_count == 1 and .repositories[0].full_name == $tap'
       - name: Check access or sync and read back the Cask
         env:
           TAP_INSTALLATION_TOKEN: ${{ steps.tap.outputs.token }}

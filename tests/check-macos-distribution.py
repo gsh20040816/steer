@@ -39,7 +39,7 @@ class Distribution(unittest.TestCase):
 
         def api(path="", payload=None):
             if not path:
-                return dict(full_name=tap.TAP, private=False, permissions={"push": True},
+                return dict(full_name=tap.TAP, private=False, permissions={"push": False},
                             archived=False, default_branch="main")
             if path == "/branches/main":
                 return {}
@@ -69,6 +69,19 @@ class Distribution(unittest.TestCase):
             tap.update("v1.2.3", SCRIPTS / "homebrew-tap.py")
         tap.update("v1.2.10", archive)
         self.assertEqual(calls[-1]["sha"], "abc")
+
+    def test_tap_target(self):
+        original = tap.api
+        try:
+            for changes in ({"full_name": "other/homebrew-test"}, {"private": True},
+                            {"archived": True}, {"disabled": True}):
+                repo = dict(full_name=tap.TAP, private=False, archived=False)
+                repo.update(changes)
+                tap.api = lambda: repo
+                with self.assertRaisesRegex(RuntimeError, "public active"):
+                    tap.update("v1.0.0")
+        finally:
+            tap.api = original
 
     def test_profile(self):
         cert = b"test"

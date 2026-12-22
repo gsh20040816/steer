@@ -54,8 +54,10 @@ def update(tag, archive=None):
         raise ValueError("tap only accepts stable vX.Y.Z tags")
     version = tag[1:]
     repo = api()
-    if repo["full_name"].lower() != TAP.lower() or repo["private"] or not repo["permissions"]["push"] or repo["archived"]:
-        raise RuntimeError("public writable tap repository required")
+    # permissions.push describes a user, not an installation. The mint step
+    # explicitly requests contents:write; verify its repository scope separately.
+    if repo["full_name"].lower() != TAP.lower() or repo["private"] or repo["archived"] or repo.get("disabled"):
+        raise RuntimeError("public active tap repository required")
     api("/branches/" + urllib.parse.quote(repo["default_branch"], safe=""))
     try:
         current = api(FILE)

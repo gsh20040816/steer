@@ -50,7 +50,8 @@ for job, mode in (("tap-check", "check"), ("homebrew", "publish")):
 for required in ("environment: homebrew", "id-token: write", "actions/create-github-app-token@",
                  "vars.HOMEBREW_APP_CLIENT_ID", "permission-contents: write",
                  "repositories: ${{ vars.HOMEBREW_TAP_REPOSITORY }}", "gh attestation verify",
-                 "default: check", "steps.tap.outputs.token"):
+                 "default: check", "steps.tap.outputs.token", "gh api installation/repositories",
+                 ".total_count == 1 and .repositories[0].full_name == $tap"):
     if required not in tap:
         errors.append(f"Homebrew workflow missing {required}")
 if "secrets." in tap or "private-key:" in tap or "HOMEBREW_TAP_TOKEN" in release + tap:
