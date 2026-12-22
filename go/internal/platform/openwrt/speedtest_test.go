@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/generation"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/probe"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/generation"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/probe"
 )
 
 func TestSaveTestReport(t *testing.T) {

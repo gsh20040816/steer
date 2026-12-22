@@ -16,7 +16,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/compiler"
 )
 
 const (

@@ -5,8 +5,8 @@ package linux
 import (
 	"path/filepath"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/probe"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/probe"
 )
 
 func ReadDiagnostics(configPath, runDirectory, stateDirectory string) probe.Diagnostics {

@@ -28,7 +28,7 @@ tests/node                                      LuCI 和 Linux 网页的回归�
 tests/integration                               在一次性 OpenWrt 虚拟机和 Linux 容器里跑的集成测试
 ```
 
-Go 模块路径是 `github.com/gsh20040816/steer/go`。OpenWrt 软件包和命令都叫 `steer`。
+Go 模块路径是 `github.com/steer-org/steer/go`。OpenWrt 软件包和命令都叫 `steer`。
 
 ## 本地检查
 

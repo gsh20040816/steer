@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"slices"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 // Index by position in intent.Rules so exact DNS answers do not change traffic

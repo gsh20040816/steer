@@ -8,10 +8,10 @@ import (
 	"flag"
 	"io"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
-	"github.com/gsh20040816/steer/go/internal/uistate"
+	"github.com/steer-org/steer/go/internal/compiler"
+	model "github.com/steer-org/steer/go/internal/intent"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
+	"github.com/steer-org/steer/go/internal/uistate"
 )
 
 type macUILifecycleState struct {

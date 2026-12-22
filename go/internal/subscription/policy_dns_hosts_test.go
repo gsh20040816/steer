@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 func TestPolicyDNSHostsRefreshAndIsolation(t *testing.T) {
@@ -17,10 +17,10 @@ func TestPolicyDNSHostsRefreshAndIsolation(t *testing.T) {
 		ID: "other", Enabled: true, Mode: "policy", URL: "https://other.example/full.json",
 		DNSHosts: map[string][]string{"other.test": {"10.8.0.4"}},
 	})
-	const resolver = `{"domain_suffix": ["bovmelo.top"], "server": "dns-campus"}`
+	const resolver = `{"domain_suffix": ["campus.test"], "server": "dns-campus"}`
 	const lookup = `{"ip_accept_any": true, "server": "dns-hosts"}`
 	raw := strings.Replace(samplePolicyConfigJSON(), resolver, lookup, 1)
-	raw = strings.Replace(raw, `"sub.bovmelo.top": "10.8.0.3"`, `"SUB.bovmelo.top.": "10.8.0.3", "extra.test": ["10.8.0.5","fd88::5"]`, 1)
+	raw = strings.Replace(raw, `"sub.campus.test": "10.8.0.3"`, `"SUB.campus.test.": "10.8.0.3", "extra.test": ["10.8.0.5","fd88::5"]`, 1)
 	update := func(base model.Intent, body string, enabled bool) model.Intent {
 		t.Helper()
 		synced, err := applyPolicySubscription(base, base.Subscriptions[0], body, SubscriptionNodes(base, "submelo"),
@@ -43,7 +43,7 @@ func TestPolicyDNSHostsRefreshAndIsolation(t *testing.T) {
 	}
 
 	first := update(cfg, raw, true)
-	want := map[string][]string{"sub.bovmelo.top": {"10.8.0.3"}, "extra.test": {"10.8.0.5", "fd88::5"}}
+	want := map[string][]string{"sub.campus.test": {"10.8.0.3"}, "extra.test": {"10.8.0.5", "fd88::5"}}
 	if !reflect.DeepEqual(first.Subscriptions[0].DNSHosts, want) || cfg.Subscriptions[0].DNSHosts != nil {
 		t.Fatal("expected normalized inline hosts without mutating original subscriptions")
 	}

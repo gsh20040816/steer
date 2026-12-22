@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/gsh20040816/steer/go/internal/generation"
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/generation"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 type GenerationMetadata struct {

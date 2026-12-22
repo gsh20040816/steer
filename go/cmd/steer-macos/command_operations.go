@@ -11,10 +11,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
-	"github.com/gsh20040816/steer/go/internal/probe"
-	"github.com/gsh20040816/steer/go/internal/subscription"
+	"github.com/steer-org/steer/go/internal/geodata"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
+	"github.com/steer-org/steer/go/internal/probe"
+	"github.com/steer-org/steer/go/internal/subscription"
 )
 
 type probeSelection struct {

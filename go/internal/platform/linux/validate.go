@@ -3,9 +3,9 @@
 package linux
 
 import (
-	"github.com/gsh20040816/steer/go/internal/geodata"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	platformvalidation "github.com/gsh20040816/steer/go/internal/validation"
+	"github.com/steer-org/steer/go/internal/geodata"
+	model "github.com/steer-org/steer/go/internal/intent"
+	platformvalidation "github.com/steer-org/steer/go/internal/validation"
 )
 
 func Validate(value model.Intent) model.Validation {

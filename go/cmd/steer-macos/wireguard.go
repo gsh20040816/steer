@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"github.com/gsh20040816/steer/go/internal/wireguard"
+	"github.com/steer-org/steer/go/internal/wireguard"
 	"io"
 	"os"
 )

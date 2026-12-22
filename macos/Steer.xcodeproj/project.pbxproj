@@ -397,7 +397,7 @@
 				STEER_APP_ID = org.example.steer;
 				STEER_TUNNEL_ID = "$(STEER_APP_ID).packet-tunnel";
 				STEER_APP_GROUP = "group.$(STEER_APP_ID)";
-				STEER_GEO_SOURCE = "https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst";
+				STEER_GEO_SOURCE = "https://steer-org.github.io/steer/geodata/latest/steer-geodata.tar.zst";
 				STEER_NRO_SOURCE = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats";
 				ENABLE_HARDENED_RUNTIME = YES;
 				LIBRARY_SEARCH_PATHS = (
@@ -471,7 +471,7 @@
 				STEER_APP_ID = org.example.steer;
 				STEER_TUNNEL_ID = "$(STEER_APP_ID).packet-tunnel";
 				STEER_APP_GROUP = "group.$(STEER_APP_ID)";
-				STEER_GEO_SOURCE = "https://gsh20040816.github.io/steer/geodata/latest/steer-geodata.tar.zst";
+				STEER_GEO_SOURCE = "https://steer-org.github.io/steer/geodata/latest/steer-geodata.tar.zst";
 				STEER_NRO_SOURCE = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats";
 				ENABLE_HARDENED_RUNTIME = YES;
 				LIBRARY_SEARCH_PATHS = (

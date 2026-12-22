@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 // Error codes shared by every platform interface for subscription node

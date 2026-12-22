@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gsh20040816/steer/go/internal/platform/openwrt"
+	"github.com/steer-org/steer/go/internal/platform/openwrt"
 )
 
 func runSupervise(args []string) error {

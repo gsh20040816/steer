@@ -1,4 +1,4 @@
-module github.com/gsh20040816/steer/go
+module github.com/steer-org/steer/go
 
 go 1.26
 

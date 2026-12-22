@@ -9,8 +9,8 @@ import (
 	"go4.org/netipx"
 	"net/netip"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/compiler"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 const TunMTU = 9000

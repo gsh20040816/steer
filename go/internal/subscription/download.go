@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 type DownloadClient func(model.Intent, model.Subscription) (*http.Client, error)

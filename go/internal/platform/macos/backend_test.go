@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/compiler"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 type launchdFakeRunner struct {

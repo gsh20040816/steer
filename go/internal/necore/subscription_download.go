@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/subscription"
+	"github.com/steer-org/steer/go/internal/compiler"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/subscription"
 	M "github.com/sagernet/sing/common/metadata"
 )
 

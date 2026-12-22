@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 // EncodeURI serializes one Canonical node into the same interoperable share

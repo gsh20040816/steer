@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	"github.com/gsh20040816/steer/go/internal/platform/openwrt/uci"
+	model "github.com/steer-org/steer/go/internal/intent"
+	"github.com/steer-org/steer/go/internal/platform/openwrt/uci"
 )
 
 // EncodeUCI renders a Saved Intent configuration (without attached subscription

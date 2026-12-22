@@ -67,7 +67,7 @@ fi
 		-trimpath \
 		-buildmode=c-archive \
 		-tags "$tags" \
-		-ldflags "-checklinkname=0 -X 'github.com/sagernet/sing-box/constant.Version=$sing_box_version' -X 'github.com/gsh20040816/steer/go/internal/necore.SteerVersion=$steer_version' -X 'github.com/gsh20040816/steer/go/internal/necore.EmbeddedTagsCSV=$feature_tags' -s -w" \
+		-ldflags "-checklinkname=0 -X 'github.com/sagernet/sing-box/constant.Version=$sing_box_version' -X 'github.com/steer-org/steer/go/internal/necore.SteerVersion=$steer_version' -X 'github.com/steer-org/steer/go/internal/necore.EmbeddedTagsCSV=$feature_tags' -s -w" \
 		-o "$out_dir/libsteerne_go.a" \
 		./cmd/steer-ne
 

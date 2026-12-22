@@ -18,15 +18,15 @@ import (
 	"syscall"
 	"time"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/daemon"
-	model "github.com/gsh20040816/steer/go/internal/intent"
-	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
-	macosplatform "github.com/gsh20040816/steer/go/internal/platform/macos"
-	openwrtplatform "github.com/gsh20040816/steer/go/internal/platform/openwrt"
-	"github.com/gsh20040816/steer/go/internal/subscription"
-	"github.com/gsh20040816/steer/go/internal/uistate"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/daemon"
+	model "github.com/steer-org/steer/go/internal/intent"
+	linuxplatform "github.com/steer-org/steer/go/internal/platform/linux"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
+	openwrtplatform "github.com/steer-org/steer/go/internal/platform/openwrt"
+	"github.com/steer-org/steer/go/internal/subscription"
+	"github.com/steer-org/steer/go/internal/uistate"
 )
 
 func main() {

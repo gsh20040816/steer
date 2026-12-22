@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	coreapply "github.com/gsh20040816/steer/go/internal/apply"
-	"github.com/gsh20040816/steer/go/internal/compiler"
-	"github.com/gsh20040816/steer/go/internal/intent"
-	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	"github.com/steer-org/steer/go/internal/compiler"
+	"github.com/steer-org/steer/go/internal/intent"
+	linuxplatform "github.com/steer-org/steer/go/internal/platform/linux"
 )
 
 func runValidate(args []string) error {

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gsh20040816/steer/go/internal/geodata"
+	"github.com/steer-org/steer/go/internal/geodata"
 	"github.com/snowie2000/geoview/geoip"
 	"github.com/snowie2000/geoview/geosite"
 	"github.com/snowie2000/geoview/global"

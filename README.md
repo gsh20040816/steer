@@ -81,8 +81,8 @@ OpenWrt 25.12.5 x86_64 可以直接添加 GitHub Pages 上的软件源，索引�
 
 ```sh
 wget -O /etc/apk/keys/steer-apk.pem \
-  https://gsh20040816.github.io/steer/openwrt/25.12.5/x86_64/steer-apk.pem
-echo 'https://gsh20040816.github.io/steer/openwrt/25.12.5/x86_64/packages.adb' \
+  https://steer-org.github.io/steer/openwrt/25.12.5/x86_64/steer-apk.pem
+echo 'https://steer-org.github.io/steer/openwrt/25.12.5/x86_64/packages.adb' \
   >> /etc/apk/repositories.d/customfeeds.list
 apk update
 apk add steer luci-app-steer luci-i18n-steer-zh-cn

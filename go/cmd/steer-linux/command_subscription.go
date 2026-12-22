@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	linuxplatform "github.com/gsh20040816/steer/go/internal/platform/linux"
-	"github.com/gsh20040816/steer/go/internal/subscription"
+	linuxplatform "github.com/steer-org/steer/go/internal/platform/linux"
+	"github.com/steer-org/steer/go/internal/subscription"
 )
 
 func runSubscription(args []string) error {
