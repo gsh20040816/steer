@@ -16,11 +16,39 @@ import (
 // headroom (4096 - 32 = 4064); larger MTUs degrade throughput under NE.
 const NETunMTU = 4064
 
-// neDefaultRouteAddress splits the global address space into /1 halves instead
-// of 0.0.0.0/0 and ::/0 so macOS Network Extension keeps PrimaryRank = Never
-// (avoiding PrimaryRank = First primary-interface flapping, ServerAddress
-// host-route exclusion, and enforceRoutes NECP path denials).
-var neDefaultRouteAddress = []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"}
+// neDefaultRouteAddress covers all routable IPv4 (1.0.0.0..255.255.255.255)
+// and IPv6 (0100::..ffff::) space without matching 0.0.0.0/8 or ::/8.
+// Leaving 0.0.0.0 and :: out of BOTH includedRoutes and excludedRoutes:
+//  1. keeps PrimaryRank = Never (avoiding PrimaryRank = First / enforceRoutes
+//     NECP denials),
+//  2. lets macOS nesessionmanager and NWPathMonitor unconstrained (<NULL>)
+//     path lookups resolve to the real physical interface (en0) instead of
+//     flapping primary physical/Wi-Fi interface to utun => (null), and
+//  3. avoids installing 0.0.0.0/8 or ::/127 NECP exclusion routes that hijack
+//     wildcard-bound sockets (bind("0.0.0.0", 0) / bind("::", 0)) onto en0.
+var neDefaultRouteAddress = []string{
+	"1.0.0.0/8",
+	"2.0.0.0/7",
+	"4.0.0.0/6",
+	"8.0.0.0/5",
+	"16.0.0.0/4",
+	"32.0.0.0/3",
+	"64.0.0.0/3",
+	"96.0.0.0/4",
+	"112.0.0.0/5",
+	"120.0.0.0/6",
+	"124.0.0.0/7",
+	"126.0.0.0/8",
+	"128.0.0.0/1",
+	"100::/8",
+	"200::/7",
+	"400::/6",
+	"800::/5",
+	"1000::/4",
+	"2000::/3",
+	"4000::/2",
+	"8000::/1",
+}
 
 // neTunnelRemoteAddress is a non-routable documentation placeholder (RFC 5737
 // TEST-NET-1) that never collides with the TUN's local address (198.18.0.1) or

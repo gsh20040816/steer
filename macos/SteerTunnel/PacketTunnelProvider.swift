@@ -254,7 +254,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func startPathMonitoring() {
         stopPathMonitoring()
-        let monitor = NWPathMonitor()
+        // Exclude virtual tunnel interfaces (.other) so the WAN monitor always
+        // tracks the underlying physical interface even while utun is active.
+        let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.other])
         monitor.pathUpdateHandler = { [weak self, weak monitor] path in
             guard let self, let monitor, self.pathMonitor === monitor else { return }
             let candidates = path.availableInterfaces.filter(Self.isEligibleWANInterface)

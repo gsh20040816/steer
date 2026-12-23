@@ -20,27 +20,22 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 	if err != nil {
 		t.Fatalf("base NetworkSettings() failed: %v", err)
 	}
-	for _, split := range []NERouteIPv4{
-		{DestinationAddress: "0.0.0.0", SubnetMask: "128.0.0.0"},
-		{DestinationAddress: "128.0.0.0", SubnetMask: "128.0.0.0"},
-	} {
-		if !slices.Contains(baseSettings.IPv4IncludedRoutes, split) {
-			t.Fatalf("expected IPv4 split route %v in NE included routes (keeping PrimaryRank=Never), got %v", split, baseSettings.IPv4IncludedRoutes)
+	// Wildcard addresses 0.0.0.0 and :: must be in NEITHER includedRoutes NOR
+	// excludedRoutes so unconstrained path lookups stay on the physical WAN
+	// interface (en0) while wildcard-bound sockets still route public/TUN
+	// destinations into utun.
+	for _, wildcard := range []string{"0.0.0.0", "0.1.2.3", "127.0.0.1", "::", "::1"} {
+		if neIncludedContains(baseSettings, wildcard) {
+			t.Fatalf("NE included routes must not cover %s (causes nesessionmanager/NWPathMonitor to lose physical WAN)", wildcard)
 		}
 	}
-	for _, split := range []NERouteIPv6{
-		{DestinationAddress: "::", NetworkPrefixLength: 1},
-		{DestinationAddress: "8000::", NetworkPrefixLength: 1},
+	for _, mustInclude := range []string{
+		"1.1.1.1", "8.8.8.8", "172.64.155.209", "198.18.0.1", "198.18.0.2",
+		"2001:4860:4860::8888", "2606:4700:4700::1111", "fdfe:dcba:9876::1", "fdfe:dcba:9876::2",
 	} {
-		if !slices.Contains(baseSettings.IPv6IncludedRoutes, split) {
-			t.Fatalf("expected IPv6 split route %v in NE included routes (keeping PrimaryRank=Never), got %v", split, baseSettings.IPv6IncludedRoutes)
+		if !neIncludedContains(baseSettings, mustInclude) {
+			t.Fatalf("NE included routes must cover %s", mustInclude)
 		}
-	}
-	if slices.Contains(baseSettings.IPv4IncludedRoutes, NERouteIPv4{DestinationAddress: "0.0.0.0", SubnetMask: "0.0.0.0"}) {
-		t.Fatalf("NE IPv4 included routes must not use 0.0.0.0/0 (triggers PrimaryRank=First / enforceRoutes NECP denials)")
-	}
-	if slices.Contains(baseSettings.IPv6IncludedRoutes, NERouteIPv6{DestinationAddress: "::", NetworkPrefixLength: 0}) {
-		t.Fatalf("NE IPv6 included routes must not use ::/0 (triggers PrimaryRank=First / enforceRoutes NECP denials)")
 	}
 	if slices.Contains(baseSettings.DNSServers, baseSettings.TunnelRemoteAddress) {
 		t.Fatalf("TunnelRemoteAddress %s must not collide with DNSServers %v", baseSettings.TunnelRemoteAddress, baseSettings.DNSServers)
@@ -226,10 +221,18 @@ func TestMacOSDNSFollowsBusinessRouteByDefault(t *testing.T) {
 	}
 }
 
+func neIncludedContains(settings NENetworkSettings, rawIP string) bool {
+	return neRoutesContain(settings.IPv4IncludedRoutes, settings.IPv6IncludedRoutes, rawIP)
+}
+
 func neExcludedContains(settings NENetworkSettings, rawIP string) bool {
+	return neRoutesContain(settings.IPv4ExcludedRoutes, settings.IPv6ExcludedRoutes, rawIP)
+}
+
+func neRoutesContain(v4 []NERouteIPv4, v6 []NERouteIPv6, rawIP string) bool {
 	ip := netip.MustParseAddr(rawIP)
 	if ip.Is4() {
-		for _, r := range settings.IPv4ExcludedRoutes {
+		for _, r := range v4 {
 			dst := netip.MustParseAddr(r.DestinationAddress)
 			maskAddr := netip.MustParseAddr(r.SubnetMask).As4()
 			ones := 0
@@ -246,7 +249,7 @@ func neExcludedContains(settings NENetworkSettings, rawIP string) bool {
 		}
 		return false
 	}
-	for _, r := range settings.IPv6ExcludedRoutes {
+	for _, r := range v6 {
 		dst := netip.MustParseAddr(r.DestinationAddress)
 		if netip.PrefixFrom(dst, r.NetworkPrefixLength).Contains(ip) {
 			return true
