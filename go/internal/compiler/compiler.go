@@ -52,7 +52,6 @@ type Target struct {
 	DNSInboundTags       []string   `json:"dns_inbound_tags"`
 	DNSCapture           DNSCapture `json:"dns_capture"`
 	SniffInboundTags     []string   `json:"sniff_inbound_tags"`
-	FollowBusinessDNS    bool       `json:"follow_business_dns,omitempty"`
 	LocalGeoDirectory    string     `json:"local_geo_directory,omitempty"`
 	PrivateRulesFirst    bool       `json:"private_rules_first,omitempty"`
 	DirectRouteAddress   []string   `json:"direct_route_address"`
@@ -107,7 +106,7 @@ func Compile(intent model.Intent, options Options) Output {
 	}
 	geoSets := collectGeoRuleSets(intent, options.GeoDataDirectory, options.GeoDataBaseURL)
 	dnsPaths := collectDNSPaths(intent)
-	underlay := options.Target.collectUnderlay(intent)
+	underlay := CollectUnderlay(intent)
 	output := Output{
 		IntentDigest:         IntentDigest(intent),
 		RequiredCapabilities: requiredCapabilities(intent, options.Target),
@@ -322,7 +321,7 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 		"server_port": intent.Bootstrap.ServerPort,
 	}}
 	for _, path := range dnsPaths {
-		queryRoute := intent.DNSQueryRoute(path.Profile, path.Route, target.FollowBusinessDNS)
+		queryRoute := intent.DNSQueryRoute(path.Profile, path.Route)
 		dnsServers = append(dnsServers, compileDNSPath(profiles[path.Profile], routes[queryRoute], path, intent.Bootstrap.Strategy))
 	}
 

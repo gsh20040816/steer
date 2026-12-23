@@ -51,13 +51,12 @@ func UpdateSources(ctx context.Context, client *http.Client, configPath, stateDi
 	}
 	normalizedGeo := normalizeGeoDataDirectory(geoDataDirectory)
 	return subscription.UpdateWithOptions(ctx, client, saved, store.nodes(), stateDirectory, id, validatorForGeoData(normalizedGeo), subscription.UpdateOptions{
-		DownloadClient:    download,
-		LocalSource:       local,
-		ExclusivePolicy:   true,
-		AllowWireGuard:    true,
-		AllowDNSHosts:     true,
-		FollowBusinessDNS: true,
-		AvailableGeo:      subscription.AvailableGeoFromDirectory(normalizedGeo),
+		DownloadClient:  download,
+		LocalSource:     local,
+		ExclusivePolicy: true,
+		AllowWireGuard:  true,
+		AllowDNSHosts:   true,
+		AvailableGeo:    subscription.AvailableGeoFromDirectory(normalizedGeo),
 		SaveConfig: func(cfg model.Intent) error {
 			_, currentRevision, loadErr := store.Load()
 			if loadErr != nil {

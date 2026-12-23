@@ -102,7 +102,7 @@ config node 'osa_01'
 
 ## DNS 配置
 
-`dns_profiles[].query_route` 可填一个启用的非 block 出口 ID（包括直连）。不填时，macOS 跟随对应业务主路由，其他平台沿用直连。订阅明确提供的 detour 保留。macOS 的 `main.dns_groups` 按服务器与业务路由组合覆盖该选择，空 exit 重新跟随业务。多上游必须显式配置 fallback 或 race，单个 DoH 地址失败不会自动换服务器。引导解析独立于业务查询。
+`dns_profiles[].query_route` 可填一个启用的非 block 出口 ID（包括直连）。不填时，所有平台都跟随对应业务主路由。订阅明确提供的 detour 保留。macOS 的 `main.dns_groups` 按服务器与业务路由组合覆盖该选择，空 exit 重新跟随业务。多上游必须显式配置 fallback 或 race，单个 DoH 地址失败不会自动换服务器。引导解析独立于业务查询。
 
 macOS 在应用中单独管理 Geo 包、NRO 和版本检查地址及自动更新。手动定义的远程规则集沿用各自设置。
 
@@ -116,7 +116,7 @@ config dns_profile 'secure_dns'
 ```
 
 - 协议支持 `udp tcp tls https quic h3`。
-- macOS 未设置查询出口时，规则选了代理路由，DNS 查询也走同一条路由和它的整条前置链。
+- 未设置查询出口时，规则选了代理路由，DNS 查询也走同一条路由和它的整条前置链。
 - 本地 SOCKS/HTTP/Mixed 入口收到域名时，会先用 sing-box 的 `resolve` 按同一套 DNS 规则解析，再做路由。所以直连不会用引导 DNS 解析业务域名，代理也用规则选中的 DNS 配置。目标已经是 IP 的不解析。
 - Steer 不设置全局的 `dns.strategy`，客户端自己发的 A/AAAA 查询原样处理。DNS 服务器写的是域名时，用引导 DNS 的 `strategy` 解析它。sing-box 1.14 废弃了 DNS 规则里的 `strategy`，所以从 schema 9 起去掉了 `dns_profile.strategy`。
 - 缓存容量、持久化和乐观缓存是全局设置。

@@ -42,9 +42,9 @@ func (v Intent) DNSGroupFor(profile, route string) (DNSGroup, bool) {
 	return DNSGroup{}, false
 }
 
-// DNSQueryRoute: local overlay > explicit profile detour > platform default.
+// DNSQueryRoute: local overlay > explicit profile detour > business route.
 // A block action is not a transport; do not turn it into a DNS detour.
-func (v Intent) DNSQueryRoute(profile, businessRoute string, followBusiness bool) string {
+func (v Intent) DNSQueryRoute(profile, businessRoute string) string {
 	if group, ok := v.DNSGroupFor(profile, businessRoute); ok {
 		return group.Outbound()
 	}
@@ -58,7 +58,7 @@ func (v Intent) DNSQueryRoute(profile, businessRoute string, followBusiness bool
 		if !route.Enabled {
 			continue
 		}
-		if followBusiness && route.ID == businessRoute && route.Kind != "block" {
+		if route.ID == businessRoute && route.Kind != "block" {
 			return route.ID
 		}
 		if route.Kind == "direct" && direct == "" {

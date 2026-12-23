@@ -245,7 +245,7 @@ type DNSProfile struct {
 	Protocol   string `json:"protocol"`
 	Server     string `json:"server"`
 	ServerPort int    `json:"server_port"`
-	// QueryRoute overrides the platform DNS default (business route on macOS).
+	// QueryRoute overrides the default of following the business route.
 	QueryRoute         string `json:"query_route,omitempty"`
 	DomainStrategy     string `json:"domain_strategy,omitempty"`
 	TLSServerName      string `json:"tls_server_name,omitempty"`

@@ -52,3 +52,25 @@ func TestOpenWrtCompilerTargetUsesSharedLocalProxyResolve(t *testing.T) {
 		t.Fatalf("OpenWrt target lost shared ICMP/sniff/resolve/route semantics: %#v", rules)
 	}
 }
+
+func TestOpenWrtDNSFollowsBusinessRouteByDefault(t *testing.T) {
+	value, err := Decode(strings.NewReader(minimalConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	value.Nodes = append(value.Nodes, model.Node{ID: "n1", Enabled: true, Type: "socks", Server: "192.0.2.10", ServerPort: 1080})
+	value.Routes = append(value.Routes, model.Route{ID: "via_proxy", Enabled: true, Kind: "single", Nodes: []string{"n1"}})
+	value.Rules = []model.Rule{{ID: "default", Enabled: true, Default: true, DNSProfile: value.DNSProfiles[0].ID, Route: "via_proxy"}}
+	for _, target := range []compiler.Target{NewPlan(value).CompilerTarget()} {
+		bundle := compiler.Compile(value, compiler.Options{Target: target})
+		found := false
+		for _, raw := range bundle.SingBox["dns"].(map[string]any)["servers"].([]any) {
+			if raw.(map[string]any)["detour"] == "steer-route-via_proxy" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("DNS does not follow the business route by default: %#v", bundle.SingBox["dns"])
+		}
+	}
+}
