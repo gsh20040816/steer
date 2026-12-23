@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 scripts=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$scripts/../.." && pwd)
-version=${STEER_VERSION:-0.16.0-alpha.4}
+version=${STEER_VERSION:-0.16.0-alpha.5}
 output=${STEER_OUTPUT_DIRECTORY:-$root/dist-macos}
 for name in APPLE_TEAM_ID APP_BUNDLE_ID TUNNEL_BUNDLE_ID APP_GROUP_ID HOMEBREW_TAP_REPOSITORY RELEASE_REPOSITORY \
     STEER_BUILD_NUMBER STEER_GEODATA_DIRECTORY APPLE_CERTIFICATE_P12_BASE64 \
