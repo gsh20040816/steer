@@ -1,9 +1,9 @@
 # Maintainer: Steer contributors
 
 pkgname=steer
-pkgver=0.15.8
+pkgver=0.16.0alpha1
 pkgrel=1
-_commit=fa9c48d25df4c0547dac6d3a1c574de295e9a6fe
+_commit=c4638b3d564d2c1ec0631ae8262637f8a7e48632
 pkgdesc='Transparent proxy policy compiler and Linux systemd adapter'
 arch=('x86_64' 'aarch64')
 url='https://github.com/steer-org/steer'

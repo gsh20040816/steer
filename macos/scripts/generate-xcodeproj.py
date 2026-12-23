@@ -15,7 +15,7 @@ SCHEMES_DIR = PROJECT_DIR / "xcshareddata" / "xcschemes"
 ASSETS_DIR = MACOS_DIR / "SteerApp" / "Assets.xcassets"
 APPICON_DIR = ASSETS_DIR / "AppIcon.appiconset"
 
-DEFAULT_VERSION = "0.15.8"
+DEFAULT_VERSION = "0.16.0"
 APP_BUNDLE_ID = "$(STEER_APP_ID)"
 TUNNEL_BUNDLE_ID = "$(STEER_TUNNEL_ID)"
 SOURCE_DEFAULTS = json.loads((MACOS_DIR.parent / "go/internal/sources/defaults.json").read_text())

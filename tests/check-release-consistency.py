@@ -22,10 +22,13 @@ def value(path: str, pattern: str) -> str:
     return match.group(1)
 
 
-def same(label: str, *pairs: tuple[str, str]) -> None:
+def same(label: str, *pairs: tuple[str, str]) -> str:
     found = [(path, value(path, pattern)) for path, pattern in pairs]
-    if len({found_value for _, found_value in found}) != 1:
+    values = {found_value for _, found_value in found}
+    if len(values) != 1:
         errors.append(f"{label} disagrees: {found}")
+        return ""
+    return next(iter(values))
 
 
 release = read(".github/workflows/release.yml")
@@ -77,15 +80,35 @@ same(
     (".github/workflows/geodata.yml", r"^\s*GEOVIEW_REF: (\S+)"),
 )
 
-same(
+semver = same(
     "Steer version",
-    ("steer/Makefile", r"^PKG_VERSION:=(\S+)"),
-    ("luci-app-steer/Makefile", r"^PKG_VERSION:=(\S+)"),
     ("go/internal/necore/types.go", r'^var SteerVersion\s*=\s*"([^"]+)"'),
-    ("macos/scripts/build-ne-core.sh", r'MARKETING_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)'),
-    ("macos/scripts/package-ne-zip.sh", r'STEER_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)'),
-    ("macos/scripts/generate-xcodeproj.py", r'^DEFAULT_VERSION\s*=\s*"([^"]+)"'),
+    ("macos/scripts/build-ne-core.sh", r'MARKETING_VERSION:-([0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?)'),
+    ("macos/scripts/package-ne-zip.sh", r'STEER_VERSION:-([0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?)'),
 )
+if semver:
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?", semver):
+        errors.append(f"Steer version has invalid SemVer format: {semver!r}")
+    else:
+        if "-" in semver:
+            base, prerelease = semver.split("-", 1)
+            suffix = prerelease.replace(".", "")
+            expected_marketing = base
+            expected_openwrt = f"{base}_{suffix}"
+            expected_arch = f"{base}{suffix}"
+        else:
+            expected_marketing = semver
+            expected_openwrt = semver
+            expected_arch = semver
+        for label, path, pattern, expected in (
+            ("macOS marketing version", "macos/scripts/generate-xcodeproj.py", r'^DEFAULT_VERSION\s*=\s*"([^"]+)"', expected_marketing),
+            ("OpenWrt steer version", "steer/Makefile", r"^PKG_VERSION:=(\S+)", expected_openwrt),
+            ("OpenWrt luci version", "luci-app-steer/Makefile", r"^PKG_VERSION:=(\S+)", expected_openwrt),
+            ("Arch pkgver vs Steer version", "packaging/archlinux/steer/PKGBUILD", r"^pkgver=(\S+)", expected_arch),
+        ):
+            actual = value(path, pattern)
+            if actual != expected:
+                errors.append(f"{label} disagrees: {path} has {actual!r}, expected {expected!r} for {semver!r}")
 same(
     "OpenWrt package release",
     ("steer/Makefile", r"^PKG_RELEASE:=(\S+)"),

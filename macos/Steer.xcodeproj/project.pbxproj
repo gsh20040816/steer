@@ -405,7 +405,7 @@
 					"$(SRCROOT)/Build/SteerNECore",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.15.8;
+				MARKETING_VERSION = 0.16.0;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
@@ -479,7 +479,7 @@
 					"$(SRCROOT)/Build/SteerNECore",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.15.8;
+				MARKETING_VERSION = 0.16.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",
