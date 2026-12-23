@@ -61,6 +61,15 @@ Environment Variables：`APPLE_TEAM_ID`、`APP_BUNDLE_ID`、`TUNNEL_BUNDLE_ID`�
 4. 稳定版发布先调度 `check` 检查授权和版本，发布后调度 `publish`，两次均等待结果。手动检查时用默认模式 `check` 和不低于现有 Cask 的稳定版标签，不会写入。每次运行单独获取短期安装令牌并在结束后撤销。
 5. 发布模式要求非草稿、非预发布版本，校验 ZIP 的 SHA256 和 GitHub 构建来源证明（源码仓库、release.yml、标签、提交和托管运行器）。禁止用未经证明的历史安装包重写 Cask。
 
+## macOS CI 备用机
+
+GitHub 托管的 macOS 机器紧张时，CI 的 macOS 任务可能因排不到机器而被取消。可以注册一台 Apple 芯片的自托管 runner（例如标签 `steer-mac`），并用仓库 Variable `MACOS_RUNNER` 切换：
+
+- 启用：`gh variable set MACOS_RUNNER --body steer-mac`。之后由 push 或手动触发的 CI 使用备用机，默认分支的 push CI 仍满足正式发布的检查。
+- 恢复：`gh variable delete MACOS_RUNNER`。未设置时使用 `macos-latest`。备用机离线时，请先恢复再触发 CI，否则任务会一直排队。
+- PR 触发的任务始终使用 GitHub 托管机器，签名、公证和发布也不使用备用机。
+- `runs-on` 的条件只防误用，不是安全边界：fork PR 可以自行修改工作流。仓库必须保持“所有外部贡献者的工作流都需审批”，批准前检查改动。备用机使用专用的非管理员账户，不保存个人数据、证书或密钥。
+
 ## 发布和验证
 
 - 沿用原有多平台发布工作流与版本一致性检查。将版本同步到打包文件并通过 默认分支 CI，使用新的稳定版标签 `vX.Y.Z`。预发布标签只发布预览产物，不覆盖稳定版 Cask。
