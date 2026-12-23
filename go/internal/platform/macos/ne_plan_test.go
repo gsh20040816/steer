@@ -20,6 +20,28 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 	if err != nil {
 		t.Fatalf("base NetworkSettings() failed: %v", err)
 	}
+	if !slices.Contains(baseSettings.IPv4IncludedRoutes, NERouteIPv4{DestinationAddress: "0.0.0.0", SubnetMask: "0.0.0.0"}) {
+		t.Fatalf("expected IPv4 default route 0.0.0.0/0 in included routes, got %v", baseSettings.IPv4IncludedRoutes)
+	}
+	if !slices.Contains(baseSettings.IPv6IncludedRoutes, NERouteIPv6{DestinationAddress: "::", NetworkPrefixLength: 0}) {
+		t.Fatalf("expected IPv6 default route ::/0 in included routes, got %v", baseSettings.IPv6IncludedRoutes)
+	}
+	for _, split := range []NERouteIPv4{
+		{DestinationAddress: "0.0.0.0", SubnetMask: "128.0.0.0"},
+		{DestinationAddress: "128.0.0.0", SubnetMask: "128.0.0.0"},
+	} {
+		if slices.Contains(baseSettings.IPv4IncludedRoutes, split) {
+			t.Fatalf("NE IPv4 included routes must use default 0.0.0.0/0 instead of split route %v", split)
+		}
+	}
+	for _, split := range []NERouteIPv6{
+		{DestinationAddress: "::", NetworkPrefixLength: 1},
+		{DestinationAddress: "8000::", NetworkPrefixLength: 1},
+	} {
+		if slices.Contains(baseSettings.IPv6IncludedRoutes, split) {
+			t.Fatalf("NE IPv6 included routes must use default ::/0 instead of split route %v", split)
+		}
+	}
 	for _, expected := range []NERouteIPv4{
 		{DestinationAddress: "10.0.0.0", SubnetMask: "255.0.0.0"},
 		{DestinationAddress: "172.16.0.0", SubnetMask: "255.240.0.0"},
@@ -35,10 +57,26 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 	for _, expectedV6 := range []NERouteIPv6{
 		{DestinationAddress: "fe80::", NetworkPrefixLength: 10},
 		{DestinationAddress: "ff00::", NetworkPrefixLength: 8},
-		{DestinationAddress: "fc00::", NetworkPrefixLength: 7},
 	} {
 		if !slices.Contains(baseSettings.IPv6ExcludedRoutes, expectedV6) {
 			t.Fatalf("expected %v in IPv6 excluded routes for AirDrop/AWDL/mDNS safety, got %v", expectedV6, baseSettings.IPv6ExcludedRoutes)
+		}
+	}
+	// ULA fc00::/7 must remain excluded for LAN safety while carving out the
+	// TUN's own IPv6 subnet (fdfe:dcba:9876::/126) so IPv6 DNS reaches utun,
+	// and wildcard addresses 0.0.0.0 and :: must never be excluded.
+	for _, addr := range []string{"fc00::1", "fd12:3456::1", "fdfe:dcba:9876::4"} {
+		if !neExcludedContains(baseSettings, addr) {
+			t.Fatalf("expected ULA address %s to remain excluded in NE settings", addr)
+		}
+	}
+	for _, mustNotExclude := range []string{
+		"0.0.0.0", "0.1.2.3", "::",
+		"198.18.0.1", "198.18.0.2",
+		"fdfe:dcba:9876::1", "fdfe:dcba:9876::2",
+	} {
+		if neExcludedContains(baseSettings, mustNotExclude) {
+			t.Fatalf("NE excluded routes must not cover %s", mustNotExclude)
 		}
 	}
 
@@ -113,8 +151,10 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 			t.Fatalf("full-tunnel WireGuard left private exclusion %v in place", unexpected)
 		}
 	}
-	if slices.Contains(fullSettings.IPv6ExcludedRoutes, NERouteIPv6{DestinationAddress: "fc00::", NetworkPrefixLength: 7}) {
-		t.Fatalf("full-tunnel WireGuard left fc00::/7 ULA exclusion in place")
+	for _, ula := range []string{"fc00::1", "fd12:3456::1"} {
+		if neExcludedContains(fullSettings, ula) {
+			t.Fatalf("full-tunnel WireGuard left ULA address %s excluded", ula)
+		}
 	}
 	if !slices.Contains(fullSettings.IPv4ExcludedRoutes, NERouteIPv4{DestinationAddress: "169.254.0.0", SubnetMask: "255.255.0.0"}) {
 		t.Fatalf("full-tunnel WireGuard must preserve 169.254.0.0/16 link-local exclusion")
@@ -181,4 +221,33 @@ func TestMacOSDNSFollowsBusinessRouteByDefault(t *testing.T) {
 			t.Fatalf("DNS does not follow the business route by default: %#v", bundle.SingBox["dns"])
 		}
 	}
+}
+
+func neExcludedContains(settings NENetworkSettings, rawIP string) bool {
+	ip := netip.MustParseAddr(rawIP)
+	if ip.Is4() {
+		for _, r := range settings.IPv4ExcludedRoutes {
+			dst := netip.MustParseAddr(r.DestinationAddress)
+			maskAddr := netip.MustParseAddr(r.SubnetMask).As4()
+			ones := 0
+			for _, b := range maskAddr {
+				for bit := 7; bit >= 0; bit-- {
+					if b&(1<<bit) != 0 {
+						ones++
+					}
+				}
+			}
+			if netip.PrefixFrom(dst, ones).Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range settings.IPv6ExcludedRoutes {
+		dst := netip.MustParseAddr(r.DestinationAddress)
+		if netip.PrefixFrom(dst, r.NetworkPrefixLength).Contains(ip) {
+			return true
+		}
+	}
+	return false
 }

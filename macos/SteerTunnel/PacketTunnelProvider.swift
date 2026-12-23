@@ -292,22 +292,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
         let ipv4 = NEIPv4Settings(addresses: payload.ipv4Addresses, subnetMasks: payload.ipv4SubnetMasks)
         ipv4.includedRoutes = payload.ipv4IncludedRoutes.filter { !$0.isLoopback }.map {
-            NEIPv4Route(destinationAddress: $0.destinationAddress, subnetMask: $0.subnetMask)
+            $0.isDefault
+                ? NEIPv4Route.default()
+                : NEIPv4Route(destinationAddress: $0.destinationAddress, subnetMask: $0.subnetMask)
         }
-        ipv4.excludedRoutes = payload.ipv4ExcludedRoutes.filter { !$0.isLoopback }.map {
+        ipv4.excludedRoutes = payload.ipv4ExcludedRoutes.filter { !$0.isLoopback && !$0.isUnspecified }.map {
             NEIPv4Route(destinationAddress: $0.destinationAddress, subnetMask: $0.subnetMask)
         }
         settings.ipv4Settings = ipv4
 
         let prefixes = payload.ipv6PrefixLengths.map { NSNumber(value: $0) }
         let ipv6 = NEIPv6Settings(addresses: payload.ipv6Addresses, networkPrefixLengths: prefixes)
-        ipv6.includedRoutes = payload.ipv6IncludedRoutes.map {
-            NEIPv6Route(
-                destinationAddress: $0.destinationAddress,
-                networkPrefixLength: NSNumber(value: $0.networkPrefixLength)
-            )
+        ipv6.includedRoutes = payload.ipv6IncludedRoutes.filter { !$0.isLoopback }.map {
+            $0.isDefault
+                ? NEIPv6Route.default()
+                : NEIPv6Route(
+                    destinationAddress: $0.destinationAddress,
+                    networkPrefixLength: NSNumber(value: $0.networkPrefixLength)
+                )
         }
-        ipv6.excludedRoutes = payload.ipv6ExcludedRoutes.map {
+        ipv6.excludedRoutes = payload.ipv6ExcludedRoutes.filter { !$0.isLoopback && !$0.isUnspecified }.map {
             NEIPv6Route(
                 destinationAddress: $0.destinationAddress,
                 networkPrefixLength: NSNumber(value: $0.networkPrefixLength)

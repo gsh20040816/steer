@@ -3,6 +3,7 @@
 import CSteerNE
 import Dispatch
 import Foundation
+import Network
 
 public struct NERouteIPv4Payload: Codable, Sendable, Equatable {
     public let destinationAddress: String
@@ -11,6 +12,17 @@ public struct NERouteIPv4Payload: Codable, Sendable, Equatable {
     // macOS owns lo0 and rejects 127/8 destinations in NEIPv4Settings.
     // Filter only at the OS boundary, including previously saved plans.
     public var isLoopback: Bool { destinationAddress.hasPrefix("127.") }
+
+    public var isDefault: Bool {
+        isUnspecified && IPv4Address(subnetMask) == IPv4Address.any
+    }
+
+    // Excluding any prefix covering 0.0.0.0 (such as 0.0.0.0/8) causes macOS
+    // NECP to divert wildcard-bound sockets (bind("0.0.0.0", 0)) onto the
+    // physical interface.
+    public var isUnspecified: Bool {
+        IPv4Address(destinationAddress) == IPv4Address.any
+    }
 
     enum CodingKeys: String, CodingKey {
         case destinationAddress = "destination_address"
@@ -21,6 +33,23 @@ public struct NERouteIPv4Payload: Codable, Sendable, Equatable {
 public struct NERouteIPv6Payload: Codable, Sendable, Equatable {
     public let destinationAddress: String
     public let networkPrefixLength: Int
+
+    // macOS owns lo0 and handles ::1/128 directly; filter at the OS boundary,
+    // including previously saved plans.
+    public var isLoopback: Bool {
+        IPv6Address(destinationAddress) == IPv6Address.loopback
+    }
+
+    public var isDefault: Bool {
+        isUnspecified && networkPrefixLength == 0
+    }
+
+    // Excluding any prefix covering :: (such as ::/128 or ::/127) causes macOS
+    // NECP to divert IPv6 wildcard-bound sockets (bind("::", 0)) onto the
+    // physical interface.
+    public var isUnspecified: Bool {
+        IPv6Address(destinationAddress) == IPv6Address.any
+    }
 
     enum CodingKeys: String, CodingKey {
         case destinationAddress = "destination_address"

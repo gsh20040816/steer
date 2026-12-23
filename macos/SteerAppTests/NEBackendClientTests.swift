@@ -11,14 +11,35 @@ final class NEBackendClientTests: XCTestCase {
         [
           {"destination_address":"127.0.0.0","subnet_mask":"255.0.0.0"},
           {"destination_address":"127.0.0.1","subnet_mask":"255.255.255.255"},
-          {"destination_address":"0.0.0.0","subnet_mask":"128.0.0.0"},
+          {"destination_address":"0.0.0.0","subnet_mask":"0.0.0.0"},
+          {"destination_address":"0.0.0.0","subnet_mask":"255.0.0.0"},
           {"destination_address":"10.8.0.0","subnet_mask":"255.255.255.0"},
           {"destination_address":"192.168.174.220","subnet_mask":"255.255.255.255"}
         ]
         """#
         let decoded = try JSONDecoder().decode([NERouteIPv4Payload].self, from: Data(routes.utf8))
         XCTAssertEqual(decoded.filter { !$0.isLoopback }.map(\.destinationAddress),
-                       ["0.0.0.0", "10.8.0.0", "192.168.174.220"])
+                       ["0.0.0.0", "0.0.0.0", "10.8.0.0", "192.168.174.220"])
+        XCTAssertEqual(decoded.filter { !$0.isLoopback && !$0.isUnspecified }.map(\.destinationAddress),
+                       ["10.8.0.0", "192.168.174.220"])
+        XCTAssertEqual(decoded.filter(\.isDefault).count, 1)
+    }
+
+    func testIPv6RouteBoundaryFiltersLoopbackAndUnspecifiedExclusions() throws {
+        let routes = #"""
+        [
+          {"destination_address":"::","network_prefix_length":0},
+          {"destination_address":"::","network_prefix_length":127},
+          {"destination_address":"::","network_prefix_length":128},
+          {"destination_address":"::1","network_prefix_length":128},
+          {"destination_address":"::ffff:0:0","network_prefix_length":96},
+          {"destination_address":"fe80::","network_prefix_length":10}
+        ]
+        """#
+        let decoded = try JSONDecoder().decode([NERouteIPv6Payload].self, from: Data(routes.utf8))
+        XCTAssertEqual(decoded.filter(\.isDefault).map(\.networkPrefixLength), [0])
+        XCTAssertEqual(decoded.filter { !$0.isLoopback && !$0.isUnspecified }.map(\.destinationAddress),
+                       ["::ffff:0:0", "fe80::"])
     }
 
     func testNEBackendClientConfigurationLifecycleAndEmbeddedSingBox() async throws {

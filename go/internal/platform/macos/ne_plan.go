@@ -16,6 +16,28 @@ import (
 // headroom (4096 - 32 = 4064); larger MTUs degrade throughput under NE.
 const NETunMTU = 4064
 
+// neDefaultRouteAddress uses true default routes (0.0.0.0/0 and ::/0) so macOS
+// Network Extension promotes the tunnel as the system default route in NECP
+// instead of leaving the physical interface as the unscoped default route.
+var neDefaultRouteAddress = []string{"0.0.0.0/0", "::/0"}
+
+// neRouteExcludeIPv4 omits 0.0.0.0/8: installing 0.0.0.0/8 in NEIPv4Settings
+// excludedRoutes causes macOS NECP to divert wildcard-bound sockets
+// (bind("0.0.0.0", 0), e.g. Chromium/Electron, dig, nslookup) directly onto
+// the physical interface instead of utun.
+var neRouteExcludeIPv4 = []string{
+	"127.0.0.0/8", "169.254.0.0/16", "192.0.2.0/24", "192.88.99.0/24",
+	"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+}
+
+// neRouteExcludeIPv6 omits ::/128: installing ::/128 (or ::/127 coalesced with
+// ::1/128) in NEIPv6Settings excludedRoutes causes macOS NECP to divert
+// IPv6 wildcard-bound sockets (bind("::", 0)) onto the physical interface.
+var neRouteExcludeIPv6 = []string{
+	"::1/128", "::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64",
+	"2001:db8::/32", "2002::/16", "3fff::/20", "5f00::/16", "fe80::/10", "ff00::/8",
+}
+
 const LocalDHCPDNSServerTag = "steer-dns-local-dhcp"
 
 var CaptivePortalDomains = []string{
@@ -128,7 +150,7 @@ func (plan Plan) computeExcludedPrefixes() ([]string, error) {
 
 	var builder netipx.IPSetBuilder
 	builder.AddSet(privateSet)
-	for _, group := range [][]string{routeExcludeIPv4, routeExcludeIPv6} {
+	for _, group := range [][]string{neRouteExcludeIPv4, neRouteExcludeIPv6} {
 		for _, raw := range group {
 			prefix, err := netip.ParsePrefix(raw)
 			if err != nil {
@@ -136,6 +158,17 @@ func (plan Plan) computeExcludedPrefixes() ([]string, error) {
 			}
 			builder.AddPrefix(prefix.Masked())
 		}
+	}
+	// Never exclude the TUN's own subnets (e.g. 198.18.0.0/30 and
+	// fdfe:dcba:9876::/126 inside fc00::/7); otherwise macOS NECP diverts
+	// queries to the TUN DNS servers (198.18.0.2 / fdfe:dcba:9876::2) onto
+	// the physical interface instead of utun.
+	for _, raw := range plan.Resources.TunAddresses {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse TUN address %q: %w", raw, err)
+		}
+		builder.RemovePrefix(prefix.Masked())
 	}
 	ipSet, err := builder.IPSet()
 	if err != nil {
@@ -180,7 +213,7 @@ func (plan Plan) NetworkSettings() (NENetworkSettings, error) {
 		}
 	}
 
-	included := append(append([]string{}, defaultRouteAddress...), plan.WireGuardRoutes...)
+	included := append(append([]string{}, neDefaultRouteAddress...), plan.WireGuardRoutes...)
 	for _, p := range plan.PrivateRuleRoutes {
 		if !slices.Contains(included, p) {
 			included = append(included, p)
