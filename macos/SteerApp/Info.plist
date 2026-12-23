@@ -8,6 +8,7 @@
 	<key>SteerTeamIdentifier</key><string>$(DEVELOPMENT_TEAM)</string>
 	<key>SteerTapRepository</key><string>$(STEER_TAP_REPO)</string>
 	<key>SteerReleaseRepository</key><string>$(STEER_RELEASE_REPO)</string>
+	<key>SteerVersion</key><string>$(STEER_FULL_VERSION)</string>
 	<key>SteerGeoSource</key><string>$(STEER_GEO_SOURCE)</string>
 	<key>SteerNROSource</key><string>$(STEER_NRO_SOURCE)</string>
 	<key>NSSystemExtensionUsageDescription</key>

@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable release tag (vX.Y.Z)
+        description: Release tag (vX.Y.Z or vX.Y.Z-alpha.N)
         required: true
         type: string
       mode:
-        description: Check access only or publish a verified stable release
+        description: Check access only or publish a verified release
         type: choice
         options: [check, publish]
         default: check
@@ -42,7 +42,7 @@ jobs:
         env:
           CLIENT_ID: ${{ vars.HOMEBREW_APP_CLIENT_ID }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
           [[ -n "$CLIENT_ID" && "$HOMEBREW_TAP_REPOSITORY" =~ ^[A-Za-z0-9-]+/homebrew-[A-Za-z0-9_.-]+$ ]]
           [[ "${HOMEBREW_TAP_REPOSITORY%/*}" == "$GITHUB_REPOSITORY_OWNER" ]]
       - name: Verify published ZIP, checksum and release workflow provenance
@@ -53,7 +53,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/published"
           cd "$RUNNER_TEMP/published"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName |
-            jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft or .isPrerelease | not)'
+            jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft | not) and .isPrerelease == ($tag | contains("-"))'
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" --pattern steer-macos-arm64.zip --pattern SHA256SUMS
           grep -E '^[a-f0-9]{64}  (\./)?steer-macos-arm64\.zip$' SHA256SUMS | sha256sum -c -
           revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)

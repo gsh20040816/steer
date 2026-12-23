@@ -18,6 +18,9 @@ verify_app() {
 }
 verify_app
 command -v brew >/dev/null || fail "未找到 Homebrew。"
+if brew list --cask --versions steer@alpha >/dev/null 2>&1; then
+    fail "当前安装的是预览通道。请退出 Steer 后运行：brew update && brew upgrade --cask ${cask}@alpha"
+fi
 echo "正在刷新 Homebrew。下载和校验完成后将退出 Steer，VPN 连接会中断。"
 brew update
 export HOMEBREW_NO_AUTO_UPDATE=1

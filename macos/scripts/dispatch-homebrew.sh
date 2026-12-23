@@ -2,7 +2,7 @@
 # Run only the trusted default-branch workflow. No Tap or signing credentials here.
 set -euo pipefail
 [[ "$1" == check || "$1" == publish ]]
-[[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]]
 run=$(gh api -X POST -H 'X-GitHub-Api-Version: 2026-03-10' \
     "repos/$GITHUB_REPOSITORY/actions/workflows/homebrew.yml/dispatches" \
     -f ref="$DEFAULT_BRANCH" -f "inputs[tag]=$GITHUB_REF_NAME" -f "inputs[mode]=$1")

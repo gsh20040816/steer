@@ -34,7 +34,7 @@ sign = module("distribution-profile")
 
 class Distribution(unittest.TestCase):
     def test_tap(self):
-        cask = {}
+        casks = {}
         calls = []
 
         def api(path="", payload=None):
@@ -43,7 +43,8 @@ class Distribution(unittest.TestCase):
                             archived=False, default_branch="main")
             if path == "/branches/main":
                 return {}
-            self.assertEqual(path, tap.FILE)
+            self.assertIn(path, ("/contents/Casks/steer.rb", "/contents/Casks/steer@alpha.rb"))
+            cask = casks.setdefault(path, {})
             if payload:
                 calls.append(payload)
                 cask.update(payload, sha="abc")
@@ -58,17 +59,47 @@ class Distribution(unittest.TestCase):
         tap.update("v1.2.3", archive)
         tap.update("v1.2.3", archive)
         self.assertEqual(len(calls), 1)
-        text = base64.b64decode(cask["content"]).decode()
+
+        def text_of(name):
+            return base64.b64decode(casks[f"/contents/Casks/{name}.rb"]["content"]).decode()
+
+        text = text_of("steer")
+        self.assertNotIn("conflicts_with", text)
         self.assertIn(hashlib.sha256(archive.read_bytes()).hexdigest(), text)
         self.assertIn("v#{version}/steer-macos-arm64.zip", text)
         subprocess.run(["ruby", "-c"], input=text, text=True, check=True)
-        for tag in ("v1.2.2", "v1.2.4-beta", "v1.2.4\nbad"):
+        for tag in ("v1.2.2", "v1.2.4-beta", "v1.2.4-beta.1", "v1.2.4-alpha", "v1.2.4\nbad"):
             with self.assertRaises(ValueError):
                 tap.update(tag, archive)
         with self.assertRaises(ValueError):
             tap.update("v1.2.3", SCRIPTS / "homebrew-tap.py")
         tap.update("v1.2.10", archive)
         self.assertEqual(calls[-1]["sha"], "abc")
+
+        # Alphas get their own cask and never touch the stable one.
+        stable = text_of("steer")
+        tap.update("v1.3.0-alpha.2", archive)
+        tap.update("v1.3.0-alpha.10", archive)
+        self.assertEqual(text_of("steer"), stable)
+        alpha = text_of("steer@alpha")
+        self.assertTrue(alpha.startswith('cask "steer@alpha" do\n  version "1.3.0-alpha.10"\n'))
+        self.assertIn('  conflicts_with cask: "example/tools/steer"\n', alpha)
+        subprocess.run(["ruby", "-c"], input=alpha, text=True, check=True)
+        with self.assertRaises(ValueError):
+            tap.update("v1.3.0-alpha.9", archive)
+        # An older stable patch leaves alpha users alone; the final release promotes them.
+        tap.update("v1.2.11", archive)
+        self.assertEqual(text_of("steer@alpha"), alpha)
+        tap.update("v1.3.0", archive)
+        for name in ("steer", "steer@alpha"):
+            self.assertIn('version "1.3.0"', text_of(name))
+        count = len(calls)
+        tap.update("v1.3.0", archive)
+        self.assertEqual(len(calls), count)
+        with self.assertRaises(ValueError):
+            tap.update("v1.3.0-alpha.11", archive)
+        tap.update("v1.4.0-alpha.1", archive)
+        self.assertIn('version "1.4.0-alpha.1"', text_of("steer@alpha"))
 
     def test_tap_target(self):
         original = tap.api
@@ -120,7 +151,9 @@ class Distribution(unittest.TestCase):
 brew() {
     echo "brew $1" >&2
     case "$1" in
-        list) [[ "$4" == steer ]] || return 2; echo 'steer 0.15.8' ;;
+        list)
+            if [[ "$4" == steer@alpha ]]; then [[ "$scenario" == alpha ]]; return; fi
+            [[ "$4" == steer ]] || return 2; echo 'steer 0.15.8' ;;
         outdated) if [[ "$scenario" != current ]]; then echo steer; return 1; fi ;;
         fetch) if [[ "$scenario" == download ]]; then return 2; fi ;;
         --cache) echo "$archive_mock" ;;
@@ -154,13 +187,14 @@ sleep() { :; }
 '''
         script = (SCRIPTS / "update-steer.command").read_text()
         with tempfile.NamedTemporaryFile() as archive:
-            for scenario in ("signer", "current", "hash", "download", "busy", "vpn", "unknown", "install", "ok"):
+            for scenario in ("signer", "alpha", "current", "hash", "download", "busy", "vpn", "unknown", "install", "ok"):
                 run = subprocess.run(["bash", "-c", mocks + script], capture_output=True, text=True,
                                      env={"scenario": scenario, "archive_mock": archive.name, "PATH": "/usr/bin:/bin"})
                 self.assertEqual(run.returncode == 0, scenario in ("current", "ok"), (scenario, run.stderr))
-                self.assertEqual("request-quit" in run.stderr, scenario not in ("signer", "current", "hash", "download"))
-                self.assertEqual("brew upgrade" in run.stderr, scenario in ("install", "ok"))
+                self.assertEqual("request-quit" in run.stderr, scenario not in ("signer", "alpha", "current", "hash", "download"))
+                self.assertEqual("brew upgrade\n" in run.stderr, scenario in ("install", "ok"))
                 self.assertEqual("reopened" in run.stderr, scenario == "ok")
+                self.assertEqual("example/tools/steer@alpha" in run.stderr, scenario == "alpha")
 
 
 if __name__ == "__main__":

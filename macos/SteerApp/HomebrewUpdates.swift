@@ -27,6 +27,16 @@ enum SteerCask {
         return String(v.dropFirst(9).dropLast())
     }
 
+    /// The full version of a prerelease build, or nil for stable and local builds.
+    static func prerelease(_ version: String = SteerConstants.setting("SteerVersion")) -> String? {
+        version.contains("-") ? version : nil
+    }
+
+    static func alphaCommand(tap: String = SteerConstants.setting("SteerTapRepository")) -> String {
+        let token = tap.lowercased().replacingOccurrences(of: "/homebrew-", with: "/")
+        return "brew update && brew upgrade --cask \(token)/steer@alpha"
+    }
+
     static func newer(_ remote: String, than local: String) -> Bool {
         remote.compare(local, options: .numeric) == .orderedDescending
     }
@@ -52,6 +62,11 @@ final class HomebrewUpdates {
         guard !SteerConstants.setting("SteerTapRepository").isEmpty,
               !SteerConstants.setting("SteerReleaseRepository").isEmpty else {
             if manual { show("无法检查更新", "此构建没有配置 Homebrew 发布仓库。") }
+            return
+        }
+        // The stable cask says nothing about newer previews; those update through Homebrew directly.
+        if let version = SteerCask.prerelease() {
+            if manual { showPrerelease(version) }
             return
         }
         if !manual, let previous = UserDefaults.standard.object(forKey: last) as? Date,
@@ -103,6 +118,18 @@ final class HomebrewUpdates {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: copy.path)
         NSWorkspace.shared.open([copy], withApplicationAt: terminal, configuration: .init()) { _, error in
             if let error { Task { @MainActor in self.show("无法打开终端", error.localizedDescription) } }
+        }
+    }
+
+    private func showPrerelease(_ version: String) {
+        let alert = NSAlert()
+        alert.messageText = "当前为预览版 \(version)"
+        alert.informativeText = "预览版不支持应用内更新。请先断开 VPN 并退出 Steer，再在终端运行：\n\n\(SteerCask.alphaCommand())"
+        alert.addButton(withTitle: "复制更新命令")
+        alert.addButton(withTitle: "关闭").keyEquivalent = "\u{1b}"
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(SteerCask.alphaCommand(), forType: .string)
         }
     }
 

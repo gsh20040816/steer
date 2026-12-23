@@ -61,7 +61,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   tap-check:
-    name: Check stable Tap access
+    name: Check Tap access
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -73,7 +73,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash macos/scripts/dispatch-homebrew.sh check
-        if: ${{ !contains(github.ref_name, '-') }}
+        if: ${{ !contains(github.ref_name, '-') || contains(github.ref_name, '-alpha.') }}
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -361,9 +361,9 @@ jobs:
             --title "Steer $GITHUB_REF_NAME"
 
   homebrew:
-    name: Sync stable release to Homebrew
+    name: Sync stable or alpha release to Homebrew
     needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && (!contains(github.ref_name, '-') || contains(github.ref_name, '-alpha.')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
