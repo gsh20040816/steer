@@ -40,6 +40,8 @@ if [ -n "${HOMEBREW_TAP_REPOSITORY:-}" ]; then set -- "$@" STEER_TAP_REPO="$HOME
 if [ -n "${RELEASE_REPOSITORY:-}" ]; then set -- "$@" STEER_RELEASE_REPO="$RELEASE_REPOSITORY"; fi
 if [ -n "${GEODATA_URL:-}" ]; then set -- "$@" STEER_GEO_SOURCE="$GEODATA_URL"; fi
 if [ -n "${NRO_URL:-}" ]; then set -- "$@" STEER_NRO_SOURCE="$NRO_URL"; fi
+# CFBundleShortVersionString cannot carry a prerelease suffix; keep the full version separately.
+if [ -n "${STEER_VERSION:-}" ]; then set -- "$@" STEER_FULL_VERSION="$STEER_VERSION"; fi
 if [ -n "${STEER_MARKETING_VERSION:-}" ]; then
 	set -- "$@" MARKETING_VERSION="$STEER_MARKETING_VERSION"
 fi

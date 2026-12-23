@@ -17,11 +17,22 @@ brew install --cask steer-org/tap/steer
 
 脚本先刷新 Brew，下载并检验目标版本的 ZIP，再请求正常退出。它会等候保存对话框和 VPN 停止，最多 90 秒。确认进程退出、系统中 Steer 的 VPN 已全部断开后才升级。失败时保留配置，请查看终端错误。升级完成后只打开应用，不主动连接。已断开并退出时也可以使用 `brew update && brew upgrade --cask steer-org/tap/steer`。卸载前先在应用内卸载系统组件。
 
+## 预览通道
+
+`vX.Y.Z-alpha.N` 发布后同步到独立的 `steer@alpha` Cask，不影响稳定版用户。它与稳定版使用同一个应用标识和配置，两者不能同时安装。切换前先备份配置，断开 VPN 并退出 Steer：
+
+```sh
+brew uninstall --cask steer
+brew install --cask steer-org/tap/steer@alpha
+```
+
+预览版不支持应用内更新，断开并退出后运行 `brew update && brew upgrade --cask steer-org/tap/steer@alpha`。正式版发布时，若它比当前预览版新，`steer@alpha` 也会更新到该正式版。退回稳定版时先卸载 `steer@alpha` 再安装 `steer`；如果预览版的系统扩展构建号更高，需先在应用内卸载系统组件。不保证旧版能读取预览版改过的配置。
+
 ## 首次发布的准备工作
 
 官方仓库的 `release` 环境仅允许 `v*` 标签，不设置人工审核人。用标签规则集限制创建、修改和删除 `v*` 标签，只有组织 Owner 可例外。普通分支推送和 PR 不进入签名环境。能管理该环境或修改发布工作流的人员必须有权使用 Apple 开发团队凭据。
 
-正式发布时，先等默认分支对应提交的 push CI 成功，再由任一 Owner 推送与包版本一致的 `vX.Y.Z` 标签。GitHub 托管的 `macos-latest` 完成签名、公证和票据校验后，工作流会等待本次启用的构建全部成功，再创建 GitHub Release，校验已发布 ZIP 并更新稳定版 Tap。预发布标签不更新 Tap。
+正式发布时，先等默认分支对应提交的 push CI 成功，再由任一 Owner 推送与包版本一致的 `vX.Y.Z` 标签。GitHub 托管的 `macos-latest` 完成签名、公证和票据校验后，工作流会等待本次启用的构建全部成功，再创建 GitHub Release，校验已发布 ZIP 并更新稳定版 Tap。`vX.Y.Z-alpha.N` 标签只更新 `steer@alpha`，其他预发布标签不更新 Tap。
 
 Environment Variables：`APPLE_TEAM_ID`、`APP_BUNDLE_ID`、`TUNNEL_BUNDLE_ID`（以主应用 ID 加点开头）、`APP_GROUP_ID` 和 `HOMEBREW_TAP_REPOSITORY`（例如 `owner/homebrew-tap`）必填。Release 来源自动使用当前 `github.repository`；本地打包用 `RELEASE_REPOSITORY=owner/repo`。可选 `GEODATA_URL`（HTTPS tar.zst）及 `NRO_URL`；默认值在 `go/internal/sources/defaults.json`。更换已有应用的签名身份或 App Group 会影响升级及用户数据访问，原发布方应沿用原值。
 
@@ -29,7 +40,7 @@ Environment Variables：`APPLE_TEAM_ID`、`APP_BUNDLE_ID`、`TUNNEL_BUNDLE_ID`�
 
 1. 使用开发团队 `APPLE_TEAM_ID` 的 Developer ID Application 证书及匹配私钥。为 `APP_BUNDLE_ID` 和 `TUNNEL_BUNDLE_ID` 分别创建 Developer ID 描述文件。两者都要允许 Network Extensions 的 `packet-tunnel-provider-systemextension` 和 App Groups 的 `APP_GROUP_ID`。主程序还需 System Extension 安装权限。开发用 Xcode 自动签名与正式签名分开。
 2. 使用 App Store Connect 团队 API 密钥提供公证权限。证书和密钥只通过 GitHub Actions Secrets 提供，切勿放进代码、聊天或构建产物。限制能推送版本标签的人员，保护 默认分支 和发布工作流。
-3. 初始化公开的 `owner/homebrew-tap` 仓库，至少有一个默认分支提交（例如 README）。为此仓库单独配置仅该仓库的 Contents 读写权限，允许更新默认分支。工作流只更新 `Casks/steer.rb`，首次发布时自动创建。无需在官方 cask 仓库提交。
+3. 初始化公开的 `owner/homebrew-tap` 仓库，至少有一个默认分支提交（例如 README）。为此仓库单独配置仅该仓库的 Contents 读写权限，允许更新默认分支。工作流只更新 `Casks/steer.rb` 和 `Casks/steer@alpha.rb`，首次发布时自动创建。无需在官方 cask 仓库提交。
 4. 在 `release` 中配置以下 Environment Secrets。二进制文件使用单行 Base64。
 
 | 名称 | 用途 |

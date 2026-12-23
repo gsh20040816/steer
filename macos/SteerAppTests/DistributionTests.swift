@@ -24,6 +24,14 @@ final class DistributionTests: XCTestCase {
         XCTAssertThrowsError(try SteerCask.version(Data("{\"tag_name\":\"v0.18.0\"}".utf8)))
     }
 
+    func testPrereleaseBuildsUseAlphaCask() {
+        XCTAssertEqual(SteerCask.prerelease("0.16.0-alpha.2"), "0.16.0-alpha.2")
+        XCTAssertNil(SteerCask.prerelease("0.16.0"))
+        XCTAssertNil(SteerCask.prerelease(""))
+        XCTAssertEqual(SteerCask.alphaCommand(tap: "Example/homebrew-tools"),
+                       "brew update && brew upgrade --cask example/tools/steer@alpha")
+    }
+
     func testSystemExtensionUpgrade() {
         XCTAssertTrue(TunnelActivation.allowsReplacement(current: "9", incoming: "12"))
         XCTAssertFalse(TunnelActivation.allowsReplacement(current: "120", incoming: "12"))

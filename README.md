@@ -73,7 +73,7 @@ steer subscription status
 
 GitHub Release 里有 `steer-linux-x86_64.tar.zst` 和 `steer-linux-aarch64.tar.zst`，包里带了一份 Geo 数据，但不包含 sing-box、geoview 或 DAT 数据库。本仓库不打 deb、rpm、Arch 等发行版的包；发行版维护者请从源码 tag 构建，并安装为 `/usr/bin/steer`。
 
-macOS 稳定版发布后，可用 `brew install --cask steer-org/tap/steer` 安装。在 Steer 菜单中点「检查更新…」即可下载、断开 VPN 并升级。[安装和更新说明](macos/DISTRIBUTION.md)
+macOS 稳定版发布后，可用 `brew install --cask steer-org/tap/steer` 安装。在 Steer 菜单中点「检查更新…」即可下载、断开 VPN 并升级。预览版见 `steer@alpha`。[安装和更新说明](macos/DISTRIBUTION.md)
 
 ## OpenWrt 软件源
 
