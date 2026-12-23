@@ -20,27 +20,30 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 	if err != nil {
 		t.Fatalf("base NetworkSettings() failed: %v", err)
 	}
-	if !slices.Contains(baseSettings.IPv4IncludedRoutes, NERouteIPv4{DestinationAddress: "0.0.0.0", SubnetMask: "0.0.0.0"}) {
-		t.Fatalf("expected IPv4 default route 0.0.0.0/0 in included routes, got %v", baseSettings.IPv4IncludedRoutes)
-	}
-	if !slices.Contains(baseSettings.IPv6IncludedRoutes, NERouteIPv6{DestinationAddress: "::", NetworkPrefixLength: 0}) {
-		t.Fatalf("expected IPv6 default route ::/0 in included routes, got %v", baseSettings.IPv6IncludedRoutes)
-	}
 	for _, split := range []NERouteIPv4{
 		{DestinationAddress: "0.0.0.0", SubnetMask: "128.0.0.0"},
 		{DestinationAddress: "128.0.0.0", SubnetMask: "128.0.0.0"},
 	} {
-		if slices.Contains(baseSettings.IPv4IncludedRoutes, split) {
-			t.Fatalf("NE IPv4 included routes must use default 0.0.0.0/0 instead of split route %v", split)
+		if !slices.Contains(baseSettings.IPv4IncludedRoutes, split) {
+			t.Fatalf("expected IPv4 split route %v in NE included routes (keeping PrimaryRank=Never), got %v", split, baseSettings.IPv4IncludedRoutes)
 		}
 	}
 	for _, split := range []NERouteIPv6{
 		{DestinationAddress: "::", NetworkPrefixLength: 1},
 		{DestinationAddress: "8000::", NetworkPrefixLength: 1},
 	} {
-		if slices.Contains(baseSettings.IPv6IncludedRoutes, split) {
-			t.Fatalf("NE IPv6 included routes must use default ::/0 instead of split route %v", split)
+		if !slices.Contains(baseSettings.IPv6IncludedRoutes, split) {
+			t.Fatalf("expected IPv6 split route %v in NE included routes (keeping PrimaryRank=Never), got %v", split, baseSettings.IPv6IncludedRoutes)
 		}
+	}
+	if slices.Contains(baseSettings.IPv4IncludedRoutes, NERouteIPv4{DestinationAddress: "0.0.0.0", SubnetMask: "0.0.0.0"}) {
+		t.Fatalf("NE IPv4 included routes must not use 0.0.0.0/0 (triggers PrimaryRank=First / enforceRoutes NECP denials)")
+	}
+	if slices.Contains(baseSettings.IPv6IncludedRoutes, NERouteIPv6{DestinationAddress: "::", NetworkPrefixLength: 0}) {
+		t.Fatalf("NE IPv6 included routes must not use ::/0 (triggers PrimaryRank=First / enforceRoutes NECP denials)")
+	}
+	if slices.Contains(baseSettings.DNSServers, baseSettings.TunnelRemoteAddress) {
+		t.Fatalf("TunnelRemoteAddress %s must not collide with DNSServers %v", baseSettings.TunnelRemoteAddress, baseSettings.DNSServers)
 	}
 	for _, expected := range []NERouteIPv4{
 		{DestinationAddress: "10.0.0.0", SubnetMask: "255.0.0.0"},

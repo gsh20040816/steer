@@ -16,10 +16,16 @@ import (
 // headroom (4096 - 32 = 4064); larger MTUs degrade throughput under NE.
 const NETunMTU = 4064
 
-// neDefaultRouteAddress uses true default routes (0.0.0.0/0 and ::/0) so macOS
-// Network Extension promotes the tunnel as the system default route in NECP
-// instead of leaving the physical interface as the unscoped default route.
-var neDefaultRouteAddress = []string{"0.0.0.0/0", "::/0"}
+// neDefaultRouteAddress splits the global address space into /1 halves instead
+// of 0.0.0.0/0 and ::/0 so macOS Network Extension keeps PrimaryRank = Never
+// (avoiding PrimaryRank = First primary-interface flapping, ServerAddress
+// host-route exclusion, and enforceRoutes NECP path denials).
+var neDefaultRouteAddress = []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"}
+
+// neTunnelRemoteAddress is a non-routable documentation placeholder (RFC 5737
+// TEST-NET-1) that never collides with the TUN's local address (198.18.0.1) or
+// DNS server (198.18.0.2).
+const neTunnelRemoteAddress = "192.0.2.1"
 
 // neRouteExcludeIPv4 omits 0.0.0.0/8: installing 0.0.0.0/8 in NEIPv4Settings
 // excludedRoutes causes macOS NECP to divert wildcard-bound sockets
@@ -185,7 +191,7 @@ func (plan Plan) computeExcludedPrefixes() ([]string, error) {
 func (plan Plan) NetworkSettings() (NENetworkSettings, error) {
 	settings := NENetworkSettings{
 		CapturePrivateRules: len(plan.PrivateRuleRoutes) > 0,
-		TunnelRemoteAddress: SystemDNSServers[0],
+		TunnelRemoteAddress: neTunnelRemoteAddress,
 		MTU:                 NETunMTU,
 		IPv4Addresses:       []string{},
 		IPv4SubnetMasks:     []string{},
