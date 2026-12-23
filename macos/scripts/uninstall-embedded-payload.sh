@@ -24,7 +24,11 @@ case "$#" in
 esac
 
 script_dir="$(CDPATH= cd -- "$(/usr/bin/dirname -- "$0")" && /bin/pwd)"
-resources_dir="$(CDPATH= cd -- "$script_dir/.." && /bin/pwd)"
+if [ "$(/usr/bin/basename -- "$script_dir")" = "payload" ]; then
+	resources_dir="$(CDPATH= cd -- "$script_dir/.." && /bin/pwd)"
+else
+	resources_dir="$script_dir"
+fi
 app_bundle="$(CDPATH= cd -- "$resources_dir/../.." && /bin/pwd)"
 /usr/bin/codesign --verify --deep --strict "$app_bundle"
 

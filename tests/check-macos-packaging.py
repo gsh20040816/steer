@@ -68,4 +68,24 @@ for name, script, runtime_variable in (
         if result.returncode == 0:
             fail(f"{name} installer ignored a plist metadata read failure")
 
+UNINSTALLER = (ROOT / "macos/scripts/uninstall-embedded-payload.sh").read_text(encoding="utf-8")
+bundle_resolution = re.search(r'^script_dir=.*?^app_bundle=[^\n]+$', UNINSTALLER, re.M | re.S)
+if bundle_resolution is None:
+    fail("uninstaller must resolve app_bundle from script location")
+with tempfile.TemporaryDirectory(prefix="steer uninstall bundle test ") as directory:
+    app = Path(directory).resolve() / "Steer.app"
+    for relative_script in (
+        "Contents/Resources/uninstall-embedded-payload.sh",
+        "Contents/Resources/payload/uninstall-embedded-payload.sh",
+    ):
+        script_path = app / relative_script
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text("#!/bin/sh\n", encoding="utf-8")
+        resolved = subprocess.check_output(
+            ["/bin/sh", "-eu", "-c", bundle_resolution.group() + '\nprintf "%s" "$app_bundle"', str(script_path)],
+            text=True,
+        )
+        if Path(resolved).resolve() != app:
+            fail(f"uninstaller resolved {relative_script} to {resolved!r}, expected {str(app)!r}")
+
 print("macOS installer quarantine checks passed")

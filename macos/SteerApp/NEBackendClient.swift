@@ -255,7 +255,12 @@ struct NEBackendClient: BackendClient {
             try await manager.removeFromPreferences()
             Self.tunnelManagerCache.update(nil)
         }
-        try await TunnelActivation.deactivate()
+        var deactivateError: Error?
+        do {
+            try await TunnelActivation.deactivate()
+        } catch {
+            deactivateError = error
+        }
         if await hasLegacyLaunchDaemonArtifacts() {
             try await Self.cleanupLegacyLaunchDaemons(removeUserData: removeUserData)
         }
@@ -269,6 +274,9 @@ struct NEBackendClient: BackendClient {
             ] {
                 try? fm.removeItem(atPath: path)
             }
+        }
+        if let deactivateError {
+            throw deactivateError
         }
     }
 
