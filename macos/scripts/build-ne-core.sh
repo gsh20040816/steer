@@ -21,7 +21,7 @@ macos_dir="$(CDPATH= cd -- "$script_dir/.." && pwd)"
 repo_root="$(CDPATH= cd -- "$macos_dir/.." && pwd)"
 out_dir="${STEER_NE_CORE_OUT:-$macos_dir/Build/SteerNECore}"
 sing_box_version="${SING_BOX_VERSION:-$(awk '$1 == "github.com/sagernet/sing-box" {sub(/^v/, "", $2); print $2; exit}' "$repo_root/go/go.mod")}"
-steer_version="${STEER_VERSION:-${MARKETING_VERSION:-0.16.0-alpha.3}}"
+steer_version="${STEER_VERSION:-${MARKETING_VERSION:-0.16.0-alpha.4}}"
 target_arch=arm64
 
 if [ -d "/Applications/Xcode.app/Contents/Developer" ] && [ -z "${DEVELOPER_DIR:-}" ]; then
