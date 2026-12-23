@@ -145,11 +145,40 @@ jobs:
           docker exec steer-linux-system python3 /workspace/tests/integration/check-netlink-guard.py \
             /artifacts/steer-openwrt /artifacts/sing-box
 
+  macos-runner:
+    name: Select macOS runner
+    runs-on: ubuntu-latest
+    outputs:
+      label: ${{ steps.select.outputs.label }}
+    steps:
+      # Prefer the self-hosted Mac while it is online, otherwise queue for a
+      # GitHub-hosted one. Fork pull requests get no secret and stay hosted.
+      # Any lookup failure leaves the label empty, which also means hosted.
+      - name: Look for an online self-hosted Mac
+        id: select
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.MACOS_RUNNER_STATUS_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "MACOS_RUNNER_STATUS_TOKEN is not set; using macos-latest."
+            exit 0
+          fi
+          online="$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+            --jq '[.runners[] | select(.status == "online" and any(.labels[]; .name == "steer-mac"))] | length')"
+          if [ "$online" -gt 0 ]; then
+            echo "label=steer-mac" >> "$GITHUB_OUTPUT"
+            echo "Using the self-hosted Mac."
+          else
+            echo "No self-hosted Mac is online; using macos-latest."
+          fi
+
   macos:
     name: Test macOS (arm64)
-    # Set the MACOS_RUNNER repository variable to a self-hosted runner label when
-    # GitHub-hosted macOS capacity is short. Pull requests always stay hosted.
-    runs-on: ${{ github.event_name != 'pull_request' && vars.MACOS_RUNNER || 'macos-latest' }}
+    needs: macos-runner
+    runs-on: ${{ needs.macos-runner.outputs.label || 'macos-latest' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
