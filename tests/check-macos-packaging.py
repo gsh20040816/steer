@@ -88,4 +88,22 @@ with tempfile.TemporaryDirectory(prefix="steer uninstall bundle test ") as direc
         if Path(resolved).resolve() != app:
             fail(f"uninstaller resolved {relative_script} to {resolved!r}, expected {str(app)!r}")
 
+PROVIDER = (ROOT / "macos/SteerTunnel/PacketTunnelProvider.swift").read_text(encoding="utf-8")
+for op in (
+    "delay-test",
+    "wireguard-probe",
+    "domain-live",
+    "smart-switch-probe",
+    "smart-switch-trigger",
+    "status",
+    "logs",
+    "loaded-configuration",
+    "telemetry",
+    "close-connection",
+    "select-proxy",
+    "reload",
+):
+    if f'"{op}"' not in PROVIDER:
+        fail(f"PacketTunnelProvider.swift handleAppMessage missing allowed operation {op!r}")
+
 print("macOS installer quarantine checks passed")

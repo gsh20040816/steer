@@ -101,7 +101,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 incoming.candidateDir = nil
                 incoming.downloadPath = nil
                 let request = incoming
-                if ["delay-test", "wireguard-probe", "domain-live"].contains(request.operation) {
+                if ["delay-test", "wireguard-probe", "domain-live", "smart-switch-probe", "smart-switch-trigger"].contains(request.operation) {
                     // The tunnel manager snapshots live state under its mutex. Keep
                     // network I/O off the queue that handles switching and status.
                     DispatchQueue.global(qos: .utility).async {
