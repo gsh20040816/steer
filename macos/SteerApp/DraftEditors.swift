@@ -92,6 +92,7 @@ struct DraftItemEditor: View {
     @State private var fileMode: Bool
     @State private var sourceFile: URL?
     @State private var errorMessage = ""
+    @State private var editingSmartSwitch: SelectorAutoEditorTarget?
 
     private var isManagedSelector: Bool {
         target.key == "routes" && RouteSelector.isManaged(target.object)
@@ -134,19 +135,34 @@ struct DraftItemEditor: View {
                     if isManagedSelector {
                         Section("托管出口组") {
                             if let selector = model.routeSelector(in: object) {
-                                ForEach(Array(selector.members.enumerated()), id: \.offset) { index, member in
+                                let concrete = selector.members.filter { !$0.isVirtual }
+                                ForEach(Array(concrete.enumerated()), id: \.offset) { index, member in
                                     LabeledContent(index == 0 ? "默认出口" : "可选出口", value: member.label)
                                 }
                             }
                             Label("成员由订阅维护。可在「分流与出口」预选或切换出口。", systemImage: "lock.fill")
                                 .foregroundStyle(.secondary)
+                            let routeID = draftString(object, "id")
+                            if !routeID.isEmpty {
+                                let auto = model.selectorAuto(for: routeID, udp: false)
+                                Button {
+                                    editingSmartSwitch = SelectorAutoEditorTarget(
+                                        id: routeID,
+                                        udp: false,
+                                        title: draftString(object, "name").isEmpty ? routeID : draftString(object, "name")
+                                    )
+                                } label: {
+                                    Label(auto != nil ? "编辑智能切换规则…" : "配置智能切换…", systemImage: "wand.and.stars")
+                                }
+                            }
                         }
                     } else {
                         RouteDraftForm(
                             model: model,
                             object: $object,
                             editingIndex: target.index,
-                            originalKind: target.object["kind"]?.stringValue ?? ""
+                            originalKind: target.object["kind"]?.stringValue ?? "",
+                            onEditSmartSwitch: target.index != nil ? { editingSmartSwitch = $0 } : nil
                         )
                     }
                 case "dns_profiles":
@@ -200,6 +216,9 @@ struct DraftItemEditor: View {
             .padding(16)
         }
         .frame(minWidth: isManagedSelector ? 480 : 760, minHeight: isManagedSelector ? 320 : 680)
+        .sheet(item: $editingSmartSwitch) { target in
+            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
+        }
     }
 
     private func save(sync: Bool = false, persist: Bool = false) {
@@ -681,6 +700,7 @@ private struct RouteDraftForm: View {
     @Binding var object: [String: JSONValue]
     let editingIndex: Int?
     let originalKind: String
+    var onEditSmartSwitch: ((SelectorAutoEditorTarget) -> Void)? = nil
 
     private var kind: String { draftString(object, "kind") }
     private var isSystemRoute: Bool { ["direct", "block"].contains(originalKind) }
@@ -861,6 +881,34 @@ private struct RouteDraftForm: View {
                 Text("非空时先连接前置路由，再连接当前节点。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        if let onEditSmartSwitch, !routeID.isEmpty, (kind == "selector" || kind == "single") {
+            let primaryMembers = model.selectorMemberChoices(for: routeID, udp: false)
+            let udpMembers = kind == "single" ? model.selectorMemberChoices(for: routeID, udp: true) : []
+            if primaryMembers.count >= 2 || udpMembers.count >= 2 {
+                let routeTitle = draftString(object, "name").isEmpty ? routeID : draftString(object, "name")
+                Section("智能切换") {
+                    if primaryMembers.count >= 2 {
+                        let auto = model.selectorAuto(for: routeID, udp: false)
+                        Button {
+                            onEditSmartSwitch(SelectorAutoEditorTarget(id: routeID, udp: false, title: routeTitle))
+                        } label: {
+                            Label(auto != nil ? "编辑智能切换规则 / 脚本…" : "配置智能切换规则 / 脚本…", systemImage: "wand.and.stars")
+                        }
+                    }
+                    if udpMembers.count >= 2 {
+                        let udpAuto = model.selectorAuto(for: routeID, udp: true)
+                        Button {
+                            onEditSmartSwitch(SelectorAutoEditorTarget(id: routeID, udp: true, title: "\(routeTitle) · UDP"))
+                        } label: {
+                            Label(udpAuto != nil ? "编辑 UDP 智能切换…" : "配置 UDP 智能切换…", systemImage: "wand.and.stars")
+                        }
+                    }
+                    Text("按当前物理网卡探针或内嵌 Starlark 脚本热切换，仅保存在本机。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -1812,6 +1860,7 @@ func localizedFieldOptionLabel(_ key: String, fallback: String? = nil) -> String
     let labels: [String: String] = [
         // Node fields
         "enabled": "启用",
+        "selector_autos": "出口组智能切换",
         "name": "名称",
         "server": "服务器",
         "server_port": "服务器端口",

@@ -397,6 +397,7 @@ struct IntentDiffChange: Codable, Sendable, Equatable, Identifiable {
             case "probe_urls": return "测试网址"
             case "dns_cache": return "DNS 缓存"
             case "dns_groups": return "DNS 解析组与查询出口"
+            case "selector_autos": return "出口组智能切换"
             case "default_interface": return "默认出口网卡"
             case "infra_domains": return "基础设施域名"
             case "bypass": return "内核旁路"
@@ -2830,8 +2831,10 @@ final class AppModel: ObservableObject {
     private enum RouteCompilerTag {
         case primary(routeID: String)
         case auto(routeID: String)
+        case smart(routeID: String)
         case udp(routeID: String)
         case udpAuto(routeID: String)
+        case udpSmart(routeID: String)
         case member(routeID: String, nodeID: String, isUDP: Bool)
     }
 
@@ -2839,7 +2842,9 @@ final class AppModel: ObservableObject {
         let sortedKnownIDs = knownRouteIDs.sorted { $0.count > $1.count }
         for routeID in sortedKnownIDs {
             if rest == routeID { return .primary(routeID: routeID) }
+            if rest == "\(routeID)-udp-smart" { return .udpSmart(routeID: routeID) }
             if rest == "\(routeID)-udp-auto" { return .udpAuto(routeID: routeID) }
+            if rest == "\(routeID)-smart" { return .smart(routeID: routeID) }
             if rest == "\(routeID)-auto" { return .auto(routeID: routeID) }
             if rest == "\(routeID)-udp" { return .udp(routeID: routeID) }
             if rest.hasPrefix("\(routeID)-udp-node-") {
@@ -2851,8 +2856,14 @@ final class AppModel: ObservableObject {
                 return .member(routeID: routeID, nodeID: nodeID, isUDP: false)
             }
         }
+        if rest.hasSuffix("-udp-smart") {
+            return .udpSmart(routeID: String(rest.dropLast("-udp-smart".count)))
+        }
         if rest.hasSuffix("-udp-auto") {
             return .udpAuto(routeID: String(rest.dropLast("-udp-auto".count)))
+        }
+        if rest.hasSuffix("-smart") {
+            return .smart(routeID: String(rest.dropLast("-smart".count)))
         }
         if rest.hasSuffix("-auto") {
             return .auto(routeID: String(rest.dropLast("-auto".count)))
@@ -2911,6 +2922,8 @@ final class AppModel: ObservableObject {
         switch parseRouteCompilerTag(rest, knownRouteIDs: knownRouteIDs) {
         case .auto, .udpAuto:
             return "自动选优"
+        case .smart, .udpSmart:
+            return "智能切换"
         case let .member(_, nodeID, _):
             return lookupNodeNameInDraftOrSubscription(id: nodeID, root: root) ?? "未命名节点"
         case .primary, .udp:
@@ -2969,6 +2982,10 @@ final class AppModel: ObservableObject {
                 return "自动选优"
             case .udpAuto:
                 return "自动选优 (UDP)"
+            case .smart:
+                return "智能切换"
+            case .udpSmart:
+                return "智能切换 (UDP)"
             case let .member(routeID, nodeID, isUDP):
                 let rName = lookupRouteName(id: routeID)
                 let nName = lookupNodeName(id: nodeID) ?? "未命名节点"
@@ -4206,7 +4223,7 @@ final class AppModel: ObservableObject {
         subscriptionRuntime.first { $0.id == id }
     }
 
-    func routeSelector(in object: [String: JSONValue]) -> RouteSelector? {
+    func routeSelector(in object: [String: JSONValue], includeSmartSwitch: Bool = false) -> RouteSelector? {
         guard object["kind"]?.stringValue == "selector",
               let id = object["id"]?.stringValue, !id.isEmpty else { return nil }
         let routes = parseDraft()?.objectValue?["routes"]?.arrayValue ?? []
@@ -4237,12 +4254,21 @@ final class AppModel: ObservableObject {
             return .init(tag: tag, label: label, enabled: enabled && RouteNodePool.udpNodeIDs(in: route).isEmpty)
         }
         let byName = Dictionary(grouping: members, by: \.label)
-        let distinct = members.map { member -> RouteSelector.Member in
+        var distinct = members.map { member -> RouteSelector.Member in
             guard (byName[member.label]?.count ?? 0) > 1 else { return member }
             let id = member.tag.dropFirst("steer-route-".count)
             return .init(tag: member.tag, label: "\(member.label) · \(id)", enabled: member.enabled)
         }
-        return RouteSelector(group: "steer-route-\(id)", members: distinct)
+        let auto = selectorAuto(for: id, udp: false)
+        if includeSmartSwitch, auto != nil {
+            distinct.append(.init(tag: "steer-route-\(id)-smart", label: "智能切换", enabled: true, isVirtual: true))
+        }
+        return RouteSelector(
+            group: "steer-route-\(id)",
+            members: distinct,
+            hasSmartSwitch: auto != nil,
+            smartDefault: auto?.defaultAuto == true
+        )
     }
 
     var ruleOutlets: [RuleOutlet] {
@@ -4278,25 +4304,31 @@ final class AppModel: ObservableObject {
             let sameName = routes.filter { $0.title == route.title }
             let ordinal = (sameName.firstIndex(of: route) ?? 0) + 1
             let title = sameName.count > 1 ? "\(route.title) (\(ordinal))" : route.title
-            func add(_ selector: RouteSelector, suffix: String = "", auto: Bool = false) {
-                let initial = auto ? selector.members.last : selector.members.first
+            func add(_ selector: RouteSelector, suffix: String = "", defaultTag: String? = nil) {
+                let initial = defaultTag.flatMap { tag in selector.members.first { $0.tag == tag } } ?? selector.members.first
                 controls.append(RuleOutlet(
                     title: title + suffix, rules: active.map(\.title), selector: selector,
                     defaultTag: initial?.tag, defaultLabel: initial?.label ?? "未配置", enabled: route.enabled && !active.isEmpty
                 ))
             }
-            if let selector = routeSelector(in: object) {
-                add(selector)
+            if let selector = routeSelector(in: object, includeSmartSwitch: true) {
+                let defaultTag = selectorAuto(for: id, udp: false)?.defaultAuto == true ? "steer-route-\(id)-smart" : nil
+                add(selector, defaultTag: defaultTag)
             } else if route.kind == "single" {
                 let group = "steer-route-\(id)"
-                let auto = object["selection"]?.stringValue == "auto"
+                let urltestDefault = object["selection"]?.stringValue == "auto"
                 let primary = RouteNodePool.primaryNodeIDs(in: object)
                 let udp = RouteNodePool.udpNodeIDs(in: object)
                 if primary.count > 1 {
-                    add(.nodePool(group: group, ids: primary, nodes: nodes), auto: auto)
+                    let smart = selectorAuto(for: id, udp: false)
+                    let defaultTag = smart?.defaultAuto == true ? "\(group)-smart" : (urltestDefault ? "\(group)-auto" : nil)
+                    add(.nodePool(group: group, ids: primary, nodes: nodes, hasSmartSwitch: smart != nil), defaultTag: defaultTag)
                 }
                 if udp.count > 1 {
-                    add(.nodePool(group: "\(group)-udp", ids: udp, nodes: nodes), suffix: " · UDP", auto: auto)
+                    let udpGroup = "\(group)-udp"
+                    let smart = selectorAuto(for: id, udp: true)
+                    let defaultTag = smart?.defaultAuto == true ? "\(udpGroup)-smart" : (urltestDefault ? "\(udpGroup)-auto" : nil)
+                    add(.nodePool(group: udpGroup, ids: udp, nodes: nodes, hasSmartSwitch: smart != nil), suffix: " · UDP", defaultTag: defaultTag)
                 }
             }
         }
@@ -4740,6 +4772,8 @@ final class AppModel: ObservableObject {
         }
         if let prunedSubscriptionID {
             prunePolicyObjectsFromDraft(subscriptionID: prunedSubscriptionID)
+        } else if key == "routes" || key == "nodes" {
+            pruneSelectorAutosInDraft()
         }
         return replaced
     }
@@ -4758,6 +4792,9 @@ final class AppModel: ObservableObject {
             }
             object["enabled"] = .bool(enabled)
             values[index] = .object(object)
+        }
+        if key == "routes" || key == "nodes" {
+            pruneSelectorAutosInDraft()
         }
     }
 
@@ -4901,6 +4938,8 @@ final class AppModel: ObservableObject {
         }
         if let removedSubscriptionID, !removedSubscriptionID.isEmpty {
             prunePolicyObjectsFromDraft(subscriptionID: removedSubscriptionID)
+        } else if key == "routes" || key == "nodes" {
+            pruneSelectorAutosInDraft()
         }
     }
 
@@ -5015,9 +5054,116 @@ final class AppModel: ObservableObject {
             root["rules"] = .array(updatedRules)
         }
 
+        if pruneSelectorAutos(in: &root) {
+            changed = true
+        }
+
         if changed {
             writeDraft(.object(root), context: "subscriptions")
         }
+    }
+
+    private func pruneSelectorAutosInDraft() {
+        guard var root = parseDraft()?.objectValue else { return }
+        if pruneSelectorAutos(in: &root) {
+            writeDraft(.object(root), context: "routes")
+        }
+    }
+
+    private func pruneSelectorAutos(in root: inout [String: JSONValue]) -> Bool {
+        guard var main = root["main"]?.objectValue,
+              let rawAutos = main["selector_autos"]?.arrayValue, !rawAutos.isEmpty else {
+            return false
+        }
+        let routesByID = Dictionary(
+            (root["routes"]?.arrayValue ?? []).compactMap { value -> (String, [String: JSONValue])? in
+                guard let obj = value.objectValue, let id = obj["id"]?.stringValue, !id.isEmpty else { return nil }
+                return (id, obj)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var nodeEnabledByID: [String: Bool] = [:]
+        for item in nodeItems {
+            nodeEnabledByID[item.identifier] = item.enabled
+        }
+        for value in root["nodes"]?.arrayValue ?? [] {
+            guard let obj = value.objectValue, let id = obj["id"]?.stringValue, !id.isEmpty else { continue }
+            nodeEnabledByID[id] = obj["enabled"]?.boolValue ?? true
+        }
+        var changed = false
+        var seen = Set<String>()
+        var kept: [JSONValue] = []
+        for entry in rawAutos {
+            guard var draft = SelectorAutoDraft(entry),
+                  seen.insert(draft.statusKey).inserted,
+                  let route = routesByID[draft.route],
+                  (route["enabled"]?.boolValue ?? true) else {
+                changed = true
+                continue
+            }
+            let kind = route["kind"]?.stringValue ?? ""
+            var validTargets: [String] = []
+            switch kind {
+            case "selector":
+                guard !draft.udp else {
+                    changed = true
+                    continue
+                }
+                validTargets = (route["members"]?.arrayValue ?? []).compactMap(\.stringValue).filter { memberID in
+                    guard let child = routesByID[memberID] else { return false }
+                    return child["enabled"]?.boolValue ?? true
+                }
+                guard validTargets.count >= 2 else {
+                    changed = true
+                    continue
+                }
+            case "single":
+                let pool = draft.udp ? RouteNodePool.udpNodeIDs(in: route) : RouteNodePool.primaryNodeIDs(in: route)
+                validTargets = pool.filter { nodeID in
+                    if let enabled = nodeEnabledByID[nodeID] { return enabled }
+                    return true
+                }
+                guard validTargets.count >= 2 else {
+                    changed = true
+                    continue
+                }
+                validTargets.append(SelectorAutoDraft.urltestTarget)
+            default:
+                changed = true
+                continue
+            }
+            let targetSet = Set(validTargets)
+            if draft.mode == "rules" {
+                let validRules = draft.rules.filter { targetSet.contains($0.target) }
+                if validRules.count != draft.rules.count {
+                    changed = true
+                }
+                guard !validRules.isEmpty else {
+                    changed = true
+                    continue
+                }
+                draft.rules = validRules
+            }
+            if !targetSet.contains(draft.fallback) {
+                let chosen: String
+                if kind == "single" {
+                    chosen = SelectorAutoDraft.urltestTarget
+                } else {
+                    chosen = (draft.mode == "rules" ? validTargets.first { $0 != draft.rules.first?.target } : nil) ?? validTargets[0]
+                }
+                draft.fallback = chosen
+                changed = true
+            }
+            kept.append(draft.json)
+        }
+        guard changed else { return false }
+        if kept.isEmpty {
+            main.removeValue(forKey: "selector_autos")
+        } else {
+            main["selector_autos"] = .array(kept)
+        }
+        root["main"] = .object(main)
+        return true
     }
 
     func deletionBlockReason(for key: String, at index: Int) -> String? {
@@ -5554,37 +5700,46 @@ struct RouteSelector {
         let tag: String
         let label: String
         let enabled: Bool
+        var isVirtual: Bool = false
     }
 
     let group: String
     let members: [Member]
+    var hasSmartSwitch: Bool = false
+    var smartDefault: Bool = false
 
     // Keep compiler order. Reordering the menu for the default breaks live matching.
-    static func nodePool(group: String, ids: [String], nodes: [String: DraftItem]) -> RouteSelector {
+    static func nodePool(group: String, ids: [String], nodes: [String: DraftItem], hasSmartSwitch: Bool = false) -> RouteSelector {
         let byName = Dictionary(grouping: ids, by: { nodes[$0]?.title ?? $0 })
         var members = ids.map { id -> Member in
             let node = nodes[id]
             let name = node?.title ?? id
-            let duplicate = (byName[name]?.count ?? 0) > 1 || name == "自动选优"
+            let duplicate = (byName[name]?.count ?? 0) > 1 || name == "自动选优" || name == "智能切换"
             let label = duplicate ? "\(name) · \(id)" : name
             return .init(tag: "\(group)-node-\(id)", label: label, enabled: node?.enabled == true)
         }
-        members.append(.init(tag: "\(group)-auto", label: "自动选优", enabled: true))
-        return RouteSelector(group: group, members: members)
+        members.append(.init(tag: "\(group)-auto", label: "自动选优", enabled: true, isVirtual: true))
+        if hasSmartSwitch {
+            members.append(.init(tag: "\(group)-smart", label: "智能切换", enabled: true, isVirtual: true))
+        }
+        return RouteSelector(group: group, members: members, hasSmartSwitch: hasSmartSwitch)
     }
 
     var memberProblem: String? {
-        guard members.count >= 2 else { return "请至少添加两个出口" }
-        guard Set(members.map(\.tag)).count == members.count else { return "出口不能重复" }
-        guard members.allSatisfy(\.enabled) else { return "请选择已启用且没有独立 UDP 节点的直连、WireGuard 或代理路由" }
+        let concrete = members.filter { !$0.isVirtual }
+        guard concrete.count >= 2 else { return "请至少添加两个出口" }
+        guard Set(concrete.map(\.tag)).count == concrete.count else { return "出口不能重复" }
+        guard concrete.allSatisfy(\.enabled) else { return "请选择已启用且没有独立 UDP 节点的直连、WireGuard 或代理路由" }
         return nil
     }
 
     var summary: String {
-        guard !members.isEmpty else { return "未配置出口" }
-        return members.enumerated().map { index, member in
-            member.label + (index == 0 ? "（默认）" : "") + (member.enabled ? "" : "（不可用）")
+        let concrete = members.filter { !$0.isVirtual }
+        guard !concrete.isEmpty else { return "未配置出口" }
+        let base = concrete.enumerated().map { index, member in
+            member.label + (index == 0 && !smartDefault ? "（默认）" : "") + (member.enabled ? "" : "（不可用）")
         }.joined(separator: " / ")
+        return hasSmartSwitch ? base + " · 智能切换" : base
     }
 }
 

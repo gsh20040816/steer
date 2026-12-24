@@ -242,7 +242,7 @@ struct ConfigurationOrigin {
             if section == "节点" { return text.hasSuffix("-node-" + reference) }
             if section == "出口" {
                 return text.hasPrefix(reference + "-node-") || text.hasPrefix(reference + "-udp-node-") ||
-                    ["-udp", "-auto", "-udp-auto"].contains { text == reference + $0 }
+                    ["-udp", "-auto", "-udp-auto", "-smart", "-udp-smart"].contains { text == reference + $0 }
             }
         }
         if text.hasPrefix("steer-dns-") {

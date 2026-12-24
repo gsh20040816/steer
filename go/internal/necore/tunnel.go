@@ -19,6 +19,7 @@ import (
 	"github.com/steer-org/steer/go/internal/generation"
 	model "github.com/steer-org/steer/go/internal/intent"
 	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
+	"github.com/steer-org/steer/go/internal/smartswitch"
 	"github.com/steer-org/steer/go/internal/subscription"
 	"github.com/steer-org/steer/go/internal/telemetry"
 )
@@ -30,6 +31,7 @@ type TunnelManager struct {
 	paths           EnvironmentPaths
 	platform        *NEPlatformInterface
 	engine          *boxEngine
+	smartSwitch     *smartswitch.Controller
 	wgCancel        context.CancelFunc
 	wgStatus        []macosplatform.WireGuardPeerStatus
 	clashAddr       string
@@ -253,9 +255,14 @@ func (m *TunnelManager) Stop() OperationResponse {
 func (m *TunnelManager) UpdateDefaultInterface(name string, index int) {
 	m.mu.Lock()
 	plat := m.platform
+	ctrl := m.smartSwitch
 	m.mu.Unlock()
+	changed := false
 	if plat != nil {
-		plat.UpdateDefaultInterface(name, index)
+		changed = plat.UpdateDefaultInterface(name, index)
+	}
+	if ctrl != nil && changed && name != "" && index > 0 {
+		ctrl.Trigger("network-change", true)
 	}
 }
 
@@ -293,6 +300,10 @@ func (m *TunnelManager) HandleControl(req OperationRequest) OperationResponse {
 		return okPayload(map[string]string{"logs": strings.Join(lines, "\n")})
 	case "wireguard-probe":
 		return m.probeTunnel(req)
+	case "smart-switch-probe":
+		return m.probeSmartSwitchLive(req)
+	case "smart-switch-trigger":
+		return m.triggerSmartSwitch(req.RouteID)
 	case "telemetry", "close-connection", "select-proxy", "delay-test":
 		return m.handleTelemetry(req)
 	default:
@@ -345,6 +356,7 @@ func (m *TunnelManager) handleTelemetry(req OperationRequest) OperationResponse 
 		for i, c := range snap.Connections {
 			snap.Connections[i].ListenerPort = listeners[c.Type]
 		}
+		snap.SmartSwitches = m.smartSwitchSnapshot()
 		return OperationResponse{OK: true, Telemetry: &snap}
 	case "close-connection":
 		if err := telemetry.CloseConnection(ctx, clashAddr, req.ConnectionID); err != nil {
@@ -352,6 +364,12 @@ func (m *TunnelManager) handleTelemetry(req OperationRequest) OperationResponse 
 		}
 		return OperationResponse{OK: true}
 	case "select-proxy":
+		m.mu.Lock()
+		isInternalAuto := m.isInternalSmartSwitchGroupLocked(req.Group)
+		m.mu.Unlock()
+		if isInternalAuto {
+			return errResp("不能直接切换内部智能切换组，请操作外层出口组")
+		}
 		if err := telemetry.SelectProxy(ctx, clashAddr, req.Group, req.Target); err != nil {
 			return errResp(err.Error())
 		}
@@ -524,6 +542,7 @@ func (m *TunnelManager) swapBoxLocked(
 	prevValue := m.activeValue
 	prevRuntime := m.activeRuntime
 
+	m.stopSmartSwitchLocked()
 	if m.wgCancel != nil {
 		m.wgCancel()
 		m.wgCancel = nil
@@ -537,6 +556,7 @@ func (m *TunnelManager) swapBoxLocked(
 	if err != nil {
 		if m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime) {
 			m.startWireGuardMonitorIfNeededLocked(paths, prevValue, prevRaw, m.wgStatus)
+			m.startSmartSwitchIfNeededLocked(prevValue)
 			return err
 		}
 		m.clashAddr = ""
@@ -548,6 +568,7 @@ func (m *TunnelManager) swapBoxLocked(
 	if startErr != nil {
 		if m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime) {
 			m.startWireGuardMonitorIfNeededLocked(paths, prevValue, prevRaw, m.wgStatus)
+			m.startSmartSwitchIfNeededLocked(prevValue)
 			return startErr
 		}
 		m.clashAddr = ""
@@ -563,6 +584,7 @@ func (m *TunnelManager) swapBoxLocked(
 	m.wgStatus = wgPeers
 	m.lastError = ""
 	m.startWireGuardMonitorIfNeededLocked(paths, value, rawSingBox, wgPeers)
+	m.startSmartSwitchIfNeededLocked(value)
 	return nil
 }
 
@@ -609,6 +631,7 @@ func anySubscriptionUpdateDue(paths EnvironmentPaths) bool {
 }
 
 func (m *TunnelManager) stopLocked() {
+	m.stopSmartSwitchLocked()
 	if m.wgCancel != nil {
 		m.wgCancel()
 		m.wgCancel = nil
@@ -770,17 +793,22 @@ func (m *TunnelManager) refreshWireGuardOnce(ctx context.Context, paths Environm
 	prevValue := m.activeValue
 	prevRuntime := m.activeRuntime
 
+	m.stopSmartSwitchLocked()
 	m.engine.Close()
 	m.engine = nil
 
 	clashAddr, finalBytes, err := overrideClashAPIAddress(doc)
 	if err != nil {
-		_ = m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime)
+		if m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime) {
+			m.startSmartSwitchIfNeededLocked(prevValue)
+		}
 		return
 	}
 	engine, err := startSingBoxEngine(finalBytes, paths.StateDirectory, m.platform, m.logs)
 	if err != nil {
-		if !m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime) {
+		if m.restorePreviousEngineLocked(paths, prevValue, prevRaw, prevRuntime) {
+			m.startSmartSwitchIfNeededLocked(prevValue)
+		} else {
 			m.clashAddr = ""
 			m.lastError = err.Error()
 		}
@@ -791,6 +819,7 @@ func (m *TunnelManager) refreshWireGuardOnce(ctx context.Context, paths Environm
 	m.clashAddr = clashAddr
 	m.wgStatus = nextStatuses
 	m.lastError = ""
+	m.startSmartSwitchIfNeededLocked(prevValue)
 	if encodedCache, cErr := json.Marshal(cache); cErr == nil {
 		_ = atomicWriteFile(filepath.Join(paths.RunDirectory, "wireguard-endpoints.json"), encodedCache, 0o600)
 	}

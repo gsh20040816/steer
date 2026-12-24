@@ -10,6 +10,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
+	"github.com/steer-org/steer/go/internal/smartswitch"
 )
 
 func detectPrimaryPhysicalInterface() *control.Interface { return nil }
@@ -22,8 +23,9 @@ func NewNEPlatformInterface() *NEPlatformInterface {
 	return &NEPlatformInterface{}
 }
 
-func (NEPlatformInterface) UpdateDefaultInterface(_ string, _ int) {}
-func (NEPlatformInterface) UsePlatformInterface() bool             { return true }
+func (NEPlatformInterface) UpdateDefaultInterface(_ string, _ int) bool { return false }
+func (NEPlatformInterface) WANInfo() smartswitch.WANInfo                { return smartswitch.ReadInterfaceWANInfo("") }
+func (NEPlatformInterface) UsePlatformInterface() bool                  { return true }
 func (NEPlatformInterface) OpenInterface(_ *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
 	return nil, fmt.Errorf("NEPlatformInterface is only supported on darwin")
 }

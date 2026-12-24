@@ -221,6 +221,9 @@ func diffMain(a, b model.Main) []string {
 	if !jsonEqual(a.DNSGroups, b.DNSGroups) {
 		fields = append(fields, "dns_groups")
 	}
+	if !jsonEqual(a.SelectorAutos, b.SelectorAutos) {
+		fields = append(fields, "selector_autos")
+	}
 	if a.DNSCacheCapacity != b.DNSCacheCapacity || a.DNSCachePersist != b.DNSCachePersist || a.DNSOptimisticCache != b.DNSOptimisticCache {
 		fields = append(fields, "dns_cache")
 	}

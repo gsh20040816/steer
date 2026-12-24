@@ -29,6 +29,7 @@
 		669822123A89F935820CC3A9 /* NextExit.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEA61CA311ABD2BBAB11128 /* NextExit.swift */; };
 		E06D31211DDD058BACA043A3 /* NodeRegions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A669DA57EE1B108E3B3CC4D /* NodeRegions.swift */; };
 		30BDBB0D31A0B048599E938B /* RoutingFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C01EC16BBA86F34A96FA67 /* RoutingFlowView.swift */; };
+		1A2584BE18B97E2C028D54D8 /* SelectorAuto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E95C873A3F8DE24A58E2A31 /* SelectorAuto.swift */; };
 		AABD9E81F384ECEEC8408FCE /* SteerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214B60D9DD4D673E2555BBE8 /* SteerApp.swift */; };
 		6DFA2E7BA43A0871AE83F7B5 /* TelemetryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AAF29940B4455E7A921377C /* TelemetryViews.swift */; };
 		9AB908CB98364FDAEE75E5E7 /* TunnelActivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF82F444B5C979169699B4B1 /* TunnelActivation.swift */; };
@@ -87,6 +88,7 @@
 		EBEA61CA311ABD2BBAB11128 /* NextExit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextExit.swift; sourceTree = "<group>"; };
 		3A669DA57EE1B108E3B3CC4D /* NodeRegions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeRegions.swift; sourceTree = "<group>"; };
 		E1C01EC16BBA86F34A96FA67 /* RoutingFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutingFlowView.swift; sourceTree = "<group>"; };
+		2E95C873A3F8DE24A58E2A31 /* SelectorAuto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectorAuto.swift; sourceTree = "<group>"; };
 		214B60D9DD4D673E2555BBE8 /* SteerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteerApp.swift; sourceTree = "<group>"; };
 		0AAF29940B4455E7A921377C /* TelemetryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryViews.swift; sourceTree = "<group>"; };
 		DF82F444B5C979169699B4B1 /* TunnelActivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelActivation.swift; sourceTree = "<group>"; };
@@ -170,6 +172,7 @@
 				EBEA61CA311ABD2BBAB11128,
 				3A669DA57EE1B108E3B3CC4D,
 				E1C01EC16BBA86F34A96FA67,
+				2E95C873A3F8DE24A58E2A31,
 				214B60D9DD4D673E2555BBE8,
 				0AAF29940B4455E7A921377C,
 				DF82F444B5C979169699B4B1,
@@ -350,6 +353,7 @@
 				669822123A89F935820CC3A9,
 				E06D31211DDD058BACA043A3,
 				30BDBB0D31A0B048599E938B,
+				1A2584BE18B97E2C028D54D8,
 				AABD9E81F384ECEEC8408FCE,
 				6DFA2E7BA43A0871AE83F7B5,
 				9AB908CB98364FDAEE75E5E7,

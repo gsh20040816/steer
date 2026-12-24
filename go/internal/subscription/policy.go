@@ -216,6 +216,9 @@ func PruneOrphanPolicyObjects(config model.Intent) (model.Intent, bool) {
 		}
 	}
 	out.Rules = rules
+	if model.PruneSelectorAutos(&out) {
+		changed = true
+	}
 
 	return out, changed
 }
@@ -2027,6 +2030,7 @@ func applyPolicySubscription(
 	candidate.RuleSets = append(append([]model.RuleSet(nil), stripped.RuleSets...), syncedRuleSets...)
 	candidate.Routes = append(append([]model.Route(nil), stripped.Routes...), syncedRoutes...)
 	candidate.DNSProfiles = append(append([]model.DNSProfile(nil), stripped.DNSProfiles...), syncedDNSProfiles...)
+	model.PruneSelectorAutos(&candidate)
 
 	primaryPolicySubID := ""
 	for _, sub := range candidate.Subscriptions {

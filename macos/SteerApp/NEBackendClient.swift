@@ -1053,6 +1053,55 @@ struct NEBackendClient: BackendClient {
         throw BackendClientError.invalidResponse
     }
 
+    static func testSelectorAuto(config: JSONValue, members: [String]) async throws -> SmartSwitchProbeOutput {
+        let payload = JSONValue.object([
+            "config": config,
+            "members": .array(members.map(JSONValue.string)),
+        ])
+        let encoded = try JSONEncoder().encode(payload)
+        guard let document = String(data: encoded, encoding: .utf8) else {
+            throw BackendClientError.invalidResponse
+        }
+        var req = NEOperationRequest(operation: "smart-switch-probe", paths: .shared)
+        req.document = document
+        let data: Data
+        if let manager = try? await loadTunnelManager() {
+            switch manager.connection.status {
+            case .connected:
+                guard let session = manager.connection as? NETunnelProviderSession else {
+                    throw BackendClientError.processFailed("无法访问正在运行的系统隧道会话")
+                }
+                data = try await sendMessage(req, over: session, timeout: 14)
+            case .disconnected, .invalid:
+                data = try await SteerNECoreBridge.invokeAsync(req)
+            case .connecting, .reasserting, .disconnecting:
+                throw BackendClientError.processFailed("VPN 正在连接或切换中，请等待稳定后再测试探针")
+            @unknown default:
+                data = try await SteerNECoreBridge.invokeAsync(req)
+            }
+        } else {
+            data = try await SteerNECoreBridge.invokeAsync(req)
+        }
+        let response = try JSONDecoder().decode(CoreResponseEnvelope<SmartSwitchProbeOutput>.self, from: data)
+        guard response.ok, let result = response.payload else {
+            throw BackendClientError.processFailed(response.error ?? "智能切换探针测试失败")
+        }
+        return result
+    }
+
+    static func triggerSelectorAuto(routeID: String?) async throws {
+        let session = try await requireConnectedSession()
+        var req = NEOperationRequest(operation: "smart-switch-trigger", paths: .shared)
+        if let clean = routeID?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty {
+            req.routeID = clean
+        }
+        let data = try await sendMessage(req, over: session, timeout: 10)
+        let response = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: data)
+        guard response.ok else {
+            throw BackendClientError.processFailed(response.error ?? "触发智能切换探测失败")
+        }
+    }
+
     static func testTelemetryDelay(group: String?, target: String?) async throws -> [String: Int] {
         var req = NEOperationRequest(operation: "delay-test", paths: .shared)
         if let g = group?.trimmingCharacters(in: .whitespacesAndNewlines), !g.isEmpty {

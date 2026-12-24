@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	model "github.com/steer-org/steer/go/internal/intent"
+	_ "github.com/steer-org/steer/go/internal/smartswitch"
 	platformvalidation "github.com/steer-org/steer/go/internal/validation"
 )
 
@@ -20,6 +21,7 @@ func ValidateWithGeoDataDirectory(value model.Intent, seedDirectory string) mode
 	seedDirectory = normalizeGeoDataDirectory(seedDirectory)
 	validation := platformvalidation.Validate(value, platformvalidation.Options{
 		WireGuard:             true,
+		SmartSwitch:           true,
 		IPv6WildcardDualStack: true,
 		GeoDataDirectory:      seedDirectory,
 	})

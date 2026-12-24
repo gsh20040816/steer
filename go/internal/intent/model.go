@@ -19,20 +19,21 @@ type Intent struct {
 }
 
 type Main struct {
-	DNSGroups          []DNSGroup `json:"dns_groups,omitempty"`
-	ID                 string     `json:"id"`
-	SchemaVersion      int        `json:"schema_version"`
-	Enabled            bool       `json:"enabled"`
-	LogLevel           string     `json:"log_level"`
-	ProbeDirectURL     string     `json:"probe_direct"`
-	ProbeProxyURL      string     `json:"probe_proxy"`
-	SpeedtestProxyURL  string     `json:"speedtest_proxy"`
-	DNSCacheCapacity   int        `json:"dns_cache_capacity,omitempty"`
-	DNSCachePersist    bool       `json:"dns_cache_persist,omitempty"`
-	DNSOptimisticCache bool       `json:"dns_optimistic_cache,omitempty"`
-	DefaultInterface   string     `json:"default_interface,omitempty"`
-	InfraDomains       []string   `json:"infra_domains,omitempty"`
-	Bypass             Bypass     `json:"bypass,omitempty"`
+	DNSGroups          []DNSGroup     `json:"dns_groups,omitempty"`
+	SelectorAutos      []SelectorAuto `json:"selector_autos,omitempty"`
+	ID                 string         `json:"id"`
+	SchemaVersion      int            `json:"schema_version"`
+	Enabled            bool           `json:"enabled"`
+	LogLevel           string         `json:"log_level"`
+	ProbeDirectURL     string         `json:"probe_direct"`
+	ProbeProxyURL      string         `json:"probe_proxy"`
+	SpeedtestProxyURL  string         `json:"speedtest_proxy"`
+	DNSCacheCapacity   int            `json:"dns_cache_capacity,omitempty"`
+	DNSCachePersist    bool           `json:"dns_cache_persist,omitempty"`
+	DNSOptimisticCache bool           `json:"dns_optimistic_cache,omitempty"`
+	DefaultInterface   string         `json:"default_interface,omitempty"`
+	InfraDomains       []string       `json:"infra_domains,omitempty"`
+	Bypass             Bypass         `json:"bypass,omitempty"`
 }
 
 // Bypass configures kernel-level L3/interface static bypass primitives

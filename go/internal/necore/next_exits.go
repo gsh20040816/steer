@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/steer-org/steer/go/internal/compiler"
-	model "github.com/steer-org/steer/go/internal/intent"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing/service"
+	"github.com/steer-org/steer/go/internal/compiler"
+	model "github.com/steer-org/steer/go/internal/intent"
 )
 
 // The app writes this small sidecar while disconnected. No selection is
@@ -87,6 +87,12 @@ func (pending nextExits) resolve(value model.Intent) map[string]string {
 			if p.ID.UDP {
 				continue
 			}
+			if p.Kind == "smart" && p.Target == tag+"-smart" {
+				if _, hasAuto := value.SelectorAutoForTarget(r.ID, false); hasAuto {
+					result[tag] = p.Target
+				}
+				continue
+			}
 			for _, member := range r.Members {
 				child, found := routes[member]
 				if found && child.Kind == p.Kind && child.SourceSubscription == p.Source && compiler.RouteOutboundTag(member) == p.Target {
@@ -104,6 +110,10 @@ func (pending nextExits) resolve(value model.Intent) map[string]string {
 			}
 			if p.Kind == "auto" && p.Target == tag+"-auto" {
 				result[tag] = p.Target
+			} else if p.Kind == "smart" && p.Target == tag+"-smart" {
+				if _, hasAuto := value.SelectorAutoForTarget(r.ID, p.ID.UDP); hasAuto {
+					result[tag] = p.Target
+				}
 			} else if p.Kind == "node" {
 				for _, id := range pool {
 					if n, ok := nodes[id]; ok && n.SourceSubscription == p.Source && p.Target == tag+"-node-"+id {

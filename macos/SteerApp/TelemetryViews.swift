@@ -44,6 +44,7 @@ struct TelemetrySnapshot: Decodable, Sendable {
     let uploadTotal: UInt64
     let connections: [RawConnection]
     let proxies: [String: TelemetryProxyInfo]
+    let smartSwitches: [String: SmartSwitchRuntimeStatus]
 
     struct RawConnection: Decodable, Sendable {
         let id: String
@@ -129,6 +130,7 @@ struct TelemetrySnapshot: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case available, connections, proxies
+        case smartSwitches = "smart_switches"
         case downloadTotal = "download_total"
         case uploadTotal = "upload_total"
     }
@@ -138,13 +140,15 @@ struct TelemetrySnapshot: Decodable, Sendable {
         downloadTotal: UInt64 = 0,
         uploadTotal: UInt64 = 0,
         connections: [RawConnection] = [],
-        proxies: [String: TelemetryProxyInfo] = [:]
+        proxies: [String: TelemetryProxyInfo] = [:],
+        smartSwitches: [String: SmartSwitchRuntimeStatus] = [:]
     ) {
         self.available = available
         self.downloadTotal = downloadTotal
         self.uploadTotal = uploadTotal
         self.connections = connections
         self.proxies = proxies
+        self.smartSwitches = smartSwitches
     }
 
     init(from decoder: Decoder) throws {
@@ -154,6 +158,7 @@ struct TelemetrySnapshot: Decodable, Sendable {
         uploadTotal = try container.decodeIfPresent(UInt64.self, forKey: .uploadTotal) ?? 0
         connections = try container.decodeIfPresent([RawConnection].self, forKey: .connections) ?? []
         proxies = try container.decodeIfPresent([String: TelemetryProxyInfo].self, forKey: .proxies) ?? [:]
+        smartSwitches = try container.decodeIfPresent([String: SmartSwitchRuntimeStatus].self, forKey: .smartSwitches) ?? [:]
     }
 }
 
@@ -209,6 +214,7 @@ final class TelemetryMonitor: ObservableObject {
     @Published var upHistoryKBps: [Double] = Array(repeating: 0, count: 30)
     @Published var connections: [LiveConnectionItem] = []
     @Published var proxies: [String: TelemetryProxyInfo] = [:]
+    @Published var smartSwitches: [String: SmartSwitchRuntimeStatus] = [:]
     private var delayRequests = Set<String>()
     var isTestingDelay: Bool { !delayRequests.isEmpty }
     @Published private(set) var runningDelayTags = Set<String>()
@@ -283,6 +289,7 @@ final class TelemetryMonitor: ObservableObject {
         if upRateBps != 0 { upRateBps = 0 }
         if !connections.isEmpty { connections = [] }
         if !proxies.isEmpty { proxies = [:] }
+        if !smartSwitches.isEmpty { smartSwitches = [:] }
         invalidateDelays()
         prevDown = nil
         prevUp = nil
@@ -364,6 +371,28 @@ final class TelemetryMonitor: ObservableObject {
         }
     }
 
+    func triggerSmartSwitch(routeID: String?) {
+        let groupKey: String? = routeID.map { key in
+            if key.hasSuffix(":udp") {
+                return "steer-route-\(key.dropLast(4))-udp"
+            }
+            return "steer-route-\(key)"
+        }
+        if let groupKey { selectionErrors[groupKey] = nil }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await NEBackendClient.triggerSelectorAuto(routeID: routeID)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                self.poll()
+            } catch {
+                if let groupKey {
+                    self.selectionErrors[groupKey] = error.localizedDescription
+                }
+            }
+        }
+    }
+
     func closeConnection(id: String?) {
         Task { [weak self] in
             guard let self else { return }
@@ -442,6 +471,7 @@ final class TelemetryMonitor: ObservableObject {
         if downloadTotal != payload.downloadTotal { downloadTotal = payload.downloadTotal }
         if uploadTotal != payload.uploadTotal { uploadTotal = payload.uploadTotal }
         if proxies != payload.proxies { proxies = payload.proxies }
+        if smartSwitches != payload.smartSwitches { smartSwitches = payload.smartSwitches }
         for (tag, info) in payload.proxies where info.delayMS > 0 {
             if memberDelays[tag] == nil && !failedDelayTags.contains(tag) && !testingDelayTags.contains(tag) {
                 memberDelays[tag] = info.delayMS

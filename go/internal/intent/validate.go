@@ -314,6 +314,7 @@ func ValidateWithOptions(intent Intent, options ValidationOptions) Validation {
 		}
 	}
 	validateDNSGroups(intent, dnsProfiles, routes, err)
+	validateSelectorAutos(intent, routes, nodes, err, warn)
 	localProxies := make(map[string]LocalProxy, len(intent.LocalProxies))
 	listeners := append([]Listener{}, options.ReservedListeners...)
 	for _, proxy := range intent.LocalProxies {

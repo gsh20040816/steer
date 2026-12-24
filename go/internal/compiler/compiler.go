@@ -129,16 +129,17 @@ func IntentDigest(intent model.Intent) string {
 // deliberately absent because they do not change active traffic or probes.
 func RuntimeDigest(intent model.Intent, singBox map[string]any) string {
 	return digestValue(struct {
-		Enabled        bool           `json:"enabled"`
-		ProbeDirect    string         `json:"probe_direct"`
-		ProbeProxy     string         `json:"probe_proxy"`
-		ProbeSpeedtest string         `json:"probe_speedtest"`
-		Bypass         model.Bypass   `json:"bypass,omitempty"`
-		SingBox        map[string]any `json:"sing_box"`
+		Enabled        bool                 `json:"enabled"`
+		ProbeDirect    string               `json:"probe_direct"`
+		ProbeProxy     string               `json:"probe_proxy"`
+		ProbeSpeedtest string               `json:"probe_speedtest"`
+		Bypass         model.Bypass         `json:"bypass,omitempty"`
+		SelectorAutos  []model.SelectorAuto `json:"selector_autos,omitempty"`
+		SingBox        map[string]any       `json:"sing_box"`
 	}{
 		Enabled: intent.Main.Enabled, ProbeDirect: intent.Main.ProbeDirectURL,
 		ProbeProxy: intent.Main.ProbeProxyURL, ProbeSpeedtest: intent.Main.SpeedtestProxyURL,
-		Bypass: intent.Main.Bypass, SingBox: singBox,
+		Bypass: intent.Main.Bypass, SelectorAutos: intent.Main.SelectorAutos, SingBox: singBox,
 	})
 }
 
@@ -305,14 +306,45 @@ func compileSingBox(intent model.Intent, target Target, dnsPaths []DNSPath, geoR
 				members[i] = routeTag(id)
 			}
 			if len(members) > 0 {
-				outbounds = append(outbounds, map[string]any{
-					"type": "selector", "tag": routeTag(route.ID),
-					"outbounds": members, "default": members[0],
-					"interrupt_exist_connections": false,
-				})
+				if autoCfg, hasAuto := intent.SelectorAutoForTarget(route.ID, false); hasAuto {
+					smartTag := routeSmartTag(route.ID)
+					fallbackTag := members[0]
+					if autoCfg.Fallback != "" {
+						fallbackTag = routeTag(autoCfg.Fallback)
+					}
+					outbounds = append(outbounds, map[string]any{
+						"type": "selector", "tag": smartTag,
+						"outbounds": append([]string(nil), members...), "default": fallbackTag,
+						"interrupt_exist_connections": true,
+					})
+					outerDefault := members[0]
+					if autoCfg.DefaultAuto {
+						outerDefault = smartTag
+					}
+					outbounds = append(outbounds, map[string]any{
+						"type": "selector", "tag": routeTag(route.ID),
+						"outbounds": append(append([]string(nil), members...), smartTag), "default": outerDefault,
+						"interrupt_exist_connections": false,
+					})
+				} else {
+					outbounds = append(outbounds, map[string]any{
+						"type": "selector", "tag": routeTag(route.ID),
+						"outbounds": members, "default": members[0],
+						"interrupt_exist_connections": false,
+					})
+				}
 			}
 		case "single":
-			outbounds = append(outbounds, compileRouteOutbounds(route, nodes, intent.Main.ProbeProxyURL)...)
+			var primarySmart, udpSmart *model.SelectorAuto
+			if cfg, ok := intent.SelectorAutoForTarget(route.ID, false); ok {
+				c := cfg
+				primarySmart = &c
+			}
+			if cfg, ok := intent.SelectorAutoForTarget(route.ID, true); ok {
+				c := cfg
+				udpSmart = &c
+			}
+			outbounds = append(outbounds, compileRouteOutbounds(route, nodes, intent.Main.ProbeProxyURL, primarySmart, udpSmart)...)
 		}
 	}
 
@@ -773,6 +805,34 @@ func NodeOutboundTag(id string) string { return nodeTag(id) }
 
 func RouteOutboundTag(id string) string { return routeTag(id) }
 
+func RouteGroupOutboundTag(id string, udp bool) string {
+	if udp {
+		return routeUDPTag(id)
+	}
+	return routeTag(id)
+}
+
+func RouteMemberOutboundTag(routeID, nodeID string, udp bool) string {
+	if udp {
+		return routeUDPMemberTag(routeID, nodeID)
+	}
+	return routeMemberTag(routeID, nodeID)
+}
+
+func RouteURLTestOutboundTag(id string, udp bool) string {
+	if udp {
+		return routeUDPAutoTag(id)
+	}
+	return routeAutoTag(id)
+}
+
+func RouteSmartOutboundTag(id string, udp bool) string {
+	if udp {
+		return routeUDPSmartTag(id)
+	}
+	return routeSmartTag(id)
+}
+
 // CompileRouteChainOutbounds returns only the target single-node Route and its
 // detour ancestry. Callers must validate the Intent before using the result.
 func CompileRouteChainOutbounds(intent model.Intent, routeID string) []any {
@@ -790,16 +850,16 @@ func CompileRouteChainOutbounds(intent model.Intent, routeID string) []any {
 	outbounds := make([]any, 0, len(included))
 	for _, route := range intent.Routes {
 		if included[route.ID] {
-			outbounds = append(outbounds, compileRouteOutbounds(route, nodes, intent.Main.ProbeProxyURL)...)
+			outbounds = append(outbounds, compileRouteOutbounds(route, nodes, intent.Main.ProbeProxyURL, nil, nil)...)
 		}
 	}
 	return outbounds
 }
 
-func compileRouteOutbounds(route model.Route, nodes map[string]model.Node, probeURL string) []any {
+func compileRouteOutbounds(route model.Route, nodes map[string]model.Node, probeURL string, primarySmart, udpSmart *model.SelectorAuto) []any {
 	autoDefault := route.Selection == "auto"
-	result := compileNodePool(route.ID, route.Detour, probeURL, route.PrimaryNodes(), nodes, autoDefault, routeTag, routeMemberTag, routeAutoTag)
-	result = append(result, compileNodePool(route.ID, route.Detour, probeURL, route.UDPNodePool(), nodes, autoDefault, routeUDPTag, routeUDPMemberTag, routeUDPAutoTag)...)
+	result := compileNodePool(route.ID, route.Detour, probeURL, route.PrimaryNodes(), nodes, autoDefault, primarySmart, routeTag, routeMemberTag, routeAutoTag, routeSmartTag)
+	result = append(result, compileNodePool(route.ID, route.Detour, probeURL, route.UDPNodePool(), nodes, autoDefault, udpSmart, routeUDPTag, routeUDPMemberTag, routeUDPAutoTag, routeUDPSmartTag)...)
 	return result
 }
 
@@ -808,9 +868,11 @@ func compileNodePool(
 	nodeIDs []string,
 	nodes map[string]model.Node,
 	autoDefault bool,
+	smartCfg *model.SelectorAuto,
 	singleTag func(string) string,
 	memberTag func(string, string) string,
 	autoTag func(string) string,
+	smartTagFn func(string) string,
 ) []any {
 	if len(nodeIDs) == 0 {
 		return nil
@@ -823,8 +885,9 @@ func compileNodePool(
 		}
 		return []any{outbound}
 	}
-	result := make([]any, 0, len(nodeIDs)+2)
+	result := make([]any, 0, len(nodeIDs)+3)
 	memberTags := make([]string, 0, len(nodeIDs))
+	memberTagByID := make(map[string]string, len(nodeIDs))
 	for _, nodeID := range nodeIDs {
 		tag := memberTag(routeID, nodeID)
 		outbound := compileNode(nodes[nodeID])
@@ -834,6 +897,7 @@ func compileNodePool(
 		}
 		result = append(result, outbound)
 		memberTags = append(memberTags, tag)
+		memberTagByID[nodeID] = tag
 	}
 	auto := autoTag(routeID)
 	urltest := map[string]any{
@@ -846,14 +910,39 @@ func compileNodePool(
 	if probeURL != "" {
 		urltest["url"] = probeURL
 	}
+	outerOutbounds := append(append([]string{}, memberTags...), auto)
 	defaultTag := memberTags[0]
 	if autoDefault {
 		defaultTag = auto
 	}
-	result = append(result, urltest, map[string]any{
+	result = append(result, urltest)
+	if smartCfg != nil {
+		smart := smartTagFn(routeID)
+		smartOutbounds := append(append([]string{}, memberTags...), auto)
+		fallbackTag := auto
+		if smartCfg.Fallback == model.SelectorAutoURLTestTarget {
+			fallbackTag = auto
+		} else if tag, ok := memberTagByID[smartCfg.Fallback]; ok {
+			fallbackTag = tag
+		} else if len(memberTags) > 0 {
+			fallbackTag = memberTags[0]
+		}
+		result = append(result, map[string]any{
+			"type":                        "selector",
+			"tag":                         smart,
+			"outbounds":                   smartOutbounds,
+			"default":                     fallbackTag,
+			"interrupt_exist_connections": true,
+		})
+		outerOutbounds = append(outerOutbounds, smart)
+		if smartCfg.DefaultAuto {
+			defaultTag = smart
+		}
+	}
+	result = append(result, map[string]any{
 		"type":                        "selector",
 		"tag":                         singleTag(routeID),
-		"outbounds":                   append(append([]string{}, memberTags...), auto),
+		"outbounds":                   outerOutbounds,
 		"default":                     defaultTag,
 		"interrupt_exist_connections": false,
 	})
@@ -1118,11 +1207,13 @@ func enabledDirectRouteID(intent model.Intent) string {
 func routeTag(id string) string                { return "steer-route-" + id }
 func routeMemberTag(route, node string) string { return "steer-route-" + route + "-node-" + node }
 func routeAutoTag(id string) string            { return "steer-route-" + id + "-auto" }
+func routeSmartTag(id string) string           { return "steer-route-" + id + "-smart" }
 func routeUDPTag(id string) string             { return "steer-route-" + id + "-udp" }
 func routeUDPMemberTag(route, node string) string {
 	return "steer-route-" + route + "-udp-node-" + node
 }
 func routeUDPAutoTag(id string) string        { return "steer-route-" + id + "-udp-auto" }
+func routeUDPSmartTag(id string) string       { return "steer-route-" + id + "-udp-smart" }
 func nodeTag(id string) string                { return "steer-node-" + id }
 func LocalProxyInboundTag(id string) string   { return localProxyTag(id) }
 func localProxyTag(id string) string          { return "steer-local-" + id }

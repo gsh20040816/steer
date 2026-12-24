@@ -62,15 +62,33 @@ type KernelBypassStat struct {
 	Bytes     uint64 `json:"bytes"`
 }
 
+type SmartSwitchStatus struct {
+	RouteID         string `json:"route_id"`
+	UDP             bool   `json:"udp,omitempty"`
+	GroupTag        string `json:"group_tag,omitempty"`
+	AutoTag         string `json:"auto_tag"`
+	Mode            string `json:"mode"`
+	Target          string `json:"target"`
+	TargetTag       string `json:"target_tag"`
+	MatchedRule     string `json:"matched_rule,omitempty"`
+	Detail          string `json:"detail,omitempty"`
+	Error           string `json:"error,omitempty"`
+	UsedFallback    bool   `json:"used_fallback,omitempty"`
+	LastTrigger     string `json:"last_trigger,omitempty"`
+	LastCheckedUnix int64  `json:"last_checked_unix,omitempty"`
+	LatencyMS       int    `json:"latency_ms,omitempty"`
+}
+
 type Snapshot struct {
-	Available       bool             `json:"available"`
-	ClashAddr       string           `json:"clash_addr"`
-	DownloadTotal   uint64           `json:"download_total"`
-	UploadTotal     uint64           `json:"upload_total"`
-	Connections     []Connection     `json:"connections"`
-	Proxies         map[string]Proxy `json:"proxies,omitempty"`
-	KernelBypass    KernelBypassStat `json:"kernel_bypass"`
-	CollectedAtUnix int64            `json:"collected_at_unix"`
+	Available       bool                         `json:"available"`
+	ClashAddr       string                       `json:"clash_addr"`
+	DownloadTotal   uint64                       `json:"download_total"`
+	UploadTotal     uint64                       `json:"upload_total"`
+	Connections     []Connection                 `json:"connections"`
+	Proxies         map[string]Proxy             `json:"proxies,omitempty"`
+	SmartSwitches   map[string]SmartSwitchStatus `json:"smart_switches,omitempty"`
+	KernelBypass    KernelBypassStat             `json:"kernel_bypass"`
+	CollectedAtUnix int64                        `json:"collected_at_unix"`
 }
 
 func defaultAddr(addr string) string {

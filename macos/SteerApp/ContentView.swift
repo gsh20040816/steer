@@ -797,6 +797,7 @@ struct OverviewView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var monitor: TelemetryMonitor = .shared
     @ObservedObject var pins: OverviewPins = .shared
+    @State private var editingSmartSwitch: SelectorAutoEditorTarget?
 
     private var live: Bool { model.isRunning && monitor.available }
     private var hasProblem: Bool { model.runtimeHasProblem }
@@ -834,6 +835,9 @@ struct OverviewView: View {
             monitor.start()
             model.refreshNextExits()
             model.validateCleanInitialDraftIfNeeded()
+        }
+        .sheet(item: $editingSmartSwitch) { target in
+            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
         }
     }
 
@@ -933,7 +937,7 @@ struct OverviewView: View {
                             CancelPreselection(model: model, request: request, title: pin.label)
                         }
                         if pins.contains(pin.id) {
-                            pinActions(pin)
+                            pinActions(pin, group: matched)
                         } else if let group = matched, group.canPin {
                             Button { pins.toggle(group) } label: { Image(systemName: "pin") }
                                 .buttonStyle(.borderless)
@@ -960,8 +964,15 @@ struct OverviewView: View {
         }
     }
 
-    private func pinActions(_ pin: OverviewPin) -> some View {
+    private func pinActions(_ pin: OverviewPin, group: RoutingGraph.Group?) -> some View {
         Menu {
+            if let group, group.smartSwitchEligible, model.canEditDraft {
+                let configured = model.selectorAuto(for: group.pinKey.route, udp: group.pinKey.udp) != nil
+                Button(configured ? "编辑智能切换…" : "配置智能切换…") {
+                    editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
+                }
+                Divider()
+            }
             if pins.items.count > 1 {
                 Button("上移") { pins.move(pin.id, by: -1) }.disabled(pin.id == pins.items.first?.id)
                 Button("下移") { pins.move(pin.id, by: 1) }.disabled(pin.id == pins.items.last?.id)
@@ -971,7 +982,7 @@ struct OverviewView: View {
         } label: {
             Image(systemName: "ellipsis.circle").font(.body)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help("调整顺序或从概览移除").accessibilityLabel("管理常用出口 · " + pin.label)
+        .help("配置智能切换、调整顺序或从概览移除").accessibilityLabel("管理常用出口 · " + pin.label)
     }
 
     private func reminders(_ validation: ValidationResult) -> some View {
@@ -1065,8 +1076,27 @@ private struct PinnedGroupRow: View {
             return "配置默认 · " + (initial.map(title) ?? "未指定")
         }
         guard let choice else { return "未确认当前出口" }
+        if choice.smartSwitch, let tag = monitor.proxies[choice.id]?.now,
+           let actual = group.choices.first(where: { $0.id == tag && !$0.smartSwitch }) {
+            let statusKey = SelectorAutoDraft.statusKey(route: group.pinKey.route, udp: group.pinKey.udp)
+            let status = monitor.smartSwitches[statusKey]
+            let actualLabel: String = {
+                if actual.automatic, let nestedTag = monitor.proxies[actual.id]?.now,
+                   let nested = group.choices.first(where: { $0.id == nestedTag && !$0.isVirtual }) {
+                    return "\(actual.title) → \(nested.title)"
+                }
+                return actual.title
+            }()
+            let suffix: String = {
+                guard let status else { return "" }
+                if !status.error.isEmpty { return "（探测异常）" }
+                if !status.matchedRule.isEmpty { return " · " + status.matchedRule }
+                return ""
+            }()
+            return "智能切换 → " + actualLabel + suffix
+        }
         if choice.automatic, let tag = monitor.proxies[choice.id]?.now,
-           let actual = group.choices.first(where: { $0.id == tag && !$0.automatic }) {
+           let actual = group.choices.first(where: { $0.id == tag && !$0.isVirtual }) {
             return "自动选优 → " + actual.title
         }
         if let child = choice.child, let nested = model.routingGraph.groups.first(where: { $0.id == child }),
@@ -1099,7 +1129,14 @@ private struct PinnedGroupRow: View {
                 CancelPreselection(model: model, request: request, title: group.title)
             }
             if let choice, model.isRunning, !choice.tunnel,
-               let tag = choice.automatic ? monitor.proxies[choice.id]?.now : choice.id,
+               let tag: String = {
+                   if choice.smartSwitch {
+                       let first = monitor.proxies[choice.id]?.now
+                       if let first, first == group.id + "-auto" { return monitor.proxies[first]?.now }
+                       return first
+                   }
+                   return choice.automatic ? monitor.proxies[choice.id]?.now : choice.id
+               }(),
                let delay = monitor.delayMS(for: tag) {
                 Text("\(delay) ms").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }

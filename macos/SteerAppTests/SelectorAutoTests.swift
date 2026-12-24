@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+@testable import SteerApp
+
+final class SelectorAutoTests: XCTestCase {
+    func testSelectorAutoDraftRoundTripRulesAndScript() throws {
+        let rulesDraft = SelectorAutoDraft(
+            route: "home",
+            mode: "rules",
+            defaultAuto: true,
+            fallback: "wg_home",
+            intervalSeconds: 45,
+            failThreshold: 3,
+            rules: [
+                SelectorAutoRuleDraft(
+                    name: "家庭路由器 DNS",
+                    target: "direct",
+                    probes: [
+                        SelectorAutoProbeDraft(kind: "dns", server: "192.168.1.1", port: "53", domain: "router.home.arpa", qtype: "A", expectIPs: "192.168.1.100", timeoutMS: "800"),
+                        SelectorAutoProbeDraft(kind: "dns", server: "192.168.1.1", domain: "probe.home.arpa", qtype: "TXT", expectText: "home lan token, backup-token"),
+                        SelectorAutoProbeDraft(kind: "subnet", cidrs: "192.168.1.0/24", negate: false),
+                    ]
+                )
+            ]
+        )
+        let decoded = try XCTUnwrap(SelectorAutoDraft(rulesDraft.json))
+        XCTAssertEqual(decoded.route, "home")
+        XCTAssertEqual(decoded.mode, "rules")
+        XCTAssertTrue(decoded.defaultAuto)
+        XCTAssertEqual(decoded.fallback, "wg_home")
+        XCTAssertEqual(decoded.intervalSeconds, 45)
+        XCTAssertEqual(decoded.failThreshold, 3)
+        XCTAssertEqual(decoded.rules.count, 1)
+        XCTAssertEqual(decoded.rules[0].probes.count, 3)
+        XCTAssertEqual(decoded.rules[0].probes[0].server, "192.168.1.1")
+        XCTAssertEqual(decoded.rules[0].probes[0].expectIPs, "192.168.1.100")
+        XCTAssertEqual(decoded.rules[0].probes[1].qtype, "TXT")
+        XCTAssertEqual(decoded.rules[0].probes[1].expectText, "home lan token, backup-token")
+        let txtJSON = rulesDraft.rules[0].probes[1].json.objectValue?["expect_text"]?.arrayValue?.compactMap(\.stringValue)
+        XCTAssertEqual(txtJSON, ["home lan token", "backup-token"])
+        XCTAssertEqual(decoded.rules[0].probes[2].cidrs, "192.168.1.0/24")
+
+        let scriptDraft = SelectorAutoDraft(
+            route: "campus",
+            mode: "script",
+            defaultAuto: false,
+            fallback: "wg_campus",
+            script: "def select(ctx):\n    return \"direct\"\n"
+        )
+        let decodedScript = try XCTUnwrap(SelectorAutoDraft(scriptDraft.json))
+        XCTAssertEqual(decodedScript.mode, "script")
+        XCTAssertFalse(decodedScript.defaultAuto)
+        XCTAssertEqual(decodedScript.script, "def select(ctx):\n    return \"direct\"\n")
+    }
+
+    func testTelemetrySnapshotDecodesSmartSwitches() throws {
+        let json = """
+        {
+          "available": true,
+          "download_total": 100,
+          "upload_total": 50,
+          "connections": [],
+          "proxies": {
+            "steer-route-home": {
+              "name": "steer-route-home",
+              "type": "Selector",
+              "now": "steer-route-home-smart",
+              "all": ["steer-route-direct", "steer-route-wg_home", "steer-route-home-smart"]
+            },
+            "steer-route-home-smart": {
+              "name": "steer-route-home-smart",
+              "type": "Selector",
+              "now": "steer-route-direct",
+              "all": ["steer-route-direct", "steer-route-wg_home"]
+            }
+          },
+          "smart_switches": {
+            "home": {
+              "route_id": "home",
+              "group_tag": "steer-route-home",
+              "auto_tag": "steer-route-home-smart",
+              "mode": "rules",
+              "target": "direct",
+              "target_tag": "steer-route-direct",
+              "matched_rule": "家庭路由器 DNS",
+              "detail": "DNS router.home.arpa → 192.168.1.100 (2ms)",
+              "last_trigger": "network-change",
+              "latency_ms": 2
+            }
+          }
+        }
+        """
+        let snap = try JSONDecoder().decode(TelemetrySnapshot.self, from: Data(json.utf8))
+        XCTAssertTrue(snap.available)
+        let status = try XCTUnwrap(snap.smartSwitches["home"])
+        XCTAssertEqual(status.target, "direct")
+        XCTAssertEqual(status.matchedRule, "家庭路由器 DNS")
+        XCTAssertEqual(status.lastTrigger, "network-change")
+    }
+
+    @MainActor
+    func testRoutingGraphIncludesSmartSwitchChoiceAndPreselection() throws {
+        let model = AppModel()
+        model.rawJSON = """
+        {
+          "main": {
+            "id": "main",
+            "schema_version": 10,
+            "enabled": true,
+            "log_level": "warn",
+            "probe_direct": "https://direct.example/",
+            "probe_proxy": "https://proxy.example/",
+            "speedtest_proxy": "https://speed.example/",
+            "selector_autos": [
+              {
+                "route": "home",
+                "mode": "script",
+                "default_auto": true,
+                "fallback": "proxy",
+                "script": "def select(ctx):\\n    return \\"direct\\"\\n"
+              }
+            ]
+          },
+          "bootstrap": { "id": "bootstrap", "protocol": "udp", "server": "1.1.1.1", "server_port": 53, "strategy": "prefer_ipv4" },
+          "nodes": [
+            { "id": "n1", "enabled": true, "name": "Node1", "type": "socks", "server": "198.51.100.1", "server_port": 1080 }
+          ],
+          "subscriptions": [],
+          "routes": [
+            { "id": "direct", "enabled": true, "kind": "direct" },
+            { "id": "block", "enabled": true, "kind": "block" },
+            { "id": "proxy", "enabled": true, "name": "Proxy", "kind": "single", "node": "n1" },
+            { "id": "home", "enabled": true, "name": "家庭内网", "kind": "selector", "members": ["direct", "proxy"] }
+          ],
+          "dns_profiles": [
+            { "id": "public", "enabled": true, "protocol": "udp", "server": "1.1.1.1", "server_port": 53 }
+          ],
+          "local_proxies": [],
+          "rules": [
+            { "id": "default", "enabled": true, "default": true, "dns_profile": "public", "route": "home" }
+          ]
+        }
+        """
+
+        let homeObj = try XCTUnwrap(model.draftItemObject(for: "routes", at: 3))
+        let editableSelector = try XCTUnwrap(model.routeSelector(in: homeObj))
+        XCTAssertEqual(editableSelector.members.count, 2)
+        XCTAssertNil(editableSelector.memberProblem)
+        XCTAssertTrue(editableSelector.members.allSatisfy { !$0.isVirtual })
+        XCTAssertTrue(editableSelector.summary.contains("智能切换"))
+        XCTAssertFalse(editableSelector.summary.contains("（默认）"))
+
+        let graph = RoutingGraph(model: model)
+        let group = try XCTUnwrap(graph.groups.first { $0.id == "steer-route-home" })
+        XCTAssertTrue(group.smartSwitchEligible)
+        XCTAssertEqual(group.defaultTag, "steer-route-home-smart")
+        let smartChoice = try XCTUnwrap(group.choices.first { $0.id == "steer-route-home-smart" })
+        XCTAssertTrue(smartChoice.smartSwitch)
+        XCTAssertFalse(smartChoice.automatic)
+        XCTAssertEqual(smartChoice.title, "智能切换")
+        XCTAssertEqual(smartChoice.targetKind, "smart")
+
+        let nextExit = try XCTUnwrap(group.nextExit(for: "steer-route-home-smart"))
+        XCTAssertEqual(nextExit.kind, "smart")
+        XCTAssertEqual(nextExit.target, "steer-route-home-smart")
+    }
+
+    @MainActor
+    func testMultiNodeProxyPoolSupportsBothURLTestAndSmartSwitch() throws {
+        let model = AppModel()
+        model.rawJSON = """
+        {
+          "main": {
+            "id": "main",
+            "schema_version": 10,
+            "enabled": true,
+            "log_level": "warn",
+            "probe_direct": "https://direct.example/",
+            "probe_proxy": "https://proxy.example/",
+            "speedtest_proxy": "https://speed.example/",
+            "selector_autos": [
+              {
+                "route": "proxy",
+                "mode": "script",
+                "default_auto": true,
+                "fallback": "@auto",
+                "script": "def select(ctx):\\n    return \\"n1\\"\\n"
+              },
+              {
+                "route": "proxy",
+                "udp": true,
+                "mode": "rules",
+                "default_auto": false,
+                "fallback": "@auto",
+                "rules": [
+                  {
+                    "name": "Campus",
+                    "target": "n2",
+                    "probes": [{ "kind": "subnet", "cidrs": ["10.0.0.0/8"] }]
+                  }
+                ]
+              }
+            ]
+          },
+          "bootstrap": { "id": "bootstrap", "protocol": "udp", "server": "1.1.1.1", "server_port": 53, "strategy": "prefer_ipv4" },
+          "nodes": [
+            { "id": "n1", "enabled": true, "name": "Node1", "type": "socks", "server": "198.51.100.1", "server_port": 1080 },
+            { "id": "n2", "enabled": true, "name": "Node2", "type": "socks", "server": "198.51.100.2", "server_port": 1080 }
+          ],
+          "subscriptions": [],
+          "routes": [
+            { "id": "direct", "enabled": true, "kind": "direct" },
+            { "id": "block", "enabled": true, "kind": "block" },
+            { "id": "proxy", "enabled": true, "name": "Proxy", "kind": "single", "nodes": ["n1", "n2"], "udp_nodes": ["n1", "n2"] }
+          ],
+          "dns_profiles": [
+            { "id": "public", "enabled": true, "protocol": "udp", "server": "1.1.1.1", "server_port": 53 }
+          ],
+          "local_proxies": [],
+          "rules": [
+            { "id": "default", "enabled": true, "default": true, "dns_profile": "public", "route": "proxy" }
+          ]
+        }
+        """
+
+        let choices = model.selectorMemberChoices(for: "proxy", udp: false)
+        XCTAssertEqual(choices.map(\.id), ["n1", "n2", "@auto"])
+
+        let graph = RoutingGraph(model: model)
+        let primary = try XCTUnwrap(graph.groups.first { $0.id == "steer-route-proxy" })
+        XCTAssertTrue(primary.smartSwitchEligible)
+        XCTAssertEqual(primary.defaultTag, "steer-route-proxy-smart")
+        XCTAssertTrue(primary.choices.contains { $0.id == "steer-route-proxy-auto" && $0.automatic && $0.title == "自动选优" })
+        XCTAssertTrue(primary.choices.contains { $0.id == "steer-route-proxy-smart" && $0.smartSwitch && $0.title == "智能切换" })
+        XCTAssertFalse(primary.probeTags.contains("steer-route-proxy-smart"))
+        XCTAssertFalse(primary.probeTags.contains("steer-route-proxy-auto"))
+
+        let smartExit = try XCTUnwrap(primary.nextExit(for: "steer-route-proxy-smart"))
+        XCTAssertEqual(smartExit.kind, "smart")
+        let urltestExit = try XCTUnwrap(primary.nextExit(for: "steer-route-proxy-auto"))
+        XCTAssertEqual(urltestExit.kind, "auto")
+
+        let udp = try XCTUnwrap(graph.groups.first { $0.id == "steer-route-proxy-udp" })
+        XCTAssertTrue(udp.smartSwitchEligible)
+        XCTAssertTrue(udp.choices.contains { $0.id == "steer-route-proxy-udp-smart" && $0.smartSwitch })
+        XCTAssertEqual(model.displayName(forCompilerTag: "steer-route-proxy-smart"), "智能切换")
+        XCTAssertEqual(model.displayName(forCompilerTag: "steer-route-proxy-udp-smart"), "智能切换 (UDP)")
+    }
+
+    @MainActor
+    func testDeletingPolicySubscriptionPrunesManagedSelectorAuto() throws {
+        let model = AppModel()
+        model.rawJSON = """
+        {
+          "main": {
+            "id": "main",
+            "schema_version": 10,
+            "enabled": true,
+            "log_level": "warn",
+            "probe_direct": "https://direct.example/",
+            "probe_proxy": "https://proxy.example/",
+            "speedtest_proxy": "https://speed.example/",
+            "selector_autos": [
+              {
+                "route": "sub_campus",
+                "mode": "rules",
+                "default_auto": true,
+                "fallback": "sub_wg",
+                "rules": [
+                  {
+                    "name": "Campus",
+                    "target": "direct",
+                    "probes": [{ "kind": "subnet", "cidrs": ["10.99.0.0/16"] }]
+                  }
+                ]
+              }
+            ]
+          },
+          "bootstrap": { "id": "bootstrap", "protocol": "udp", "server": "1.1.1.1", "server_port": 53, "strategy": "prefer_ipv4" },
+          "nodes": [],
+          "subscriptions": [
+            { "id": "sub1", "enabled": true, "name": "PolicySub", "url": "https://sub.example/full.json", "mode": "policy" }
+          ],
+          "routes": [
+            { "id": "direct", "enabled": true, "kind": "direct" },
+            { "id": "block", "enabled": true, "kind": "block" },
+            { "id": "sub_wg", "enabled": true, "name": "WG", "kind": "wireguard", "tunnel": "wg1", "source_subscription": "sub1" },
+            { "id": "sub_campus", "enabled": true, "name": "校园网", "kind": "selector", "members": ["direct", "sub_wg"], "source_subscription": "sub1" }
+          ],
+          "dns_profiles": [
+            { "id": "public", "enabled": true, "protocol": "udp", "server": "1.1.1.1", "server_port": 53 }
+          ],
+          "local_proxies": [],
+          "rules": [
+            { "id": "default", "enabled": true, "default": true, "dns_profile": "public", "route": "sub_campus", "source_subscription": "sub1" }
+          ]
+        }
+        """
+
+        XCTAssertEqual(model.selectorAutos.count, 1)
+        model.removeDraftItem(from: "subscriptions", at: 0)
+        XCTAssertTrue(model.selectorAutos.isEmpty)
+    }
+}

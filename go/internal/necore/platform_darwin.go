@@ -19,6 +19,7 @@ import (
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/common/x/list"
+	"github.com/steer-org/steer/go/internal/smartswitch"
 	"golang.org/x/sys/unix"
 )
 
@@ -152,11 +153,29 @@ func (p *NEPlatformInterface) CreateDefaultInterfaceMonitor(_ logger.Logger) tun
 	return p.monitor
 }
 
-func (p *NEPlatformInterface) UpdateDefaultInterface(name string, index int) {
+func (p *NEPlatformInterface) UpdateDefaultInterface(name string, index int) bool {
 	p.mu.RLock()
 	nm := p.networkManager
 	p.mu.RUnlock()
-	p.monitor.Update(name, index, nm)
+	return p.monitor.Update(name, index, nm)
+}
+
+func (p *NEPlatformInterface) WANInfo() smartswitch.WANInfo {
+	if iface := p.monitor.DefaultInterface(); iface != nil {
+		info := smartswitch.WANInfo{Interface: iface.Name}
+		for _, prefix := range iface.Addresses {
+			addr := prefix.Addr().Unmap()
+			if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+				continue
+			}
+			info.IPs = append(info.IPs, addr.String())
+			info.CIDRs = append(info.CIDRs, prefix.Masked().String())
+		}
+		if len(info.IPs) > 0 || info.Interface != "" {
+			return info
+		}
+	}
+	return smartswitch.ReadInterfaceWANInfo("")
 }
 
 func (p *NEPlatformInterface) MyInterfaceAddress() []netip.Addr {
@@ -217,7 +236,8 @@ func (m *neInterfaceMonitor) MyInterfaces() []string {
 
 // Update records the authoritative physical WAN interface reported by Swift's
 // NWPathMonitor without overriding an empty/offline state with heuristics.
-func (m *neInterfaceMonitor) Update(name string, index int, nm adapter.NetworkManager) {
+// It reports whether the active interface or its addresses actually changed.
+func (m *neInterfaceMonitor) Update(name string, index int, nm adapter.NetworkManager) bool {
 	if nm != nil {
 		_ = nm.UpdateInterfaces()
 	}
@@ -226,12 +246,12 @@ func (m *neInterfaceMonitor) Update(name string, index int, nm adapter.NetworkMa
 		next = resolveControlInterface(name, index)
 	}
 
-	m.publish(next)
+	return m.publish(next)
 }
 
 // Keep the monitor's snapshots immutable. DHCP renewals and moving between
 // Wi-Fi networks can replace addresses without changing the interface ID.
-func (m *neInterfaceMonitor) publish(next *control.Interface) {
+func (m *neInterfaceMonitor) publish(next *control.Interface) bool {
 	m.mu.Lock()
 	prev := m.defaultIface
 	changed := (prev == nil) != (next == nil) || (prev != nil && next != nil &&
@@ -247,6 +267,7 @@ func (m *neInterfaceMonitor) publish(next *control.Interface) {
 	for _, cb := range cbs {
 		cb(next, 0)
 	}
+	return changed
 }
 
 func resolveControlInterface(name string, index int) *control.Interface {

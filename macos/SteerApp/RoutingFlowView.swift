@@ -105,10 +105,12 @@ struct RoutingGraph {
         let nodeID: String?
         let child: String?
         let automatic: Bool
+        var smartSwitch: Bool = false
         let site: TunnelTestSite?
         var targetKind: String? = nil
         var targetSource: String? = nil
         var tunnel: Bool { site != nil }
+        var isVirtual: Bool { automatic || smartSwitch }
     }
 
     struct Group: Identifiable {
@@ -121,10 +123,11 @@ struct RoutingGraph {
         let ruleIDs: [String]
         let blocked: Bool
         let pinKey: OverviewPin.Key
+        var smartSwitchEligible: Bool = false
 
         var probeTags: [String] {
             guard enabled, !blocked else { return [] }
-            return choices.filter { $0.enabled && !$0.automatic }.map(\.id)
+            return choices.filter { $0.enabled && !$0.isVirtual }.map(\.id)
         }
 
         // Node probes use the saved node itself. Never infer node IDs from display
@@ -137,10 +140,10 @@ struct RoutingGraph {
 
         func visibleChoices(expanded: Bool, selected: String?) -> [Choice] {
             guard !expanded, choices.count > 5 else { return choices }
-            let keep = choices.filter { $0.automatic || $0.id == selected }
-            var remaining = 4 - keep.count
+            let keep = choices.filter { $0.isVirtual || $0.id == selected }
+            var remaining = max(0, 4 - keep.count)
             return choices.filter { value in
-                if value.automatic || value.id == selected { return true }
+                if value.isVirtual || value.id == selected { return true }
                 guard remaining > 0 else { return false }
                 remaining -= 1
                 return true
@@ -351,20 +354,24 @@ struct RoutingGraph {
                 let mixed = route?.kind == "selector"
                 let members = (object["members"]?.arrayValue ?? []).compactMap(\.stringValue)
                 let choices = outlet.selector.members.enumerated().map { index, member -> Choice in
-                    let childID = mixed && members.indices.contains(index) ? members[index] : nil
+                    let isURLTest = member.tag == tag + "-auto"
+                    let isSmart = member.tag == tag + "-smart"
+                    let virtual = isURLTest || isSmart
+                    let childID = mixed && !virtual && members.indices.contains(index) ? members[index] : nil
                     let childNodes = childID.map { RouteNodePool.primaryNodeIDs(in: objects[$0] ?? [:]) } ?? []
-                    let nodeID = mixed ? (childNodes.count == 1 ? childNodes.first : nil) : (ids.indices.contains(index) ? ids[index] : nil)
-                    let automatic = !mixed && member.tag == tag + "-auto"
+                    let nodeID = mixed ? (childNodes.count == 1 ? childNodes.first : nil) : (!virtual && ids.indices.contains(index) ? ids[index] : nil)
                     let target = mixed ? childID.flatMap { routes[$0] } : nodeID.flatMap { nodes[$0] }
+                    let targetKind = isSmart ? "smart" : (isURLTest ? "auto" : (mixed ? target?.kind : "node"))
                     return Choice(id: member.tag, title: member.label, enabled: member.enabled,
                                   nodeID: nodeID, child: childNodes.count > 1 ? member.tag : nil,
-                                  automatic: automatic, site: childID.flatMap { sites[$0] },
-                                  targetKind: mixed ? target?.kind : (automatic ? "auto" : "node"),
-                                  targetSource: target?.sourceSubscription)
+                                  automatic: isURLTest, smartSwitch: isSmart, site: childID.flatMap { sites[$0] },
+                                  targetKind: targetKind,
+                                  targetSource: virtual ? nil : target?.sourceSubscription)
                 }
                 return Group(id: tag, title: outlet.title, selector: outlet.selector, defaultTag: outlet.defaultTag,
                              enabled: outlet.enabled && outlet.selector.memberProblem == nil,
-                             choices: choices, ruleIDs: refs, blocked: false, pinKey: pinKey)
+                             choices: choices, ruleIDs: refs, blocked: false, pinKey: pinKey,
+                             smartSwitchEligible: true)
             }
             let title: String
             let node = ids.first.flatMap { nodes[$0] }
@@ -573,6 +580,7 @@ struct RoutingFlowView: View {
     @State private var expandedGroups = Set<String>()
     @State private var editor: DraftEditorTarget?
     @State private var editingSite: TunnelTestSite?
+    @State private var editingSmartSwitch: SelectorAutoEditorTarget?
     @State private var targets = UserDefaults.standard.dictionary(forKey: TunnelTestEditor.key) as? [String: String] ?? [:]
     private let metricWidth: CGFloat = 74
 
@@ -618,6 +626,9 @@ struct RoutingFlowView: View {
         }
         .padding(18)
         .sheet(item: $editingSite) { site in TunnelTestEditor(site: site, model: model, settings: $targets) }
+        .sheet(item: $editingSmartSwitch) { target in
+            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
+        }
         .sheet(item: $editor) { target in DraftItemEditor(model: model, target: target) }
     }
 
@@ -847,6 +858,34 @@ struct RoutingFlowView: View {
                     .accessibilityLabel((pinned ? "从概览移除" : "固定到概览") + " · " + group.title)
                     .accessibilityIdentifier("flow.pin.\(group.id)")
                 }
+                if group.smartSwitchEligible {
+                    let configured = model.selectorAuto(for: group.pinKey.route, udp: group.pinKey.udp) != nil
+                    let statusKey = SelectorAutoDraft.statusKey(route: group.pinKey.route, udp: group.pinKey.udp)
+                    HStack(spacing: 6) {
+                        Button {
+                            editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
+                        } label: {
+                            Label(configured ? "已配智能切换" : "智能切换…", systemImage: "wand.and.stars")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(configured ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!model.canEditDraft)
+                        .help("按物理网卡探针或 Starlark 脚本自动切换此出口组")
+
+                        if configured && model.isRunning && !draftPending && monitor.available {
+                            Button {
+                                monitor.triggerSmartSwitch(routeID: statusKey)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("立即经物理网卡重新探测")
+                        }
+                    }
+                }
                 if group.selector != nil && !group.probeTags.isEmpty {
                     if model.isRunning || !group.nodeIDs.isEmpty {
                         Button {
@@ -901,8 +940,19 @@ struct RoutingFlowView: View {
         let offline = !model.isRunning
         let preselected = group.preselected(model) == choice.id
         let live = model.isRunning && !draftPending && monitor.available
-        let resolved = choice.automatic && live ? monitor.proxies[choice.id]?.now : nil
-        let resolvedLabel = group.choices.first(where: { $0.id == resolved })?.title
+        let resolved = choice.isVirtual && live ? monitor.proxies[choice.id]?.now : nil
+        let resolvedChoice = resolved.flatMap { tag in group.choices.first(where: { $0.id == tag }) }
+        let resolvedLabel: String? = {
+            guard let resolvedChoice else { return nil }
+            if choice.smartSwitch, resolvedChoice.automatic,
+               let nestedTag = monitor.proxies[resolvedChoice.id]?.now,
+               let nested = group.choices.first(where: { $0.id == nestedTag && !$0.isVirtual }) {
+                return "\(resolvedChoice.title) → \(nested.title)"
+            }
+            return resolvedChoice.title
+        }()
+        let statusKey = SelectorAutoDraft.statusKey(route: group.pinKey.route, udp: group.pinKey.udp)
+        let smartStatus = choice.smartSwitch && live ? monitor.smartSwitches[statusKey] : nil
         return HStack(spacing: 6) {
             Button {
                 guard canSelect, choice.enabled else { return }
@@ -917,7 +967,15 @@ struct RoutingFlowView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(choice.site?.name ?? choice.title).lineLimit(2).fontWeight(chosen ? .medium : .regular)
                         if let resolvedLabel {
-                            Text("当前 · " + resolvedLabel).font(.caption).foregroundStyle(.secondary)
+                            if let smartStatus {
+                                let detail = !smartStatus.error.isEmpty ? "探测异常：\(smartStatus.error)" :
+                                    (!smartStatus.matchedRule.isEmpty ? "当前 · \(resolvedLabel) · \(smartStatus.matchedRule)" :
+                                        (smartStatus.detail.isEmpty ? "当前 · \(resolvedLabel)" : "当前 · \(resolvedLabel) · \(smartStatus.detail)"))
+                                Text(detail).font(.caption).lineLimit(2)
+                                    .foregroundStyle(smartStatus.error.isEmpty ? Color.secondary : Color.orange)
+                            } else {
+                                Text("当前 · " + resolvedLabel).font(.caption).foregroundStyle(.secondary)
+                            }
                         } else if !choice.enabled {
                             Text("不可用").font(.caption).foregroundStyle(.orange)
                         } else if selectable && chosen && !model.isRunning {
@@ -943,7 +1001,7 @@ struct RoutingFlowView: View {
             }
             ForEach([false, true], id: \.self) { download in
                 Group {
-                    if !choice.automatic && !group.blocked && choice.enabled &&
+                    if !choice.isVirtual && !group.blocked && choice.enabled &&
                         (choice.tunnel || choice.nodeID != nil || (!download && model.isRunning)) {
                         probeButton(group, choice, download: download)
                     } else {
@@ -966,7 +1024,7 @@ struct RoutingFlowView: View {
                 return canTest(group, member: choice, download: download)
             }
         }
-        guard member.enabled, !member.automatic else { return false }
+        guard member.enabled, !member.isVirtual else { return false }
         if let site = member.site {
             let probe = site.probe(download: download, settings: targets)
             return model.isRunning && monitor.available && !monitor.testingTunnels.contains(probe.key)

@@ -15,6 +15,7 @@ import (
 
 type Options struct {
 	WireGuard             bool
+	SmartSwitch           bool
 	ReservedListeners     []model.Listener
 	IPv6WildcardDualStack bool
 	GeoDataDirectory      string
@@ -34,6 +35,16 @@ func Validate(value model.Intent, options Options) model.Validation {
 			}
 		}
 		result.OK = len(result.Errors) == 0
+	}
+	if !options.SmartSwitch && len(value.Main.SelectorAutos) > 0 {
+		result.Errors = append(result.Errors, model.Issue{
+			Code:       "PLATFORM_UNSUPPORTED_SELECTOR_AUTO",
+			ObjectType: "steer",
+			ObjectID:   value.Main.ID,
+			Option:     "selector_autos",
+			Message:    "selector smart switching currently requires macOS",
+		})
+		result.OK = false
 	}
 	references := geoReferences(value)
 	if len(references) == 0 {

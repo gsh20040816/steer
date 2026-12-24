@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
+	M "github.com/sagernet/sing/common/metadata"
 	coreapply "github.com/steer-org/steer/go/internal/apply"
 	"github.com/steer-org/steer/go/internal/compiler"
 	"github.com/steer-org/steer/go/internal/generation"
@@ -29,8 +31,6 @@ import (
 	"github.com/steer-org/steer/go/internal/subscription"
 	"github.com/steer-org/steer/go/internal/uistate"
 	"github.com/steer-org/steer/go/internal/wireguard"
-	"github.com/sagernet/sing-box/adapter"
-	M "github.com/sagernet/sing/common/metadata"
 )
 
 var neRuntimeFiles = []generation.RuntimeFile{{Name: "platform.json"}, {Name: "local-rules.json"}}
@@ -129,6 +129,8 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 		return querySystem(ctx, req.Target)
 	case "node-resolve":
 		return resolveNode(ctx, paths.ConfigPath, req.Target)
+	case "smart-switch-probe":
+		return handleOfflineSmartSwitchProbe(ctx, req.Document)
 	case "preview-configuration":
 		return previewConfiguration(paths, req.Document)
 	case "validate":
