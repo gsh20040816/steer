@@ -5,7 +5,38 @@ import SteerShared
 #endif
 
 enum TunnelClient {
-    static func exchange(_ input: TunnelTransfer) async throws -> TunnelReceipt {
+    private static func isTransientXPCError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == NSCocoaErrorDomain && (ns.code == 4097 || ns.code == 4099)
+    }
+
+    private static func friendlyXPCError(_ error: Error) -> Error {
+        guard isTransientXPCError(error) else { return error }
+        return BackendClientError.processFailed(
+            "无法连接 Steer 系统扩展服务（macOS 尚未完成 Mach 服务注册，常见于扩展原地升级后）。请前往「网络与设置 → 系统组件」先卸载扩展再重新连接，或重启 Mac 后重试。（\(error.localizedDescription)）"
+        )
+    }
+
+    static func exchange(_ input: TunnelTransfer, retryTransientXPC: Bool = false) async throws -> TunnelReceipt {
+        let delays: [UInt64] = retryTransientXPC ? [0, 350_000_000, 700_000_000] : [0]
+        var lastError: Error?
+        for delay in delays {
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            do {
+                return try await exchangeOnce(input)
+            } catch {
+                lastError = error
+                if !retryTransientXPC || !isTransientXPCError(error) {
+                    throw friendlyXPCError(error)
+                }
+            }
+        }
+        throw friendlyXPCError(lastError ?? BackendClientError.invalidResponse)
+    }
+
+    private static func exchangeOnce(_ input: TunnelTransfer) async throws -> TunnelReceipt {
         let data = try PropertyListEncoder().encode(input)
         guard data.count <= TunnelSnapshot.limit else { throw CocoaError(.fileReadTooLarge) }
         let connection = NSXPCConnection(machServiceName: SteerConstants.machService, options: .privileged)
@@ -48,7 +79,7 @@ enum TunnelClient {
             legacy = try? Data(contentsOf: cache)
         }
         let input = try TunnelTransfer(snapshot: .read(paths, runtime: true), digest: digest, legacyCache: legacy)
-        guard let token = try await exchange(input).token else { throw BackendClientError.invalidResponse }
+        guard let token = try await exchange(input, retryTransientXPC: starting).token else { throw BackendClientError.invalidResponse }
         return (token, input.snapshot.files[TunnelSnapshot.selection])
     }
 

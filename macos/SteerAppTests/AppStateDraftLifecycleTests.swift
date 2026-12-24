@@ -676,6 +676,8 @@ final class AppStateDraftLifecycleTests: XCTestCase {
         XCTAssertTrue(model.isDirty)
         XCTAssertEqual(model.runtime.generationID, "active-original")
         XCTAssertTrue(model.message.contains("已保存，但应用失败"))
+        XCTAssertEqual(model.operationErrorTitle, "启动 Steer 失败")
+        XCTAssertFalse(model.operationErrorDetail.isEmpty)
         let saved = await backend.savedSnapshot()
         XCTAssertTrue(saved.document.contains(#""enabled" : true"#))
         XCTAssertFalse(saved.document.contains(#""log_level" : "debug""#))

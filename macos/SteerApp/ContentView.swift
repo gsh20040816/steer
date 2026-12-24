@@ -45,6 +45,9 @@ struct ContentView: View, Equatable {
             SidebarView(model: model, navigation: model.navigation)
         } detail: {
             PageView(model: model, navigation: model.navigation)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    OperationErrorBanner(model: model)
+                }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     PendingChangesInset(model: model)
                 }
@@ -85,6 +88,49 @@ private struct PrimaryToolbarActions: View {
         .help("刷新服务运行状态")
         .disabled(model.isBusy || model.pendingDraftAction != nil)
         .onChange(of: model.runtime.generationID) { _ in TelemetryMonitor.shared.invalidateDelays() }
+    }
+}
+
+private struct OperationErrorBanner: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if !model.operationErrorDetail.isEmpty {
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.operationErrorTitle.isEmpty ? "启动或应用失败" : model.operationErrorTitle)
+                            .font(.callout.weight(.semibold))
+                        Text(model.operationErrorDetail)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    HStack(spacing: 8) {
+                        Button("系统组件") { model.navigateToDestination("system") }
+                            .controlSize(.small)
+                        Button("网络与日志") { model.navigateToDestination("diagnostics") }
+                            .controlSize(.small)
+                        Button {
+                            model.clearOperationError()
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("关闭错误提示")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.red.opacity(0.08))
+                Divider()
+            }
+        }
     }
 }
 
@@ -806,6 +852,29 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 status
+                if model.operationErrorDetail.isEmpty,
+                   let apply = model.runtime.lastApply?.result, !apply.ok,
+                   let errorText = apply.error, !errorText.isEmpty {
+                    GroupBox {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("上次启动或应用失败").font(.callout.weight(.semibold))
+                                Text(errorText)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            Button("系统组件") { model.navigateToDestination("system") }.controlSize(.small)
+                            Button("网络与日志") { model.navigateToDestination("diagnostics") }.controlSize(.small)
+                        }
+                        .padding(5)
+                    }
+                }
                 if let validation = model.validation, !validation.errors.isEmpty || !validation.warningGroups.isEmpty {
                     reminders(validation)
                 }

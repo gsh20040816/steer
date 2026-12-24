@@ -2197,6 +2197,20 @@ final class AppModel: ObservableObject {
     @Published var isDirty = false
     @Published var isBusy = false
     @Published var message = ""
+    @Published var operationErrorTitle = ""
+    @Published var operationErrorDetail = ""
+
+    func clearOperationError() {
+        operationErrorTitle = ""
+        operationErrorDetail = ""
+    }
+
+    func recordOperationError(title: String, detail: String) {
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        operationErrorTitle = title
+        operationErrorDetail = trimmed
+    }
     @Published var diagnosticsLog = ""
     @Published var versions = RuntimeVersions()
     @Published var systemComponentsInstalled = false
@@ -3177,11 +3191,14 @@ final class AppModel: ObservableObject {
                 self.validation = outcome.validation
             }
             if outcome.applied {
+                self.clearOperationError()
                 self.message = self.runtime.healthy
                     ? "已保存配置已应用，Steer 运行正常"
                     : "已保存配置已应用，Steer 已停用"
                 self.appendUnchangedRuntimeNotice(outcome)
             } else {
+                let reason = outcome.error.isEmpty ? "运行配置未改变，请查看「连接与诊断 → 网络与日志」。" : outcome.error
+                self.recordOperationError(title: "应用配置失败", detail: reason)
                 self.message = "已保存配置应用失败：\(outcome.error.isEmpty ? "运行配置未改变" : outcome.error)"
             }
         }
@@ -3189,6 +3206,7 @@ final class AppModel: ObservableObject {
 
     func setEnabledAndApply(_ enabled: Bool) {
         guard canToggleEnabled else { return }
+        clearOperationError()
         let document = rawJSON
         let sequence = draftMutationSequence
         let wasDirty = isDirty
@@ -3204,6 +3222,12 @@ final class AppModel: ObservableObject {
             // overwrite subscription changes that were not present in the draft.
             await self.refreshOverviewLifecycleIfAvailable()
             await self.refreshProbeResultsIfAvailable()
+            if outcome.applied {
+                self.clearOperationError()
+            } else {
+                let reason = outcome.error.isEmpty ? "未能完成操作，请查看「连接与诊断 → 网络与日志」。" : outcome.error
+                self.recordOperationError(title: enabled ? "启动 Steer 失败" : "停用 Steer 失败", detail: reason)
+            }
             self.message = outcome.applied
                 ? (enabled ? "Steer 已启用" : "Steer 已停用并清理运行资源")
                 : "启用状态已保存，但应用失败：\(outcome.error)"
@@ -5315,6 +5339,9 @@ final class AppModel: ObservableObject {
         if runtime != lifecycle.active {
             runtime = lifecycle.active
         }
+        if lifecycle.active.healthy {
+            clearOperationError()
+        }
     }
 
     private func refreshOverviewLifecycleIfAvailable() async {
@@ -5442,10 +5469,13 @@ final class AppModel: ObservableObject {
             validation = writeValidation
         }
         if !outcome.applied {
+            let reason = outcome.error.isEmpty ? "运行配置未改变，请查看「连接与诊断 → 网络与日志」。" : outcome.error
+            recordOperationError(title: "保存并应用失败", detail: reason)
             message = draftStayedAtSavedVersion
                 ? "配置已保存，但应用失败：\(outcome.error.isEmpty ? "运行配置未改变" : outcome.error)"
                 : "操作开始时的工作副本已保存但应用失败；期间产生的新修改仍未保存"
         } else {
+            clearOperationError()
             message = draftStayedAtSavedVersion
                 ? (runtime.healthy ? "配置已应用，Steer 运行正常" : "配置已保存，Steer 已停用")
                 : "操作开始时的工作副本已应用；期间产生的新修改仍未保存"
@@ -5499,6 +5529,7 @@ final class AppModel: ObservableObject {
                 try await operation()
             } catch {
                 message = error.localizedDescription
+                recordOperationError(title: "操作未完成", detail: error.localizedDescription)
             }
         }
     }

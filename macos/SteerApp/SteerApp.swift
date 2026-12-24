@@ -178,6 +178,15 @@ private struct MenuBarContent: View {
             model.setEnabledAndApply(!model.isRunning)
         }
         .disabled(!model.canToggleEnabled)
+        if !model.operationErrorDetail.isEmpty {
+            let preview = model.operationErrorDetail.count > 42
+                ? String(model.operationErrorDetail.prefix(42)) + "…"
+                : model.operationErrorDetail
+            Button("失败：\(preview)") {
+                openWindow(id: "main")
+                NSApplication.shared.activate(ignoringOtherApps: true)
+            }
+        }
         Divider()
         DraftActionButtons(model: model)
         Button("刷新状态") { model.refreshStatus() }
