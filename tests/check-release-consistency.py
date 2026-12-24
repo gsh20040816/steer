@@ -33,17 +33,18 @@ def same(label: str, *pairs: tuple[str, str]) -> str:
 
 release = read(".github/workflows/release.yml")
 jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    [^\n]*\n|\n)+)", release, re.M))
-for job in ("prepare", "openwrt", "macos", "publish"):
+for job in ("prepare", "openwrt", "macos", "macos-fallback", "publish"):
     if "    environment: release" not in jobs.get(job, ""):
         errors.append(f"{job}: missing release environment")
 if "secrets." in jobs.get("verify", "") or "    environment:" in jobs.get("verify", ""):
     errors.append("tag verification must not require signing credentials")
-for key in ("APPLE_TEAM_ID", "APP_BUNDLE_ID", "TUNNEL_BUNDLE_ID", "APP_GROUP_ID", "HOMEBREW_TAP_REPOSITORY"):
-    if "vars." + key not in jobs.get("macos", ""):
-        errors.append(f"macos: missing build variable {key}")
-for key in ("APPLE_NOTARY_KEY_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"):
-    if "secrets." + key not in jobs.get("macos", ""):
-        errors.append(f"macos: missing notary secret reference {key}")
+for job in ("macos", "macos-fallback"):
+    for key in ("APPLE_TEAM_ID", "APP_BUNDLE_ID", "TUNNEL_BUNDLE_ID", "APP_GROUP_ID", "HOMEBREW_TAP_REPOSITORY"):
+        if "vars." + key not in jobs.get(job, ""):
+            errors.append(f"{job}: missing build variable {key}")
+    for key in ("APPLE_NOTARY_KEY_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"):
+        if "secrets." + key not in jobs.get(job, ""):
+            errors.append(f"{job}: missing notary secret reference {key}")
 
 tap = read(".github/workflows/homebrew.yml")
 for job, mode in (("tap-check", "check"), ("homebrew", "publish")):
