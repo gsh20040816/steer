@@ -64,9 +64,12 @@ type KernelBypassStat struct {
 
 type SmartSwitchStatus struct {
 	RouteID         string `json:"route_id"`
+	PolicyID        string `json:"policy_id,omitempty"`
+	PolicyName      string `json:"policy_name,omitempty"`
 	UDP             bool   `json:"udp,omitempty"`
 	GroupTag        string `json:"group_tag,omitempty"`
 	AutoTag         string `json:"auto_tag"`
+	Active          bool   `json:"active,omitempty"`
 	Mode            string `json:"mode"`
 	Target          string `json:"target"`
 	TargetTag       string `json:"target_tag"`

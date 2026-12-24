@@ -38,7 +38,7 @@ func (s GroupSpec) resolvedKey() string {
 	if s.Key != "" {
 		return s.Key
 	}
-	return model.SelectorAutoKey(s.Config.Route, s.Config.UDP)
+	return s.Config.PolicyKey()
 }
 
 func (s GroupSpec) resolvedGroupTag() string {
@@ -52,7 +52,7 @@ func (s GroupSpec) resolvedAutoTag() string {
 	if s.AutoTag != "" {
 		return s.AutoTag
 	}
-	return compiler.RouteSmartOutboundTag(s.Config.Route, s.Config.UDP)
+	return compiler.RouteSmartPolicyOutboundTag(s.Config.Route, s.Config.UDP, s.Config.ID)
 }
 
 func (s GroupSpec) resolvedTargetTag(targetID string) string {
@@ -73,10 +73,12 @@ type ApplyFunc func(groupTag, autoTag, targetID, targetTag, detail string, isSta
 // allowing the controller to detect and repair external Clash API drift.
 type CurrentFunc func(autoTag string) string
 
-// ControllerOptions customizes timing and drift reconciliation (defaults are
-// tuned for real macOS Wi-Fi transitions; tests can shorten delays).
+// ControllerOptions customizes timing, drift reconciliation, and active-only
+// probing (defaults are tuned for real macOS Wi-Fi transitions; tests can
+// shorten delays).
 type ControllerOptions struct {
 	Current            CurrentFunc
+	OuterSelected      CurrentFunc
 	NetworkSettleDelay time.Duration
 	NetworkRetryDelay  time.Duration
 }
@@ -95,14 +97,16 @@ type groupWorker struct {
 }
 
 // Controller manages background and event-driven smart-switch evaluations for
-// every configured SelectorAuto group in one active runtime.
+// every configured SelectorAuto policy in one active runtime.
 type Controller struct {
-	dialer      Dialer
-	apply       ApplyFunc
-	current     CurrentFunc
-	settleDelay time.Duration
-	retryDelay  time.Duration
-	workers     map[string]*groupWorker
+	dialer        Dialer
+	apply         ApplyFunc
+	current       CurrentFunc
+	outerSelected CurrentFunc
+	settleDelay   time.Duration
+	retryDelay    time.Duration
+	workers       map[string]*groupWorker
+	byAutoTag     map[string]*groupWorker
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -171,9 +175,9 @@ func ExtractSpecs(value model.Intent) []GroupSpec {
 			continue
 		}
 		specs = append(specs, GroupSpec{
-			Key:        model.SelectorAutoKey(cfg.Route, cfg.UDP),
+			Key:        cfg.PolicyKey(),
 			GroupTag:   compiler.RouteGroupOutboundTag(cfg.Route, cfg.UDP),
-			AutoTag:    compiler.RouteSmartOutboundTag(cfg.Route, cfg.UDP),
+			AutoTag:    compiler.RouteSmartPolicyOutboundTag(cfg.Route, cfg.UDP, cfg.ID),
 			Config:     cfg,
 			Members:    members,
 			TargetTags: targetTags,
@@ -200,14 +204,16 @@ func StartControllerWithOptions(parent context.Context, specs []GroupSpec, diale
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c := &Controller{
-		dialer:      dialer,
-		apply:       apply,
-		current:     opts.Current,
-		settleDelay: settle,
-		retryDelay:  retry,
-		workers:     make(map[string]*groupWorker, len(specs)),
-		cancel:      cancel,
-		status:      make(map[string]Status, len(specs)),
+		dialer:        dialer,
+		apply:         apply,
+		current:       opts.Current,
+		outerSelected: opts.OuterSelected,
+		settleDelay:   settle,
+		retryDelay:    retry,
+		workers:       make(map[string]*groupWorker, len(specs)),
+		byAutoTag:     make(map[string]*groupWorker, len(specs)),
+		cancel:        cancel,
+		status:        make(map[string]Status, len(specs)),
 	}
 	for _, spec := range specs {
 		key := spec.resolvedKey()
@@ -221,15 +227,24 @@ func StartControllerWithOptions(parent context.Context, specs []GroupSpec, diale
 			wake:     make(chan triggerSignal, 1),
 		}
 		c.workers[key] = w
+		c.byAutoTag[autoTag] = w
+		active := opts.OuterSelected == nil || opts.OuterSelected(groupTag) == autoTag
+		detail := "等待首次探测…"
+		if !active {
+			detail = "待命（切换到此策略时自动探测）"
+		}
 		c.status[key] = Status{
-			RouteID:   spec.Config.Route,
-			UDP:       spec.Config.UDP,
-			GroupTag:  groupTag,
-			AutoTag:   autoTag,
-			Mode:      spec.Config.Mode,
-			Target:    spec.Config.Fallback,
-			TargetTag: spec.resolvedTargetTag(spec.Config.Fallback),
-			Detail:    "等待首次探测…",
+			RouteID:    spec.Config.Route,
+			PolicyID:   spec.Config.ID,
+			PolicyName: spec.Config.DisplayName(),
+			UDP:        spec.Config.UDP,
+			GroupTag:   groupTag,
+			AutoTag:    autoTag,
+			Active:     active,
+			Mode:       spec.Config.Mode,
+			Target:     spec.Config.Fallback,
+			TargetTag:  spec.resolvedTargetTag(spec.Config.Fallback),
+			Detail:     detail,
 		}
 		c.wg.Add(1)
 		go c.runWorker(ctx, w)
@@ -264,7 +279,7 @@ func (c *Controller) Trigger(reason string, immediate bool) {
 	}
 }
 
-// TriggerRoute schedules an evaluation for one specific selector route.
+// TriggerRoute schedules an evaluation for one specific policy key.
 func (c *Controller) TriggerRoute(routeID, reason string, immediate bool) bool {
 	if c == nil {
 		return false
@@ -275,6 +290,50 @@ func (c *Controller) TriggerRoute(routeID, reason string, immediate bool) bool {
 	}
 	enqueueTrigger(w.wake, triggerSignal{reason: reason, immediate: immediate})
 	return true
+}
+
+// TriggerAutoTag schedules an evaluation for the policy owning autoTag.
+func (c *Controller) TriggerAutoTag(autoTag, reason string, immediate bool) bool {
+	if c == nil {
+		return false
+	}
+	w, ok := c.byAutoTag[autoTag]
+	if !ok {
+		return false
+	}
+	enqueueTrigger(w.wake, triggerSignal{reason: reason, immediate: immediate})
+	return true
+}
+
+// NotifyGroupSelection updates active flags for policies on groupTag after an
+// outer selector change, immediately probing the newly selected smart policy
+// while pausing inactive ones.
+func (c *Controller) NotifyGroupSelection(groupTag, selectedTag string) {
+	if c == nil || groupTag == "" {
+		return
+	}
+	var toWake *groupWorker
+	c.mu.Lock()
+	for _, w := range c.workers {
+		if w.groupTag != groupTag {
+			continue
+		}
+		st := c.status[w.key]
+		if w.autoTag == selectedTag {
+			st.Active = true
+			toWake = w
+		} else {
+			st.Active = false
+			if st.LastCheckedUnix == 0 {
+				st.Detail = "待命（切换到此策略时自动探测）"
+			}
+		}
+		c.status[w.key] = st
+	}
+	c.mu.Unlock()
+	if toWake != nil {
+		enqueueTrigger(toWake.wake, triggerSignal{reason: "selected", immediate: true})
+	}
 }
 
 func enqueueTrigger(ch chan triggerSignal, sig triggerSignal) {
@@ -353,7 +412,27 @@ func (c *Controller) runWorker(ctx context.Context, w *groupWorker) {
 		return Evaluate(ectx, c.dialer, w.spec.Members, w.spec.Config)
 	}
 
+	isOuterActive := func() bool {
+		if c.outerSelected == nil {
+			return true
+		}
+		return c.outerSelected(w.groupTag) == w.autoTag
+	}
+
 	evaluateOnce := func(reason string, immediate bool) {
+		active := isOuterActive()
+		if !active && reason != "manual" && reason != "selected" {
+			c.mu.Lock()
+			if st, ok := c.status[w.key]; ok {
+				st.Active = false
+				if st.LastCheckedUnix == 0 {
+					st.Detail = "待命（切换到此策略时自动探测）"
+				}
+				c.status[w.key] = st
+			}
+			c.mu.Unlock()
+			return
+		}
 		isStartup := reason == "startup"
 		isNetworkChange := reason == "network-change"
 		if isNetworkChange {
@@ -444,9 +523,12 @@ func (c *Controller) runWorker(ctx context.Context, w *groupWorker) {
 		c.mu.Lock()
 		c.status[w.key] = Status{
 			RouteID:         w.spec.Config.Route,
+			PolicyID:        w.spec.Config.ID,
+			PolicyName:      w.spec.Config.DisplayName(),
 			UDP:             w.spec.Config.UDP,
 			GroupTag:        w.groupTag,
 			AutoTag:         w.autoTag,
+			Active:          isOuterActive(),
 			Mode:            w.spec.Config.Mode,
 			Target:          reportedTarget,
 			TargetTag:       reportedTag,

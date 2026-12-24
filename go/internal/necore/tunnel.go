@@ -373,6 +373,7 @@ func (m *TunnelManager) handleTelemetry(req OperationRequest) OperationResponse 
 		if err := telemetry.SelectProxy(ctx, clashAddr, req.Group, req.Target); err != nil {
 			return errResp(err.Error())
 		}
+		m.notifySmartSwitchSelection(req.Group, req.Target)
 		return OperationResponse{OK: true}
 	case "delay-test":
 		probeURL := ""

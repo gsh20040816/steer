@@ -156,4 +156,36 @@ func TestCompileMultiNodePoolWithSmartSwitch(t *testing.T) {
 	if udpOuter["default"] != "steer-route-proxy-udp-node-n1" {
 		t.Fatalf("expected UDP default_auto=false to keep first node default, got %#v", udpOuter["default"])
 	}
+
+	// Multiple named policies on the same primary pool emit separate inner selectors.
+	v.Main.SelectorAutos = []model.SelectorAuto{
+		{ID: "campus", Name: "校园网", Route: "proxy", Mode: "script", DefaultAuto: false, Fallback: "n1", Script: "def select(ctx):\n  return \"n1\"\n"},
+		{ID: "home", Name: "家庭网", Route: "proxy", Mode: "script", DefaultAuto: true, Fallback: model.SelectorAutoURLTestTarget, Script: "def select(ctx):\n  return \"@auto\"\n"},
+	}
+	outMulti := Compile(v, Options{StateDirectory: t.TempDir()})
+	byTagMulti := map[string]map[string]any{}
+	for _, raw := range outMulti.SingBox["outbounds"].([]any) {
+		m := raw.(map[string]any)
+		byTagMulti[m["tag"].(string)] = m
+	}
+	if _, ok := byTagMulti["steer-route-proxy-smart-campus"]; !ok {
+		t.Fatal("missing steer-route-proxy-smart-campus")
+	}
+	if _, ok := byTagMulti["steer-route-proxy-smart-home"]; !ok {
+		t.Fatal("missing steer-route-proxy-smart-home")
+	}
+	outerMulti := byTagMulti["steer-route-proxy"]
+	if outerMulti["default"] != "steer-route-proxy-smart-home" {
+		t.Fatalf("expected default policy steer-route-proxy-smart-home, got %#v", outerMulti["default"])
+	}
+	wantMultiOuter := []string{
+		"steer-route-proxy-node-n1",
+		"steer-route-proxy-node-n2",
+		"steer-route-proxy-auto",
+		"steer-route-proxy-smart-campus",
+		"steer-route-proxy-smart-home",
+	}
+	if !slices.Equal(outerMulti["outbounds"].([]string), wantMultiOuter) {
+		t.Fatalf("unexpected multi-policy outer outbounds: %#v", outerMulti["outbounds"])
+	}
 }

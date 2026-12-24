@@ -87,9 +87,12 @@ func (pending nextExits) resolve(value model.Intent) map[string]string {
 			if p.ID.UDP {
 				continue
 			}
-			if p.Kind == "smart" && p.Target == tag+"-smart" {
-				if _, hasAuto := value.SelectorAutoForTarget(r.ID, false); hasAuto {
-					result[tag] = p.Target
+			if p.Kind == "smart" {
+				for _, cfg := range value.SelectorAutosForTarget(r.ID, false) {
+					if compiler.RouteSmartPolicyOutboundTag(r.ID, false, cfg.ID) == p.Target {
+						result[tag] = p.Target
+						break
+					}
 				}
 				continue
 			}
@@ -110,9 +113,12 @@ func (pending nextExits) resolve(value model.Intent) map[string]string {
 			}
 			if p.Kind == "auto" && p.Target == tag+"-auto" {
 				result[tag] = p.Target
-			} else if p.Kind == "smart" && p.Target == tag+"-smart" {
-				if _, hasAuto := value.SelectorAutoForTarget(r.ID, p.ID.UDP); hasAuto {
-					result[tag] = p.Target
+			} else if p.Kind == "smart" {
+				for _, cfg := range value.SelectorAutosForTarget(r.ID, p.ID.UDP) {
+					if compiler.RouteSmartPolicyOutboundTag(r.ID, p.ID.UDP, cfg.ID) == p.Target {
+						result[tag] = p.Target
+						break
+					}
 				}
 			} else if p.Kind == "node" {
 				for _, id := range pool {

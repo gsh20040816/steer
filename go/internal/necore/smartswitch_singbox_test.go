@@ -431,3 +431,118 @@ func TestSmartSwitchMultiNodePoolAndLiveSingBox(t *testing.T) {
 	ctrl.Trigger("network-change", true)
 	waitForSmartTarget("steer-route-proxy-auto")
 }
+
+func TestSmartSwitchMultiPolicyActiveOnlyProbing(t *testing.T) {
+	var campusOK atomic.Bool
+	campusOK.Store(true)
+	mockAddr, closeDNS := startMockHomeDNSServer(t, &campusOK)
+	defer closeDNS()
+
+	v := model.Intent{
+		Main: model.Main{
+			ID: "main", SchemaVersion: model.SchemaVersion, Enabled: true, LogLevel: "error",
+			ProbeDirectURL: "https://direct.example/", ProbeProxyURL: "https://proxy.example/", SpeedtestProxyURL: "https://speed.example/",
+			SelectorAutos: []model.SelectorAuto{
+				{
+					ID: "campus", Name: "校园 DNS", Route: "campus", Mode: "rules", DefaultAuto: true, Fallback: "proxy", IntervalSeconds: 60, FailThreshold: 1,
+					Rules: []model.SelectorAutoRule{{
+						Name: "校园 DNS 可达", Target: "direct",
+						Probes: []model.SelectorAutoProbe{{Kind: "dns", Server: "192.0.2.53", Port: 53, Domain: "intranet.campus.example"}},
+					}},
+				},
+				{
+					ID: "alt", Name: "备用策略", Route: "campus", Mode: "rules", DefaultAuto: false, Fallback: "direct", IntervalSeconds: 60, FailThreshold: 1,
+					Rules: []model.SelectorAutoRule{{
+						Name: "备用探测", Target: "proxy",
+						Probes: []model.SelectorAutoProbe{{Kind: "dns", Server: "192.0.2.53", Port: 53, Domain: "intranet.campus.example"}},
+					}},
+				},
+			},
+		},
+		Bootstrap: model.Bootstrap{ID: "bootstrap", Protocol: "udp", Server: "1.1.1.1", ServerPort: 53, Strategy: "prefer_ipv4"},
+		Nodes:     []model.Node{{ID: "n1", Enabled: true, Type: "socks", Server: "198.51.100.1", ServerPort: 1080}},
+		Routes: []model.Route{
+			{ID: "direct", Enabled: true, Kind: "direct"},
+			{ID: "proxy", Enabled: true, Kind: "single", Node: "n1"},
+			{ID: "campus", Enabled: true, Name: "校园网", Kind: "selector", Members: []string{"direct", "proxy"}},
+		},
+		DNSProfiles: []model.DNSProfile{{ID: "public", Enabled: true, Protocol: "udp", Server: "1.1.1.1", ServerPort: 53}},
+		Rules:       []model.Rule{{ID: "default", Enabled: true, Default: true, DNSProfile: "public", Route: "campus"}},
+	}
+
+	if check := model.Validate(v); !check.OK {
+		t.Fatalf("multi-policy intent validation failed: %+v", check.Errors)
+	}
+
+	stateDir := t.TempDir()
+	compiled := compiler.Compile(v, compiler.Options{StateDirectory: stateDir, ClashAPIListen: "off"})
+	if routeObj, ok := compiled.SingBox["route"].(map[string]any); ok {
+		delete(routeObj, "auto_detect_interface")
+	}
+	raw, err := json.Marshal(compiled.SingBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := startSingBoxEngine(raw, stateDir, &checkPlatformStub{}, nil)
+	if err != nil {
+		t.Fatalf("start sing-box multi-policy: %v", err)
+	}
+	defer engine.Close()
+
+	directOB, _ := engine.box.Outbound().Outbound("steer-route-direct")
+	outerOB, _ := engine.box.Outbound().Outbound("steer-route-campus")
+	outerSel := outerOB.(*group.Selector)
+	if outerSel.Selected("tcp").Tag() != "steer-route-campus-smart-campus" {
+		t.Fatalf("expected default active policy steer-route-campus-smart-campus, got %s", outerSel.Selected("tcp").Tag())
+	}
+
+	dialer := redirectDialer{inner: neSmartSwitchDialer{outbound: directOB}, from: "192.0.2.53:53", target: mockAddr}
+	currentFn := func(tag string) string { return currentSmartSwitchSelection(engine, tag) }
+	ctrl := smartswitch.StartControllerWithOptions(
+		engine.runContext,
+		smartswitch.ExtractSpecs(v),
+		dialer,
+		func(groupTag, autoTag, targetID, targetTag, detail string, isStartup bool) error {
+			return applySmartSwitchToEngine(engine, nil, groupTag, autoTag, targetID, targetTag, detail, isStartup)
+		},
+		smartswitch.ControllerOptions{
+			Current:            currentFn,
+			OuterSelected:      currentFn,
+			NetworkSettleDelay: 10 * time.Millisecond,
+			NetworkRetryDelay:  10 * time.Millisecond,
+		},
+	)
+	defer ctrl.Stop()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := ctrl.Snapshot()
+		if snap["campus#campus"].LastCheckedUnix > 0 && snap["campus#campus"].Target == "direct" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	snap := ctrl.Snapshot()
+	if !snap["campus#campus"].Active || snap["campus#campus"].Target != "direct" {
+		t.Fatalf("expected active campus policy to probe and pick direct, got %+v", snap["campus#campus"])
+	}
+	if snap["campus#alt"].Active || snap["campus#alt"].LastCheckedUnix != 0 {
+		t.Fatalf("expected inactive alt policy to stay idle with zero probes, got %+v", snap["campus#alt"])
+	}
+
+	// Switch outer selector to alt policy -> NotifyGroupSelection wakes alt immediately and pauses campus.
+	if !outerSel.SelectOutbound("steer-route-campus-smart-alt") {
+		t.Fatal("failed to select alt smart policy")
+	}
+	ctrl.NotifyGroupSelection("steer-route-campus", "steer-route-campus-smart-alt")
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		s := ctrl.Snapshot()
+		if s["campus#alt"].Active && s["campus#alt"].LastCheckedUnix > 0 && s["campus#alt"].Target == "proxy" && !s["campus#campus"].Active {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for alt policy activation, got %+v", ctrl.Snapshot())
+}

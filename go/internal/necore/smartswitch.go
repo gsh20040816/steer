@@ -87,15 +87,18 @@ func (m *TunnelManager) startSmartSwitchIfNeededLocked(value model.Intent) {
 	applyFn := func(groupTag, autoTag, targetID, targetTag, detail string, isStartup bool) error {
 		return applySmartSwitchToEngine(engine, logs, groupTag, autoTag, targetID, targetTag, detail, isStartup)
 	}
-	currentFn := func(autoTag string) string {
-		return currentSmartSwitchSelection(engine, autoTag)
+	currentFn := func(tag string) string {
+		return currentSmartSwitchSelection(engine, tag)
 	}
 	m.smartSwitch = smartswitch.StartControllerWithOptions(
 		engine.runContext,
 		specs,
 		dialer,
 		applyFn,
-		smartswitch.ControllerOptions{Current: currentFn},
+		smartswitch.ControllerOptions{
+			Current:       currentFn,
+			OuterSelected: currentFn,
+		},
 	)
 }
 
@@ -181,11 +184,20 @@ func (m *TunnelManager) isInternalSmartSwitchGroupLocked(groupTag string) bool {
 		return false
 	}
 	for _, cfg := range m.activeValue.Main.SelectorAutos {
-		if compiler.RouteSmartOutboundTag(cfg.Route, cfg.UDP) == clean {
+		if compiler.RouteSmartPolicyOutboundTag(cfg.Route, cfg.UDP, cfg.ID) == clean {
 			return true
 		}
 	}
 	return false
+}
+
+func (m *TunnelManager) notifySmartSwitchSelection(groupTag, selectedTag string) {
+	m.mu.Lock()
+	ctrl := m.smartSwitch
+	m.mu.Unlock()
+	if ctrl != nil {
+		ctrl.NotifyGroupSelection(strings.TrimSpace(groupTag), strings.TrimSpace(selectedTag))
+	}
 }
 
 func (m *TunnelManager) triggerSmartSwitch(routeID string) OperationResponse {
@@ -197,7 +209,7 @@ func (m *TunnelManager) triggerSmartSwitch(routeID string) OperationResponse {
 	}
 	clean := strings.TrimSpace(routeID)
 	if clean != "" {
-		if !ctrl.TriggerRoute(clean, "manual", true) {
+		if !ctrl.TriggerRoute(clean, "manual", true) && !ctrl.TriggerAutoTag(clean, "manual", true) {
 			return errResp("该出口组未启用智能切换")
 		}
 	} else {

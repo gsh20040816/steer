@@ -797,7 +797,7 @@ struct OverviewView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var monitor: TelemetryMonitor = .shared
     @ObservedObject var pins: OverviewPins = .shared
-    @State private var editingSmartSwitch: SelectorAutoEditorTarget?
+    @State private var managingSmartSwitch: SelectorAutoManagerTarget?
 
     private var live: Bool { model.isRunning && monitor.available }
     private var hasProblem: Bool { model.runtimeHasProblem }
@@ -836,8 +836,8 @@ struct OverviewView: View {
             model.refreshNextExits()
             model.validateCleanInitialDraftIfNeeded()
         }
-        .sheet(item: $editingSmartSwitch) { target in
-            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
+        .sheet(item: $managingSmartSwitch) { target in
+            SelectorAutoManagerSheet(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
         }
     }
 
@@ -967,9 +967,9 @@ struct OverviewView: View {
     private func pinActions(_ pin: OverviewPin, group: RoutingGraph.Group?) -> some View {
         Menu {
             if let group, group.smartSwitchEligible, model.canEditDraft {
-                let configured = model.selectorAuto(for: group.pinKey.route, udp: group.pinKey.udp) != nil
-                Button(configured ? "编辑智能切换…" : "配置智能切换…") {
-                    editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
+                let count = model.selectorAutos(for: group.pinKey.route, udp: group.pinKey.udp).count
+                Button(count > 0 ? "管理智能切换策略 (\(count))…" : "配置智能切换…") {
+                    managingSmartSwitch = SelectorAutoManagerTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
                 }
                 Divider()
             }
@@ -1078,8 +1078,7 @@ private struct PinnedGroupRow: View {
         guard let choice else { return "未确认当前出口" }
         if choice.smartSwitch, let tag = monitor.proxies[choice.id]?.now,
            let actual = group.choices.first(where: { $0.id == tag && !$0.smartSwitch }) {
-            let statusKey = SelectorAutoDraft.statusKey(route: group.pinKey.route, udp: group.pinKey.udp)
-            let status = monitor.smartSwitches[statusKey]
+            let status = monitor.smartSwitches.values.first { $0.autoTag == choice.id }
             let actualLabel: String = {
                 if actual.automatic, let nestedTag = monitor.proxies[actual.id]?.now,
                    let nested = group.choices.first(where: { $0.id == nestedTag && !$0.isVirtual }) {
@@ -1093,7 +1092,7 @@ private struct PinnedGroupRow: View {
                 if !status.matchedRule.isEmpty { return " · " + status.matchedRule }
                 return ""
             }()
-            return "智能切换 → " + actualLabel + suffix
+            return "\(choice.title) → \(actualLabel)\(suffix)"
         }
         if choice.automatic, let tag = monitor.proxies[choice.id]?.now,
            let actual = group.choices.first(where: { $0.id == tag && !$0.isVirtual }) {
@@ -1171,16 +1170,32 @@ private struct PinnedGroupRow: View {
     }
 
     private func choicesMenu(offline: Bool) -> some View {
-        Menu {
-            ForEach(group.choices) { item in
-                Button {
-                    group.pick(item.id, offline: offline, model: model, monitor: monitor)
-                } label: {
-                    let delay = (model.isRunning && selected != nil && !item.tunnel) ? monitor.delayMS(for: item.id) : nil
-                    let name = title(item) + (delay.map { "  ·  \($0) ms" } ?? "")
-                    if item.id == selected { Label(name, systemImage: "checkmark") }
-                    else { Text(name) }
-                }.disabled(!item.enabled)
+        let strategyChoices = group.choices.filter(\.isVirtual)
+        let concrete = group.concreteChoices
+        return Menu {
+            if !strategyChoices.isEmpty {
+                Section("切换策略") {
+                    ForEach(strategyChoices) { item in
+                        Button {
+                            group.pick(item.id, offline: offline, model: model, monitor: monitor)
+                        } label: {
+                            if item.id == selected { Label(title(item), systemImage: "checkmark") }
+                            else { Text(title(item)) }
+                        }.disabled(!item.enabled)
+                    }
+                }
+            }
+            Section(strategyChoices.isEmpty ? "可选出口" : "固定选择") {
+                ForEach(concrete) { item in
+                    Button {
+                        group.pick(item.id, offline: offline, model: model, monitor: monitor)
+                    } label: {
+                        let delay = (model.isRunning && selected != nil && !item.tunnel) ? monitor.delayMS(for: item.id) : nil
+                        let name = title(item) + (delay.map { "  ·  \($0) ms" } ?? "")
+                        if item.id == selected { Label(name, systemImage: "checkmark") }
+                        else { Text(name) }
+                    }.disabled(!item.enabled)
+                }
             }
         } label: {
             Text(choice.map(title) ?? (offline ? "预选出口…" : "暂不可用")).lineLimit(1)

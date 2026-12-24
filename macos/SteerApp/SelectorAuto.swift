@@ -5,9 +5,12 @@ import SwiftUI
 
 struct SmartSwitchRuntimeStatus: Decodable, Hashable, Sendable {
     let routeID: String
+    let policyID: String
+    let policyName: String
     let udp: Bool
     let groupTag: String
     let autoTag: String
+    let active: Bool
     let mode: String
     let target: String
     let targetTag: String
@@ -20,8 +23,10 @@ struct SmartSwitchRuntimeStatus: Decodable, Hashable, Sendable {
     let latencyMS: Int
 
     enum CodingKeys: String, CodingKey {
-        case udp, mode, target, detail, error
+        case udp, active, mode, target, detail, error
         case routeID = "route_id"
+        case policyID = "policy_id"
+        case policyName = "policy_name"
         case groupTag = "group_tag"
         case autoTag = "auto_tag"
         case targetTag = "target_tag"
@@ -35,9 +40,12 @@ struct SmartSwitchRuntimeStatus: Decodable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         routeID = try c.decodeIfPresent(String.self, forKey: .routeID) ?? ""
+        policyID = try c.decodeIfPresent(String.self, forKey: .policyID) ?? ""
+        policyName = try c.decodeIfPresent(String.self, forKey: .policyName) ?? ""
         udp = try c.decodeIfPresent(Bool.self, forKey: .udp) ?? false
         groupTag = try c.decodeIfPresent(String.self, forKey: .groupTag) ?? ""
         autoTag = try c.decodeIfPresent(String.self, forKey: .autoTag) ?? ""
+        active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? true
         mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
         target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
         targetTag = try c.decodeIfPresent(String.self, forKey: .targetTag) ?? ""
@@ -260,11 +268,24 @@ struct SelectorAutoRuleDraft: Identifiable, Equatable {
 
 struct SelectorAutoDraft: Equatable {
     static let urltestTarget = "@auto"
+    static let maxPerGroup = 8
 
     static func statusKey(route: String, udp: Bool) -> String {
         udp ? "\(route):udp" : route
     }
 
+    static func policyKey(route: String, udp: Bool, policyID: String) -> String {
+        let base = statusKey(route: route, udp: udp)
+        return policyID.isEmpty ? base : "\(base)#\(policyID)"
+    }
+
+    static func compiledTag(route: String, udp: Bool, policyID: String) -> String {
+        let base = "steer-route-\(route)\(udp ? "-udp" : "")-smart"
+        return policyID.isEmpty ? base : "\(base)-\(policyID)"
+    }
+
+    var id: String
+    var name: String
     var route: String
     var udp: Bool
     var mode: String // "rules" or "script"
@@ -276,8 +297,24 @@ struct SelectorAutoDraft: Equatable {
     var script: String
 
     var statusKey: String { Self.statusKey(route: route, udp: udp) }
+    var policyKey: String { Self.policyKey(route: route, udp: udp, policyID: id) }
+    var compiledTag: String { Self.compiledTag(route: route, udp: udp, policyID: id) }
+
+    var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if !id.isEmpty { return id }
+        return "智能切换"
+    }
+
+    var strategyLabel: String {
+        let title = displayName
+        return title == "智能切换" ? title : "智能 · \(title)"
+    }
 
     init(
+        id: String = "",
+        name: String = "",
         route: String,
         udp: Bool = false,
         mode: String = "rules",
@@ -288,6 +325,8 @@ struct SelectorAutoDraft: Equatable {
         rules: [SelectorAutoRuleDraft] = [],
         script: String = ""
     ) {
+        self.id = id
+        self.name = name
         self.route = route
         self.udp = udp
         self.mode = mode
@@ -301,6 +340,8 @@ struct SelectorAutoDraft: Equatable {
 
     init?(_ json: JSONValue) {
         guard let obj = json.objectValue, let route = obj["route"]?.stringValue, !route.isEmpty else { return nil }
+        self.id = obj["id"]?.stringValue ?? ""
+        self.name = obj["name"]?.stringValue ?? ""
         self.route = route
         self.udp = obj["udp"]?.boolValue ?? false
         self.mode = obj["mode"]?.stringValue ?? "rules"
@@ -318,6 +359,10 @@ struct SelectorAutoDraft: Equatable {
             "mode": .string(mode),
             "fallback": .string(fallback),
         ]
+        let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedID.isEmpty { obj["id"] = .string(trimmedID) }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty { obj["name"] = .string(trimmedName) }
         if udp { obj["udp"] = .bool(true) }
         if defaultAuto { obj["default_auto"] = .bool(true) }
         if intervalSeconds > 0 && intervalSeconds != 30 {
@@ -332,6 +377,18 @@ struct SelectorAutoDraft: Equatable {
             obj["rules"] = .array(rules.map(\.json))
         }
         return .object(obj)
+    }
+
+    static func defaultCampusDNSScript(primary: String, fallback: String) -> String {
+        """
+        def select(ctx):
+            # 经物理网卡直连探测指定 DNS 服务器是否可达（不依赖路由器网关或网段）
+            res = ctx.dns("10.0.0.53:53", "intranet.campus.example", timeout_ms=800)
+            if res.ok:
+                print("目标 DNS 可达，使用直连")
+                return "\(primary)"
+            return "\(fallback)"
+        """
     }
 
     static func defaultScript(primary: String, fallback: String) -> String {
@@ -349,9 +406,10 @@ struct SelectorAutoDraft: Equatable {
     static func defaultPoolScript(primary: String, fallback: String) -> String {
         """
         def select(ctx):
-            # 示例：在校园网/受限网段优先使用 TCP 稳定节点，其余环境交回「自动选优」(@auto)
-            if ctx.in_subnet("10.0.0.0/8"):
-                print("命中受限内网段，切到指定节点")
+            # 示例：目标内网 DNS 可达时切指定 TCP 稳定节点，否则交回「自动选优」(@auto)
+            res = ctx.dns("10.0.0.53:53", "intranet.campus.example", timeout_ms=800)
+            if res.ok:
+                print("目标 DNS 可达，切到指定节点")
                 return "\(primary)"
             return "\(fallback)"
         """
@@ -363,23 +421,72 @@ extension AppModel {
         (draftValue(in: "main", key: "selector_autos")?.arrayValue ?? []).compactMap(SelectorAutoDraft.init)
     }
 
+    func selectorAutos(for routeID: String, udp: Bool = false) -> [SelectorAutoDraft] {
+        selectorAutos.filter { $0.route == routeID && $0.udp == udp }
+    }
+
     func selectorAuto(for routeID: String, udp: Bool = false) -> SelectorAutoDraft? {
-        selectorAutos.first { $0.route == routeID && $0.udp == udp }
+        selectorAutos(for: routeID, udp: udp).first
+    }
+
+    func selectorAuto(for routeID: String, udp: Bool = false, policyID: String) -> SelectorAutoDraft? {
+        selectorAutos.first { $0.route == routeID && $0.udp == udp && $0.id == policyID }
+    }
+
+    func nextSmartPolicyID(for routeID: String, udp: Bool = false) -> String {
+        let existingIDs = Set(selectorAutos(for: routeID, udp: udp).map(\.id))
+        let existingRoutes = Set(draftItems(for: "routes").map(\.identifier))
+        let suffixPrefix = udp ? "\(routeID)-udp-smart-" : "\(routeID)-smart-"
+        for index in 1...99 {
+            let candidate = "s\(index)"
+            if !existingIDs.contains(candidate) && !existingRoutes.contains(suffixPrefix + candidate) {
+                return candidate
+            }
+        }
+        return "s\(existingIDs.count + 1)"
+    }
+
+    func upsertSelectorAuto(_ value: SelectorAutoDraft, replacingPolicyID: String? = nil) {
+        var list = selectorAutos
+        let matchID = replacingPolicyID ?? value.id
+        let pos = list.firstIndex { $0.route == value.route && $0.udp == value.udp && $0.id == matchID } ?? list.count
+        list.removeAll { $0.route == value.route && $0.udp == value.udp && ($0.id == matchID || $0.id == value.id) }
+        if value.defaultAuto {
+            for idx in list.indices where list[idx].route == value.route && list[idx].udp == value.udp {
+                list[idx].defaultAuto = false
+            }
+        }
+        list.insert(value, at: min(pos, list.count))
+        let encoded = list.map(\.json)
+        setDraftValue(in: "main", key: "selector_autos", value: encoded.isEmpty ? nil : .array(encoded))
+    }
+
+    func removeSelectorAuto(routeID: String, udp: Bool = false, policyID: String) {
+        var list = selectorAutos
+        list.removeAll { $0.route == routeID && $0.udp == udp && $0.id == policyID }
+        let encoded = list.map(\.json)
+        setDraftValue(in: "main", key: "selector_autos", value: encoded.isEmpty ? nil : .array(encoded))
+    }
+
+    func setDefaultSelectorAuto(routeID: String, udp: Bool = false, policyID: String?) {
+        var list = selectorAutos
+        for idx in list.indices where list[idx].route == routeID && list[idx].udp == udp {
+            list[idx].defaultAuto = (policyID != nil && list[idx].id == policyID)
+        }
+        let encoded = list.map(\.json)
+        setDraftValue(in: "main", key: "selector_autos", value: encoded.isEmpty ? nil : .array(encoded))
     }
 
     func updateSelectorAuto(_ routeID: String, udp: Bool = false, value: SelectorAutoDraft?) {
-        guard value == nil || (value?.route == routeID && value?.udp == udp) else { return }
-        var records = draftValue(in: "main", key: "selector_autos")?.arrayValue ?? []
-        let pos = records.firstIndex {
-            guard let item = SelectorAutoDraft($0) else { return false }
-            return item.route == routeID && item.udp == udp
-        } ?? records.count
-        records.removeAll {
-            guard let item = SelectorAutoDraft($0) else { return false }
-            return item.route == routeID && item.udp == udp
+        if let value {
+            guard value.route == routeID && value.udp == udp else { return }
+            upsertSelectorAuto(value, replacingPolicyID: value.id)
+        } else {
+            var list = selectorAutos
+            list.removeAll { $0.route == routeID && $0.udp == udp }
+            let encoded = list.map(\.json)
+            setDraftValue(in: "main", key: "selector_autos", value: encoded.isEmpty ? nil : .array(encoded))
         }
-        if let value { records.insert(value.json, at: min(pos, records.count)) }
-        setDraftValue(in: "main", key: "selector_autos", value: records.isEmpty ? nil : .array(records))
     }
 
     func selectorSmartSwitchIsNodePool(routeID: String) -> Bool {
@@ -421,7 +528,7 @@ extension AppModel {
     }
 }
 
-struct SelectorAutoEditorTarget: Identifiable {
+struct SelectorAutoManagerTarget: Identifiable {
     let routeID: String
     let udp: Bool
     let title: String
@@ -435,11 +542,149 @@ struct SelectorAutoEditorTarget: Identifiable {
     }
 }
 
+struct SelectorAutoEditorTarget: Identifiable {
+    let routeID: String
+    let udp: Bool
+    let title: String
+    let policyID: String? // nil = create new policy
+
+    var id: String {
+        let base = SelectorAutoDraft.statusKey(route: routeID, udp: udp)
+        if let policyID { return "\(base)#edit:\(policyID)" }
+        return "\(base)#new"
+    }
+
+    init(id routeID: String, udp: Bool = false, title: String, policyID: String? = nil) {
+        self.routeID = routeID
+        self.udp = udp
+        self.title = title
+        self.policyID = policyID
+    }
+}
+
+struct SelectorAutoManagerSheet: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var monitor: TelemetryMonitor = .shared
+    let routeID: String
+    let udp: Bool
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var editingTarget: SelectorAutoEditorTarget?
+
+    private var policies: [SelectorAutoDraft] {
+        model.selectorAutos(for: routeID, udp: udp)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("智能切换策略 · \(title)").font(.title2.weight(.semibold))
+                    Text("可为同一出口组配置多条智能切换策略，在分流图「策略」层随时切换。仅激活中的策略会在后台探测。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: nil)
+                } label: {
+                    Label("新建策略", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(policies.count >= SelectorAutoDraft.maxPerGroup)
+            }
+            .padding(18)
+            Divider()
+
+            if policies.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "wand.and.stars").font(.largeTitle).foregroundStyle(.secondary)
+                    Text("尚未配置智能切换策略").font(.headline)
+                    Text("添加基于目标 DNS 可达性、TCP/HTTP 探针或 Starlark 脚本的策略后，可在分流图「出口组 → 策略 → 节点」中一键切换。")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+                    Button("新建第一条策略…") {
+                        editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: nil)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(24)
+            } else {
+                List {
+                    ForEach(policies, id: \.policyKey) { policy in
+                        let status = model.isRunning ? monitor.smartSwitches.values.first(where: { $0.autoTag == policy.compiledTag }) : nil
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(policy.displayName).fontWeight(.semibold)
+                                    Text(policy.mode == "script" ? "Starlark 脚本" : "规则探针（\(policy.rules.count) 条）")
+                                        .font(.caption2)
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(.quaternary, in: Capsule())
+                                    if policy.defaultAuto {
+                                        Text("默认")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(Color.accentColor)
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                    }
+                                }
+                                Text("兜底：\(policy.fallback == SelectorAutoDraft.urltestTarget ? "自动选优" : policy.fallback) · 每 \(policy.intervalSeconds) 秒 · 防抖 \(policy.failThreshold) 次")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if let status {
+                                    Text(status.active ? (status.error.isEmpty ? "运行中 · \(status.detail)" : "探测异常：\(status.error)") : "待命（未选中）")
+                                        .font(.caption)
+                                        .foregroundStyle(status.error.isEmpty ? Color.secondary : Color.orange)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            Button(policy.defaultAuto ? "取消默认" : "设为默认") {
+                                model.setDefaultSelectorAuto(routeID: routeID, udp: udp, policyID: policy.defaultAuto ? nil : policy.id)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button("编辑") {
+                                editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: policy.id)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button(role: .destructive) {
+                                model.removeSelectorAuto(routeID: routeID, udp: udp, policyID: policy.id)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("删除此策略")
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
+            Divider()
+            HStack {
+                Text("共 \(policies.count) / \(SelectorAutoDraft.maxPerGroup) 条策略 · 仅保存在本机")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(16)
+        }
+        .frame(width: 600, height: 420)
+        .sheet(item: $editingTarget) { target in
+            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title, policyID: target.policyID)
+        }
+    }
+}
+
 struct SelectorAutoEditor: View {
     @ObservedObject var model: AppModel
     let routeID: String
     let udp: Bool
     let title: String
+    let editingPolicyID: String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft: SelectorAutoDraft
@@ -453,7 +698,7 @@ struct SelectorAutoEditor: View {
     private let hasExisting: Bool
     private let isNodePool: Bool
 
-    init(model: AppModel, routeID: String, udp: Bool = false, title: String) {
+    init(model: AppModel, routeID: String, udp: Bool = false, title: String, policyID: String? = nil) {
         self.model = model
         self.routeID = routeID
         self.udp = udp
@@ -462,7 +707,13 @@ struct SelectorAutoEditor: View {
         self.members = list
         let pool = model.selectorSmartSwitchIsNodePool(routeID: routeID)
         self.isNodePool = pool
-        let existing = model.selectorAuto(for: routeID, udp: udp)
+        let existing: SelectorAutoDraft?
+        if let policyID {
+            existing = model.selectorAuto(for: routeID, udp: udp, policyID: policyID)
+        } else {
+            existing = nil
+        }
+        self.editingPolicyID = existing?.id
         self.hasExisting = existing != nil
         let primary = list.first?.id ?? ""
         let defaultFallback = pool && list.contains(where: { $0.id == SelectorAutoDraft.urltestTarget })
@@ -470,28 +721,33 @@ struct SelectorAutoEditor: View {
             : (list.dropFirst().first?.id ?? primary)
         let starterScript = pool
             ? SelectorAutoDraft.defaultPoolScript(primary: primary, fallback: defaultFallback)
-            : SelectorAutoDraft.defaultScript(primary: primary, fallback: defaultFallback)
+            : SelectorAutoDraft.defaultCampusDNSScript(primary: primary, fallback: defaultFallback)
         if var loaded = existing {
             if loaded.rules.isEmpty {
-                loaded.rules = [SelectorAutoRuleDraft(name: "主环境", target: primary, probes: [SelectorAutoProbeDraft()])]
+                loaded.rules = [SelectorAutoRuleDraft(name: "目标 DNS 可达", target: primary, probes: [SelectorAutoProbeDraft()])]
             }
             if loaded.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 loaded.script = starterScript
             }
             _draft = State(initialValue: loaded)
         } else {
-            let initialRules: [SelectorAutoRuleDraft] = pool
-                ? [SelectorAutoRuleDraft(name: "受限内网选指定节点", target: primary, probes: [
-                    SelectorAutoProbeDraft(kind: "subnet", cidrs: "10.0.0.0/8")
-                ])]
-                : [SelectorAutoRuleDraft(name: "家庭路由器 TXT 标识", target: primary, probes: [
-                    SelectorAutoProbeDraft(kind: "dns", server: "192.168.1.1", domain: "probe.home.arpa", qtype: "TXT", expectText: "home-lan-token")
-                ])]
+            let newID = model.nextSmartPolicyID(for: routeID, udp: udp)
+            let existingList = model.selectorAutos(for: routeID, udp: udp)
+            let defaultName = existingList.isEmpty ? (pool ? "按环境选节点" : "DNS 可达切换") : "智能策略 \(existingList.count + 1)"
+            let initialRules: [SelectorAutoRuleDraft] = [
+                SelectorAutoRuleDraft(
+                    name: pool ? "内网 DNS 可达选指定节点" : "目标 DNS 可达直连",
+                    target: primary,
+                    probes: [SelectorAutoProbeDraft(kind: "dns", server: "", domain: "")]
+                )
+            ]
             _draft = State(initialValue: SelectorAutoDraft(
+                id: newID,
+                name: defaultName,
                 route: routeID,
                 udp: udp,
                 mode: "rules",
-                defaultAuto: true,
+                defaultAuto: existingList.isEmpty,
                 fallback: defaultFallback,
                 intervalSeconds: 30,
                 failThreshold: 2,
@@ -523,15 +779,15 @@ struct SelectorAutoEditor: View {
                 }
                 Spacer()
                 Menu("套用模板") {
+                    Button("目标 DNS 可达直连 / 不可达切备用（如校园 DNS）") { applyCampusDNSTemplate() }
+                    Button("Starlark 脚本 · 目标 DNS 可达切换") { applyCampusScriptTemplate() }
                     if isNodePool {
-                        Button("受限内网选指定节点，其余自动选优（Starlark）") { applyPoolScriptTemplate() }
-                        Divider()
+                        Button("Starlark 脚本 · 内网 DNS 选指定节点，其余自动选优") { applyPoolScriptTemplate() }
                     }
-                    Button("家庭路由器 DNS TXT（防泛解析误判）") { applyHomeDNSTemplate() }
-                    Button("内网 / 校园 DNS（占位示例）") { applyCampusDNSTemplate() }
-                    Button("家庭路由器 HTTPS 证书指纹") { applyHomeHTTPSTemplate() }
                     Divider()
-                    Button("Starlark 脚本 · 家庭路由器示例") { applyScriptTemplate() }
+                    Button("家庭路由器 DNS TXT（防泛解析误判）") { applyHomeDNSTemplate() }
+                    Button("家庭路由器 HTTPS 证书指纹") { applyHomeHTTPSTemplate() }
+                    Button("Starlark 脚本 · 家庭路由器 TXT 示例") { applyScriptTemplate() }
                 }
                 .menuStyle(.borderedButton)
                 .controlSize(.small)
@@ -541,13 +797,16 @@ struct SelectorAutoEditor: View {
 
             Form {
                 Section("基本策略") {
+                    TextField("策略名称（例如：校园 DNS / 家庭内网）", text: $draft.name)
+                        .textFieldStyle(.roundedBorder)
+
                     Picker("探测方式", selection: $draft.mode) {
                         Text("规则探测（DNS / TCP / HTTP / 网段）").tag("rules")
                         Text("开放脚本（内嵌 Starlark 沙盒）").tag("script")
                     }
                     .pickerStyle(.segmented)
 
-                    Toggle("默认启用「智能切换」", isOn: $draft.defaultAuto)
+                    Toggle("启动时默认启用此智能切换策略", isOn: $draft.defaultAuto)
 
                     Picker("兜底出口（未命中或异常时）", selection: $draft.fallback) {
                         ForEach(members, id: \.id) { member in
@@ -575,16 +834,16 @@ struct SelectorAutoEditor: View {
 
             Divider()
             HStack {
-                if hasExisting {
-                    Button("移除智能切换", role: .destructive) {
-                        model.updateSelectorAuto(routeID, udp: udp, value: nil)
+                if hasExisting, let existingID = editingPolicyID {
+                    Button("删除此策略", role: .destructive) {
+                        model.removeSelectorAuto(routeID: routeID, udp: udp, policyID: existingID)
                         dismiss()
                     }
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("确定") {
-                    model.updateSelectorAuto(routeID, udp: udp, value: draft)
+                    model.upsertSelectorAuto(draft, replacingPolicyID: editingPolicyID)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -695,7 +954,7 @@ struct SelectorAutoEditor: View {
             switch value.kind {
             case "dns":
                 HStack(spacing: 8) {
-                    TextField("DNS 服务器 IP（如 192.168.1.1）", text: probe.server)
+                    TextField("DNS 服务器 IP（如校园网 DNS IP）", text: probe.server)
                         .textFieldStyle(.roundedBorder)
                     TextField("端口 53", text: probe.port)
                         .textFieldStyle(.roundedBorder)
@@ -709,7 +968,7 @@ struct SelectorAutoEditor: View {
                     .frame(width: 68)
                 }
                 HStack(spacing: 8) {
-                    TextField("查询域名（如 probe.home.arpa）", text: probe.domain)
+                    TextField("查询域名（如 intranet.campus.example）", text: probe.domain)
                         .textFieldStyle(.roundedBorder)
                     if value.qtype.uppercased() == "TXT" {
                         TextField("期望 TXT 文本（防泛解析误判）", text: probe.expectText)
@@ -878,8 +1137,8 @@ struct SelectorAutoEditor: View {
     private func applyHomeDNSTemplate() {
         let primary = members.first(where: { $0.id == "direct" })?.id ?? members.first?.id ?? ""
         let fallback = defaultFallbackID(excluding: primary)
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = "家庭路由器 TXT" }
         draft.mode = "rules"
-        draft.defaultAuto = true
         draft.fallback = fallback
         draft.rules = [SelectorAutoRuleDraft(
             name: "家庭路由器 TXT 标识",
@@ -891,21 +1150,30 @@ struct SelectorAutoEditor: View {
     private func applyCampusDNSTemplate() {
         let primary = members.first(where: { $0.id == "direct" })?.id ?? members.first?.id ?? ""
         let fallback = defaultFallbackID(excluding: primary)
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = "校园 DNS" }
         draft.mode = "rules"
-        draft.defaultAuto = true
         draft.fallback = fallback
         draft.rules = [SelectorAutoRuleDraft(
-            name: "内网 / 校园 DNS",
+            name: "目标 DNS 可达直连",
             target: primary,
-            probes: [SelectorAutoProbeDraft(kind: "dns", server: "10.0.0.53", domain: "intranet.campus.example")]
+            probes: [SelectorAutoProbeDraft(kind: "dns", server: "10.0.0.53", domain: "intranet.campus.example", timeoutMS: "800")]
         )]
+    }
+
+    private func applyCampusScriptTemplate() {
+        let primary = members.first(where: { $0.id == "direct" })?.id ?? members.first?.id ?? ""
+        let fallback = defaultFallbackID(excluding: primary)
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = "校园 DNS 脚本" }
+        draft.mode = "script"
+        draft.fallback = fallback
+        draft.script = SelectorAutoDraft.defaultCampusDNSScript(primary: primary, fallback: fallback)
     }
 
     private func applyHomeHTTPSTemplate() {
         let primary = members.first(where: { $0.id == "direct" })?.id ?? members.first?.id ?? ""
         let fallback = defaultFallbackID(excluding: primary)
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = "家庭 HTTPS 指纹" }
         draft.mode = "rules"
-        draft.defaultAuto = true
         draft.fallback = fallback
         draft.rules = [SelectorAutoRuleDraft(
             name: "家庭路由器 HTTPS 证书指纹",
@@ -918,7 +1186,6 @@ struct SelectorAutoEditor: View {
         let primary = members.first(where: { $0.id == "direct" })?.id ?? members.first?.id ?? ""
         let fallback = defaultFallbackID(excluding: primary)
         draft.mode = "script"
-        draft.defaultAuto = true
         draft.fallback = fallback
         draft.script = SelectorAutoDraft.defaultScript(primary: primary, fallback: fallback)
     }
@@ -927,7 +1194,6 @@ struct SelectorAutoEditor: View {
         let primary = members.first?.id ?? ""
         let fallback = defaultFallbackID(excluding: primary)
         draft.mode = "script"
-        draft.defaultAuto = true
         draft.fallback = fallback
         draft.script = SelectorAutoDraft.defaultPoolScript(primary: primary, fallback: fallback)
     }

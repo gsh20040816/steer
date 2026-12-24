@@ -371,12 +371,13 @@ final class TelemetryMonitor: ObservableObject {
         }
     }
 
-    func triggerSmartSwitch(routeID: String?) {
-        let groupKey: String? = routeID.map { key in
-            if key.hasSuffix(":udp") {
-                return "steer-route-\(key.dropLast(4))-udp"
+    func triggerSmartSwitch(routeID: String?, groupTag: String? = nil) {
+        let groupKey: String? = groupTag ?? routeID.map { key in
+            let base = key.split(separator: "#", maxSplits: 1).first.map(String.init) ?? key
+            if base.hasSuffix(":udp") {
+                return "steer-route-\(base.dropLast(4))-udp"
             }
-            return "steer-route-\(key)"
+            return "steer-route-\(base)"
         }
         if let groupKey { selectionErrors[groupKey] = nil }
         Task { [weak self] in
