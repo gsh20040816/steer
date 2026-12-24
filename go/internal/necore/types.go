@@ -36,7 +36,7 @@ const (
 )
 
 // SteerVersion and EmbeddedTagsCSV are injected at archive build time via -ldflags -X.
-var SteerVersion = "0.16.0-alpha.5"
+var SteerVersion = "0.16.0-alpha.6"
 
 var EmbeddedTagsCSV = "with_clash_api,with_gvisor,with_naive_outbound,with_quic,with_utls,with_wireguard"
 
