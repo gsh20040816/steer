@@ -2944,12 +2944,7 @@ final class AppModel: ObservableObject {
         let root = parseDraft()?.objectValue
         func objectTitle(_ object: [String: JSONValue], collection: String) -> String {
             if let name = object["name"]?.stringValue, !name.isEmpty { return name }
-            let kind = object["type"]?.stringValue
-                ?? object["kind"]?.stringValue
-                ?? object["protocol"]?.stringValue
-                ?? object["format"]?.stringValue
-                ?? (collection == "subscriptions" ? (object["mode"]?.stringValue ?? "nodes") : nil)
-                ?? (object["default"]?.boolValue == true ? "default" : "")
+            let kind = draftItemKind(for: collection, object: object)
             if collection == "routes" {
                 if kind == "direct" { return "直连" }
                 if kind == "block" { return "拒绝" }
@@ -4361,22 +4356,26 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func draftItemKind(for collection: String, object: [String: JSONValue]) -> String {
+        if let value = object["type"]?.stringValue { return value }
+        if let value = object["kind"]?.stringValue { return value }
+        if let value = object["protocol"]?.stringValue { return value }
+        if let value = object["format"]?.stringValue { return value }
+        if collection == "subscriptions" { return object["mode"]?.stringValue ?? "nodes" }
+        return object["default"]?.boolValue == true ? "default" : ""
+    }
+
     func draftItems(for key: String) -> [DraftItem] {
         guard let root = parseDraft()?.objectValue else { return [] }
         if let cached = cachedDraftItems[key] { return cached }
         guard
               case let .array(values)? = root[key] else { return [] }
-        let items = values.enumerated().map { index, value in
+        let items: [DraftItem] = values.enumerated().map { index, value in
             let object = value.objectValue ?? [:]
             let identifier = object["id"]?.stringValue ?? "item-\(index + 1)"
             let name = object["name"]?.stringValue ?? ""
             let enabled = object["enabled"]?.boolValue ?? true
-            let kind = object["type"]?.stringValue
-                ?? object["kind"]?.stringValue
-                ?? object["protocol"]?.stringValue
-                ?? object["format"]?.stringValue
-                ?? (key == "subscriptions" ? (object["mode"]?.stringValue ?? "nodes") : nil)
-                ?? (object["default"]?.boolValue == true ? "default" : "")
+            let kind = draftItemKind(for: key, object: object)
             let detail = draftItemDetail(key: key, object: object)
             return DraftItem(
                 id: "\(key):\(identifier)", index: index, identifier: identifier,
