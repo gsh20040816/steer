@@ -19,7 +19,7 @@ hosted() {
     exit 0
 }
 
-[[ -n "${RUNNER_STATUS_TOKEN:-}" ]] || hosted "MACOS_RUNNER_STATUS_TOKEN is not set"
+[[ -n "${RUNNER_STATUS_TOKEN:-}" ]] || hosted "Runner status token is not available"
 case "$(online)" in
     unknown) hosted "Could not query the self-hosted Mac" ;;
     0) hosted "The self-hosted Mac is offline" ;;

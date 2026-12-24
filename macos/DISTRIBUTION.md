@@ -66,9 +66,9 @@ Environment Variables：`APPLE_TEAM_ID`、`APP_BUNDLE_ID`、`TUNNEL_BUNDLE_ID`�
 GitHub 托管的 macOS 机器紧张时，CI 的 macOS 任务可能因排不到机器而被取消。因此 CI 优先把 `macos.yml` 派给在线的自托管 Mac 并等待结果，没有成功时再用 `macos-latest` 跑一遍。
 
 1. 在 Apple 芯片的 Mac 上安装 Xcode，把 runner 注册到本仓库（不是组织），标签填 `steer-mac`。
-2. 创建 fine-grained token：Resource owner 选仓库所属组织，只选本仓库，权限只给 Administration 只读。用 `gh secret set MACOS_RUNNER_STATUS_TOKEN` 存为仓库 Secret。它只用来查询 runner 是否在线，过期后需要更换。
+2. 在仓库所属组织创建专用私有 GitHub App（不要复用发布 App），关闭 Webhook，仅安装到本仓库，Repository permissions 只给 Administration 只读，生成私钥。用 `gh variable set MACOS_RUNNER_APP_CLIENT_ID` 存 Client ID，用 `gh secret set MACOS_RUNNER_APP_PRIVATE_KEY < app.pem` 存私钥。每次运行按需签发仅含 Administration 只读权限的短期安装令牌，并在任务结束后自动撤销。（CI 覆盖任意分支 push 与同仓库 PR，因此使用 App 私钥而非绑定单一分支的 OIDC 联邦。）
 
-- 未设置 Secret、token 失效、查询失败或机器离线时，直接使用 `macos-latest`。停止 Mac 上的 runner 服务即可停用。
+- 未设置 App 凭据、令牌获取或查询失败、或机器离线时，直接使用 `macos-latest`。停止 Mac 上的 runner 服务即可停用。
 - 选中后机器离线约 2 分钟、30 分钟内没有完成（含排队）或测试失败时，取消自托管运行并改用 `macos-latest`，以后者的结果为准。
 - push、手动触发和本仓库分支的 PR 可以使用自托管机器。fork PR、签名、公证和发布始终使用 GitHub 托管机器。
 - 工作流里的条件只防误用，不是安全边界：fork PR 可以自行修改工作流。仓库必须保持“所有外部贡献者的工作流都需审批”，批准前检查改动。这台 Mac 使用专用的非管理员账户，不保存个人数据、证书或密钥。

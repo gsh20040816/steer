@@ -161,13 +161,23 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      - name: Request a short-lived runner status token
+        id: runner-status-token
+        if: vars.MACOS_RUNNER_APP_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.MACOS_RUNNER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MACOS_RUNNER_APP_PRIVATE_KEY }}
+          permission-administration: read
+
       - name: Run macOS tests on the self-hosted Mac
         id: run
         continue-on-error: true
         timeout-minutes: 35
         env:
           GH_TOKEN: ${{ github.token }}
-          RUNNER_STATUS_TOKEN: ${{ secrets.MACOS_RUNNER_STATUS_TOKEN }}
+          RUNNER_STATUS_TOKEN: ${{ steps.runner-status-token.outputs.token }}
           DISPATCH_REF: ${{ github.head_ref || github.ref_name }}
         run: ./macos/scripts/run-self-hosted-ci.sh
 
