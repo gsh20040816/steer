@@ -56,24 +56,57 @@ struct ContentView: View, Equatable {
             ToolbarItem(placement: .principal) {
                 SubTabToolbarPicker(navigation: model.navigation)
             }
-            ToolbarItemGroup(placement: .primaryAction) {
-                PrimaryToolbarActions(model: model)
-            }
+            PrimaryToolbarContent(model: model)
         }
         .modifier(DraftDialogModifier(model: model))
     }
 }
 
-private struct PrimaryToolbarActions: View {
+private struct PrimaryToolbarContent: ToolbarContent {
     @ObservedObject var model: AppModel
 
-    var body: some View {
-        ProgressView()
-            .controlSize(.small)
-            .frame(width: 16, height: 16)
-            .opacity(model.isBusy ? 1 : 0)
-            .accessibilityHidden(!model.isBusy)
+    @ToolbarContentBuilder
+    var body: some ToolbarContent {
+        if model.isBusy {
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 16, height: 16)
+                        .padding(.horizontal, 4)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 16, height: 16)
+                }
+            }
+        }
 
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .primaryAction) {
+                connectionToggle
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .primaryAction) {
+                connectionToggle
+            }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button { model.refreshStatus() } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+            }
+            .help("刷新服务运行状态")
+            .disabled(model.isBusy || model.pendingDraftAction != nil)
+            .onChange(of: model.runtime.generationID) { _ in TelemetryMonitor.shared.invalidateDelays() }
+        }
+    }
+
+    private var connectionToggle: some View {
         Toggle("Steer", isOn: Binding(
             get: { model.isRunning },
             set: { model.setEnabledAndApply($0) }
@@ -81,13 +114,6 @@ private struct PrimaryToolbarActions: View {
         .toggleStyle(.switch)
         .disabled(!model.canToggleEnabled)
         .help(model.enableToggleHelp)
-
-        Button { model.refreshStatus() } label: {
-            Label("刷新", systemImage: "arrow.clockwise")
-        }
-        .help("刷新服务运行状态")
-        .disabled(model.isBusy || model.pendingDraftAction != nil)
-        .onChange(of: model.runtime.generationID) { _ in TelemetryMonitor.shared.invalidateDelays() }
     }
 }
 
