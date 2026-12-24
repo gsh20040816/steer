@@ -69,7 +69,7 @@ func TestNEPlanProjectsNetworkSettingsAndCarvesOutWireGuardFromPrivateExclusions
 		}
 	}
 	for _, mustNotExclude := range []string{
-		"0.0.0.0", "0.1.2.3", "::",
+		"0.0.0.0", "0.1.2.3", "127.0.0.1", "::", "::1",
 		"198.18.0.1", "198.18.0.2",
 		"fdfe:dcba:9876::1", "fdfe:dcba:9876::2",
 	} {
@@ -177,7 +177,7 @@ func TestPrivateRuleCaptureAndOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for ip, want := range map[string]bool{"10.1.0.5": false, "192.168.2.3": false, "192.168.2.4": true, "fd10::4": false, "100.80.0.1": false, "10.2.0.1": true, "10.3.0.1": true, "10.4.0.1": true, "10.5.0.1": true, "127.0.0.1": true, "169.254.1.1": true, "ff02::1": true, "fe80::1": true} {
+	for ip, want := range map[string]bool{"10.1.0.5": false, "192.168.2.3": false, "192.168.2.4": true, "fd10::4": false, "100.80.0.1": false, "10.2.0.1": true, "10.3.0.1": true, "10.4.0.1": true, "10.5.0.1": true, "127.0.0.1": false, "::1": false, "169.254.1.1": true, "ff02::1": true, "fe80::1": true} {
 		got := false
 		for _, raw := range x {
 			if netip.MustParsePrefix(raw).Contains(netip.MustParseAddr(ip)) {

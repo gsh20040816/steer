@@ -55,20 +55,23 @@ var neDefaultRouteAddress = []string{
 // DNS server (198.18.0.2).
 const neTunnelRemoteAddress = "192.0.2.1"
 
-// neRouteExcludeIPv4 omits 0.0.0.0/8: installing 0.0.0.0/8 in NEIPv4Settings
-// excludedRoutes causes macOS NECP to divert wildcard-bound sockets
-// (bind("0.0.0.0", 0), e.g. Chromium/Electron, dig, nslookup) directly onto
-// the physical interface instead of utun.
+// neRouteExcludeIPv4 omits 0.0.0.0/8 and 127.0.0.0/8: installing 0.0.0.0/8 in
+// NEIPv4Settings excludedRoutes causes macOS NECP to divert wildcard-bound
+// sockets (bind("0.0.0.0", 0), e.g. Chromium/Electron, dig, nslookup) directly
+// onto the physical interface instead of utun, and macOS owns lo0 for
+// 127.0.0.0/8 (already absent from neDefaultRouteAddress).
 var neRouteExcludeIPv4 = []string{
-	"127.0.0.0/8", "169.254.0.0/16", "192.0.2.0/24", "192.88.99.0/24",
+	"169.254.0.0/16", "192.0.2.0/24", "192.88.99.0/24",
 	"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
 }
 
-// neRouteExcludeIPv6 omits ::/128: installing ::/128 (or ::/127 coalesced with
-// ::1/128) in NEIPv6Settings excludedRoutes causes macOS NECP to divert
-// IPv6 wildcard-bound sockets (bind("::", 0)) onto the physical interface.
+// neRouteExcludeIPv6 omits ::/128 and ::1/128: installing ::/128 (or ::/127
+// coalesced with ::1/128) in NEIPv6Settings excludedRoutes causes macOS NECP to
+// divert IPv6 wildcard-bound sockets (bind("::", 0)) onto the physical
+// interface, and macOS owns lo0 for ::1/128 (already absent from
+// neDefaultRouteAddress).
 var neRouteExcludeIPv6 = []string{
-	"::1/128", "::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64",
+	"::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64",
 	"2001:db8::/32", "2002::/16", "3fff::/20", "5f00::/16", "fe80::/10", "ff00::/8",
 }
 
