@@ -693,6 +693,7 @@ struct SelectorAutoEditor: View {
     @State private var testOutput: SmartSwitchProbeOutput?
     @State private var testError: String?
     @State private var copiedMemberID: String?
+    @State private var showScheduling = false
 
     private let members: [(id: String, label: String)]
     private let hasExisting: Bool
@@ -730,6 +731,7 @@ struct SelectorAutoEditor: View {
                 loaded.script = starterScript
             }
             _draft = State(initialValue: loaded)
+            _showScheduling = State(initialValue: loaded.intervalSeconds != 30 || loaded.failThreshold != 2)
         } else {
             let newID = model.nextSmartPolicyID(for: routeID, udp: udp)
             let existingList = model.selectorAutos(for: routeID, udp: udp)
@@ -771,10 +773,10 @@ struct SelectorAutoEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("智能切换 · \(title)").font(.title2.weight(.semibold))
-                    Text("探针经当前物理网卡直连发出（绕过 TUN 与 WireGuard），命中后热切换该出口组的「智能切换」选项。仅保存在本机，订阅刷新不会覆盖。")
+                    Text("经物理网卡直连探测（绕过 TUN / WireGuard），仅保存在本机。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -792,38 +794,41 @@ struct SelectorAutoEditor: View {
                 .menuStyle(.borderedButton)
                 .controlSize(.small)
             }
-            .padding(18)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
             Divider()
 
             Form {
-                Section("基本策略") {
-                    TextField("策略名称（例如：校园 DNS / 家庭内网）", text: $draft.name)
-                        .textFieldStyle(.roundedBorder)
+                Section("基本设置") {
+                    TextField("策略名称", text: $draft.name, prompt: Text("例如：校园 DNS / 家庭内网"))
 
                     Picker("探测方式", selection: $draft.mode) {
-                        Text("规则探测（DNS / TCP / HTTP / 网段）").tag("rules")
-                        Text("开放脚本（内嵌 Starlark 沙盒）").tag("script")
+                        Text("规则探测").tag("rules")
+                        Text("Starlark 脚本").tag("script")
                     }
                     .pickerStyle(.segmented)
 
-                    Toggle("启动时默认启用此智能切换策略", isOn: $draft.defaultAuto)
-
-                    Picker("兜底出口（未命中或异常时）", selection: $draft.fallback) {
+                    Picker("兜底出口", selection: $draft.fallback) {
                         ForEach(members, id: \.id) { member in
-                            Text("\(member.label) (\(member.id))").tag(member.id)
+                            Text(member.label).tag(member.id)
                         }
                     }
 
-                    HStack(spacing: 16) {
+                    Toggle("启动时默认启用此策略", isOn: $draft.defaultAuto)
+
+                    DisclosureGroup(
+                        "调度与防抖（每 \(draft.intervalSeconds) 秒 · 防抖 \(draft.failThreshold) 次）",
+                        isExpanded: $showScheduling
+                    ) {
                         Stepper("复查间隔：\(draft.intervalSeconds) 秒", value: $draft.intervalSeconds, in: 5...3600, step: 5)
-                        Stepper("防抖次数：\(draft.failThreshold) 次", value: $draft.failThreshold, in: 1...10)
+                        Stepper("切回兜底防抖：\(draft.failThreshold) 次", value: $draft.failThreshold, in: 1...10)
+                        Text("切 Wi-Fi 或唤醒时会立即重测；命中分支立刻切换，未命中需连续确认后再切兜底。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("物理网卡或地址变化时会短暂等待网络稳定再探测；命中主分支立即切换，未命中切兜底会短间隔重试，避免刚连 Wi-Fi 误切。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 if draft.mode == "rules" {
-                    rulesSection
+                    rulesSections
                 } else {
                     scriptSection
                 }
@@ -846,180 +851,85 @@ struct SelectorAutoEditor: View {
                     model.upsertSelectorAuto(draft, replacingPolicyID: editingPolicyID)
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canSave)
             }
-            .padding(16)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
         }
-        .frame(width: 660, height: 640)
+        .frame(width: 580, height: 640)
         .onDisappear {
             testTask?.cancel()
             testTask = nil
         }
     }
 
-    private var rulesSection: some View {
-        Section {
-            ForEach($draft.rules) { $rule in
-                let ruleID = rule.id
-                let ordinal = (draft.rules.firstIndex(where: { $0.id == ruleID }) ?? 0) + 1
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("分支 \(ordinal)").font(.subheadline.weight(.semibold))
-                        TextField("名称（可选）", text: $rule.name)
-                            .textFieldStyle(.roundedBorder)
-                        Picker("切到", selection: $rule.target) {
-                            ForEach(members, id: \.id) { member in
-                                Text(member.label).tag(member.id)
-                            }
-                        }
-                        .frame(maxWidth: 210)
-                        if draft.rules.count > 1 {
-                            Button {
-                                draft.rules.removeAll { $0.id == ruleID }
-                            } label: {
-                                Image(systemName: "trash").foregroundStyle(.red)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("删除该分支")
-                        }
-                    }
+    @ViewBuilder
+    private var rulesSections: some View {
+        ForEach($draft.rules) { $rule in
+            let ruleID = rule.id
+            let ordinal = (draft.rules.firstIndex(where: { $0.id == ruleID }) ?? 0) + 1
+            Section {
+                TextField("分支名称", text: $rule.name, prompt: Text("可选，例如：校园网直连"))
 
-                    ForEach($rule.probes) { $probe in
-                        let probeID = probe.id
-                        probeEditorRow(probe: $probe, canRemove: rule.probes.count > 1) {
-                            rule.probes.removeAll { $0.id == probeID }
-                        }
+                Picker("命中时切到", selection: $rule.target) {
+                    ForEach(members, id: \.id) { member in
+                        Text(member.label).tag(member.id)
                     }
-
-                    Button {
-                        rule.probes.append(SelectorAutoProbeDraft(kind: "dns"))
-                    } label: {
-                        Label("添加且（AND）探针", systemImage: "plus.circle")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(rule.probes.count >= 8)
                 }
-                .padding(.vertical, 4)
-            }
 
+                ForEach($rule.probes) { $probe in
+                    let probeID = probe.id
+                    let probeOrdinal = (rule.probes.firstIndex(where: { $0.id == probeID }) ?? 0) + 1
+                    SelectorAutoProbeRows(
+                        probe: $probe,
+                        index: probeOrdinal,
+                        totalCount: rule.probes.count,
+                        onRemove: { rule.probes.removeAll { $0.id == probeID } }
+                    )
+                }
+
+                Button {
+                    rule.probes.append(SelectorAutoProbeDraft(kind: "dns"))
+                } label: {
+                    Label("添加且（AND）探针", systemImage: "plus")
+                }
+                .disabled(rule.probes.count >= 8)
+            } header: {
+                HStack {
+                    Text(draft.rules.count == 1 ? "条件分支" : "条件分支 \(ordinal)")
+                    Spacer()
+                    if draft.rules.count > 1 {
+                        Button("删除分支", role: .destructive) {
+                            draft.rules.removeAll { $0.id == ruleID }
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
+                }
+            }
+        }
+
+        Section {
             Button {
                 let target = members.first?.id ?? draft.fallback
                 draft.rules.append(SelectorAutoRuleDraft(name: "", target: target, probes: [SelectorAutoProbeDraft()]))
             } label: {
-                Label("添加条件分支", systemImage: "plus.circle.fill")
+                Label("添加条件分支", systemImage: "plus.circle")
             }
             .disabled(draft.rules.count >= 16)
-        } header: {
-            Text("条件分支（按顺序命中第一条；同分支内所有探针需同时满足）")
+        } footer: {
+            Text("按从上到下顺序匹配第一条命中的分支；同分支内所有探针需同时满足，均未命中时走上方兜底出口。")
+                .font(.caption).foregroundStyle(.secondary)
         }
-    }
-
-    private func probeEditorRow(
-        probe: Binding<SelectorAutoProbeDraft>,
-        canRemove: Bool,
-        onRemove: @escaping () -> Void
-    ) -> some View {
-        let value = probe.wrappedValue
-        let insecureWithoutFP = value.kind == "http" && value.insecure && value.tlsSHA256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Picker("类型", selection: probe.kind) {
-                    Text("DNS 查询").tag("dns")
-                    Text("TCP 端口").tag("tcp")
-                    Text("HTTP / HTTPS").tag("http")
-                    Text("物理网卡网段").tag("subnet")
-                }
-                .labelsHidden()
-                .frame(width: 125)
-
-                Toggle("取反", isOn: probe.negate)
-                    .toggleStyle(.checkbox)
-
-                Spacer()
-                Text("超时 ms").font(.caption).foregroundStyle(.secondary)
-                TextField("默认", text: probe.timeoutMS)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 68)
-
-                if canRemove {
-                    Button(action: onRemove) {
-                        Image(systemName: "minus.circle").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-
-            switch value.kind {
-            case "dns":
-                HStack(spacing: 8) {
-                    TextField("DNS 服务器 IP（如校园网 DNS IP）", text: probe.server)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("端口 53", text: probe.port)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 72)
-                    Picker("", selection: probe.qtype) {
-                        Text("A").tag("A")
-                        Text("AAAA").tag("AAAA")
-                        Text("TXT").tag("TXT")
-                    }
-                    .labelsHidden()
-                    .frame(width: 68)
-                }
-                HStack(spacing: 8) {
-                    TextField("查询域名（如 intranet.campus.example）", text: probe.domain)
-                        .textFieldStyle(.roundedBorder)
-                    if value.qtype.uppercased() == "TXT" {
-                        TextField("期望 TXT 文本（防泛解析误判）", text: probe.expectText)
-                            .textFieldStyle(.roundedBorder)
-                    } else {
-                        TextField("期望 IP/网段（可选，逗号分隔）", text: probe.expectIPs)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                }
-            case "tcp":
-                HStack(spacing: 8) {
-                    TextField("目标 IP（如 192.168.1.1）", text: probe.server)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("端口（如 22 / 80）", text: probe.port)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 130)
-                }
-            case "http":
-                HStack(spacing: 8) {
-                    TextField("IP URL（如 https://192.168.1.1/）", text: probe.url)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("状态码（可选如 200,302）", text: probe.expectStatus)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 165)
-                }
-                HStack(spacing: 8) {
-                    TextField("HTTPS 证书 SHA-256 指纹（64 位十六进制，防撞网段）", text: probe.tlsSHA256)
-                        .textFieldStyle(.roundedBorder)
-                    Toggle("跳过 CA 校验", isOn: probe.insecure)
-                        .toggleStyle(.checkbox)
-                }
-                if insecureWithoutFP {
-                    Label("仅跳过 CA 校验而不填证书指纹，无法区分陌生网络中同 IP（如 192.168.1.1）的路由器。", systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-            case "subnet":
-                TextField("物理网卡 CIDR 网段（如 10.88.0.0/24, 192.168.50.0/24）", text: probe.cidrs)
-                    .textFieldStyle(.roundedBorder)
-            default:
-                EmptyView()
-            }
-        }
-        .padding(8)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var scriptSection: some View {
-        Section {
+        Section("Starlark 探测脚本") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text("可返回成员 ID（点击复制）：").font(.caption).foregroundStyle(.secondary)
+                    Text("成员 ID（点击复制）").font(.caption).foregroundStyle(.secondary)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(members, id: \.id) { member in
@@ -1041,18 +951,14 @@ struct SelectorAutoEditor: View {
                 TextEditor(text: $draft.script)
                     .font(.system(size: 12, design: .monospaced))
                     .frame(minHeight: 195)
+                    .padding(4)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
 
-                Text("""
-                运行在进程内 Starlark 沙盒（无文件/命令权限，单次上限 50000 步、8 次网络探测、5 秒超时与内存增长监控；请勿粘贴不可信脚本）。
-                必须定义 `def select(ctx):` 并返回成员路由 ID 或 `None`（使用兜底出口）。所有网络探针目标均需使用非回环 IP 地址。
-                可用接口：`ctx.dns(server, domain, qtype="A", timeout_ms=1000)`、`ctx.tcp(host, port, timeout_ms=800)`、`ctx.http(url, timeout_ms=1500, insecure=False, tls_sha256="")`、`ctx.wan()`、`ctx.in_subnet(cidr)`、`ctx.members`、`ctx.fallback`。
-                """)
+                Text("需定义 `def select(ctx):` 并返回成员 ID 或 `None`（兜底）。接口：`ctx.dns(server, domain, qtype=\"A\", timeout_ms=1000)`、`ctx.tcp(host, port)`、`ctx.http(url, tls_sha256=\"\")`、`ctx.wan()`、`ctx.in_subnet(cidr)`。")
                     .font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-        } header: {
-            Text("Starlark 探测脚本")
+            .padding(.vertical, 4)
         }
     }
 
@@ -1196,5 +1102,137 @@ struct SelectorAutoEditor: View {
         draft.mode = "script"
         draft.fallback = fallback
         draft.script = SelectorAutoDraft.defaultPoolScript(primary: primary, fallback: fallback)
+    }
+}
+
+private struct SelectorAutoProbeRows: View {
+    @Binding var probe: SelectorAutoProbeDraft
+    let index: Int
+    let totalCount: Int
+    let onRemove: () -> Void
+
+    @State private var showAdvanced: Bool
+
+    init(probe: Binding<SelectorAutoProbeDraft>, index: Int, totalCount: Int, onRemove: @escaping () -> Void) {
+        self._probe = probe
+        self.index = index
+        self.totalCount = totalCount
+        self.onRemove = onRemove
+        let value = probe.wrappedValue
+        let hasAdv: Bool
+        switch value.kind {
+        case "dns":
+            hasAdv = value.qtype.uppercased() != "A"
+                || !value.port.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !value.expectIPs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !value.expectText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !value.timeoutMS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || value.negate
+        case "tcp":
+            hasAdv = !value.timeoutMS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || value.negate
+        case "http":
+            hasAdv = !value.expectStatus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || value.insecure
+                || !value.timeoutMS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || value.negate
+        default:
+            hasAdv = false
+        }
+        _showAdvanced = State(initialValue: hasAdv)
+    }
+
+    private var advancedSummary: String {
+        var parts: [String] = []
+        switch probe.kind {
+        case "dns":
+            let port = probe.port.trimmingCharacters(in: .whitespacesAndNewlines)
+            parts.append("端口 \(port.isEmpty ? "53" : port)")
+            parts.append("\(probe.qtype.uppercased().isEmpty ? "A" : probe.qtype.uppercased()) 记录")
+            if probe.qtype.uppercased() == "TXT" {
+                if !probe.expectText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("校验 TXT") }
+            } else if !probe.expectIPs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                parts.append("校验 IP")
+            }
+        case "http":
+            let st = probe.expectStatus.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !st.isEmpty { parts.append("状态码 \(st)") }
+            if probe.insecure { parts.append("跳过 CA") }
+        default:
+            break
+        }
+        let ms = probe.timeoutMS.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ms.isEmpty { parts.append("\(ms) ms") }
+        if probe.negate { parts.append("已取反") }
+        return parts.isEmpty ? "更多选项（超时 / 取反）" : "更多选项（\(parts.joined(separator: " · "))）"
+    }
+
+    var body: some View {
+        let insecureWithoutFP = probe.kind == "http" && probe.insecure && probe.tlsSHA256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if totalCount > 1 {
+            HStack {
+                Text("探针 \(index)（与同分支其余探针同时满足）")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("移除", role: .destructive, action: onRemove)
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+            }
+            .padding(.top, index > 1 ? 6 : 0)
+        }
+
+        Picker("探针类型", selection: $probe.kind) {
+            Text("DNS 查询").tag("dns")
+            Text("TCP 端口").tag("tcp")
+            Text("HTTP / HTTPS").tag("http")
+            Text("物理网卡网段").tag("subnet")
+        }
+
+        switch probe.kind {
+        case "dns":
+            TextField("DNS 服务器", text: $probe.server, prompt: Text("例如 10.0.0.53"))
+            TextField("查询域名", text: $probe.domain, prompt: Text("例如 intranet.campus.example"))
+            DisclosureGroup(advancedSummary, isExpanded: $showAdvanced) {
+                Picker("记录类型", selection: $probe.qtype) {
+                    Text("A（IPv4）").tag("A")
+                    Text("AAAA（IPv6）").tag("AAAA")
+                    Text("TXT（文本记录）").tag("TXT")
+                }
+                if probe.qtype.uppercased() == "TXT" {
+                    TextField("期望 TXT 文本", text: $probe.expectText, prompt: Text("防泛解析误判，逗号分隔"))
+                } else {
+                    TextField("期望 IP / 网段", text: $probe.expectIPs, prompt: Text("可选，留空表示有解析即命中"))
+                }
+                TextField("端口", text: $probe.port, prompt: Text("默认 53"))
+                TextField("超时 (ms)", text: $probe.timeoutMS, prompt: Text("默认 1000"))
+                Toggle("条件取反（探测失败时命中）", isOn: $probe.negate)
+            }
+        case "tcp":
+            TextField("目标 IP", text: $probe.server, prompt: Text("例如 10.0.0.1"))
+            TextField("端口", text: $probe.port, prompt: Text("例如 22 或 80"))
+            DisclosureGroup(advancedSummary, isExpanded: $showAdvanced) {
+                TextField("超时 (ms)", text: $probe.timeoutMS, prompt: Text("默认 800"))
+                Toggle("条件取反（连接失败时命中）", isOn: $probe.negate)
+            }
+        case "http":
+            TextField("目标 URL", text: $probe.url, prompt: Text("例如 https://192.168.1.1/"))
+            TextField("证书 SHA-256 指纹", text: $probe.tlsSHA256, prompt: Text("可选，64 位十六进制，防撞网段"))
+            DisclosureGroup(advancedSummary, isExpanded: $showAdvanced) {
+                TextField("期望状态码", text: $probe.expectStatus, prompt: Text("可选，如 200, 302"))
+                Toggle("跳过 CA 校验", isOn: $probe.insecure)
+                if insecureWithoutFP {
+                    Label("仅跳过 CA 校验而不填证书指纹，无法区分陌生网络中同 IP 的设备。", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                TextField("超时 (ms)", text: $probe.timeoutMS, prompt: Text("默认 1500"))
+                Toggle("条件取反（请求失败时命中）", isOn: $probe.negate)
+            }
+        case "subnet":
+            TextField("物理网卡网段", text: $probe.cidrs, prompt: Text("如 10.88.0.0/24, 192.168.50.0/24"))
+            Toggle("条件取反（不在该网段时命中）", isOn: $probe.negate)
+        default:
+            EmptyView()
+        }
     }
 }
