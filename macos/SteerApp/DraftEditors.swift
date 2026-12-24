@@ -92,7 +92,7 @@ struct DraftItemEditor: View {
     @State private var fileMode: Bool
     @State private var sourceFile: URL?
     @State private var errorMessage = ""
-    @State private var editingSmartSwitch: SelectorAutoEditorTarget?
+    @State private var managingSmartSwitch: SelectorAutoManagerTarget?
 
     private var isManagedSelector: Bool {
         target.key == "routes" && RouteSelector.isManaged(target.object)
@@ -144,15 +144,15 @@ struct DraftItemEditor: View {
                                 .foregroundStyle(.secondary)
                             let routeID = draftString(object, "id")
                             if !routeID.isEmpty {
-                                let auto = model.selectorAuto(for: routeID, udp: false)
+                                let count = model.selectorAutos(for: routeID, udp: false).count
                                 Button {
-                                    editingSmartSwitch = SelectorAutoEditorTarget(
+                                    managingSmartSwitch = SelectorAutoManagerTarget(
                                         id: routeID,
                                         udp: false,
                                         title: draftString(object, "name").isEmpty ? routeID : draftString(object, "name")
                                     )
                                 } label: {
-                                    Label(auto != nil ? "编辑智能切换规则…" : "配置智能切换…", systemImage: "wand.and.stars")
+                                    Label(count > 0 ? "管理智能切换策略 (\(count))…" : "配置智能切换…", systemImage: "wand.and.stars")
                                 }
                             }
                         }
@@ -162,7 +162,7 @@ struct DraftItemEditor: View {
                             object: $object,
                             editingIndex: target.index,
                             originalKind: target.object["kind"]?.stringValue ?? "",
-                            onEditSmartSwitch: target.index != nil ? { editingSmartSwitch = $0 } : nil
+                            onManageSmartSwitch: target.index != nil ? { managingSmartSwitch = $0 } : nil
                         )
                     }
                 case "dns_profiles":
@@ -216,8 +216,8 @@ struct DraftItemEditor: View {
             .padding(16)
         }
         .frame(minWidth: isManagedSelector ? 480 : 760, minHeight: isManagedSelector ? 320 : 680)
-        .sheet(item: $editingSmartSwitch) { target in
-            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
+        .sheet(item: $managingSmartSwitch) { target in
+            SelectorAutoManagerSheet(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
         }
     }
 
@@ -700,7 +700,7 @@ private struct RouteDraftForm: View {
     @Binding var object: [String: JSONValue]
     let editingIndex: Int?
     let originalKind: String
-    var onEditSmartSwitch: ((SelectorAutoEditorTarget) -> Void)? = nil
+    var onManageSmartSwitch: ((SelectorAutoManagerTarget) -> Void)? = nil
 
     private var kind: String { draftString(object, "kind") }
     private var isSystemRoute: Bool { ["direct", "block"].contains(originalKind) }
@@ -883,29 +883,29 @@ private struct RouteDraftForm: View {
                     .foregroundStyle(.secondary)
             }
         }
-        if let onEditSmartSwitch, !routeID.isEmpty, (kind == "selector" || kind == "single") {
+        if let onManageSmartSwitch, !routeID.isEmpty, (kind == "selector" || kind == "single") {
             let primaryMembers = model.selectorMemberChoices(for: routeID, udp: false)
             let udpMembers = kind == "single" ? model.selectorMemberChoices(for: routeID, udp: true) : []
             if primaryMembers.count >= 2 || udpMembers.count >= 2 {
                 let routeTitle = draftString(object, "name").isEmpty ? routeID : draftString(object, "name")
                 Section("智能切换") {
                     if primaryMembers.count >= 2 {
-                        let auto = model.selectorAuto(for: routeID, udp: false)
+                        let count = model.selectorAutos(for: routeID, udp: false).count
                         Button {
-                            onEditSmartSwitch(SelectorAutoEditorTarget(id: routeID, udp: false, title: routeTitle))
+                            onManageSmartSwitch(SelectorAutoManagerTarget(id: routeID, udp: false, title: routeTitle))
                         } label: {
-                            Label(auto != nil ? "编辑智能切换规则 / 脚本…" : "配置智能切换规则 / 脚本…", systemImage: "wand.and.stars")
+                            Label(count > 0 ? "管理智能切换策略 (\(count))…" : "配置智能切换规则 / 脚本…", systemImage: "wand.and.stars")
                         }
                     }
                     if udpMembers.count >= 2 {
-                        let udpAuto = model.selectorAuto(for: routeID, udp: true)
+                        let udpCount = model.selectorAutos(for: routeID, udp: true).count
                         Button {
-                            onEditSmartSwitch(SelectorAutoEditorTarget(id: routeID, udp: true, title: "\(routeTitle) · UDP"))
+                            onManageSmartSwitch(SelectorAutoManagerTarget(id: routeID, udp: true, title: "\(routeTitle) · UDP"))
                         } label: {
-                            Label(udpAuto != nil ? "编辑 UDP 智能切换…" : "配置 UDP 智能切换…", systemImage: "wand.and.stars")
+                            Label(udpCount > 0 ? "管理 UDP 智能切换策略 (\(udpCount))…" : "配置 UDP 智能切换…", systemImage: "wand.and.stars")
                         }
                     }
-                    Text("按当前物理网卡探针或内嵌 Starlark 脚本热切换，仅保存在本机。")
+                    Text("可配置多条规则探针或 Starlark 脚本策略，仅保存在本机。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

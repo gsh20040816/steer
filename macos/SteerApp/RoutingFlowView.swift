@@ -98,6 +98,18 @@ struct RoutingGraph {
         let groups: [String]
     }
 
+    struct Strategy: Identifiable, Equatable {
+        enum Kind: Equatable {
+            case fixed
+            case urltest
+            case smart(policyID: String, policyKey: String, autoTag: String, mode: String)
+        }
+        let id: String
+        let title: String
+        let kind: Kind
+        let targetTag: String?
+    }
+
     struct Choice: Identifiable {
         let id: String
         let title: String
@@ -106,6 +118,8 @@ struct RoutingGraph {
         let child: String?
         let automatic: Bool
         var smartSwitch: Bool = false
+        var smartPolicyID: String? = nil
+        var smartPolicyKey: String? = nil
         let site: TunnelTestSite?
         var targetKind: String? = nil
         var targetSource: String? = nil
@@ -124,6 +138,11 @@ struct RoutingGraph {
         let blocked: Bool
         let pinKey: OverviewPin.Key
         var smartSwitchEligible: Bool = false
+        var strategies: [Strategy] = []
+
+        var concreteChoices: [Choice] {
+            choices.filter { !$0.isVirtual }
+        }
 
         var probeTags: [String] {
             guard enabled, !blocked else { return [] }
@@ -138,12 +157,77 @@ struct RoutingGraph {
             return choices.filter(\.enabled).compactMap(\.nodeID).filter { seen.insert($0).inserted }
         }
 
+        func activeStrategyID(selected: String?) -> String {
+            guard let selected else { return "fixed" }
+            if let matched = strategies.first(where: { $0.targetTag == selected }) {
+                return matched.id
+            }
+            return "fixed"
+        }
+
+        @MainActor
+        func resolvedConcreteID(selected: String?, model: AppModel, monitor: TelemetryMonitor, live: Bool) -> String? {
+            let concrete = concreteChoices
+            guard let selected else { return nil }
+            if concrete.contains(where: { $0.id == selected }) {
+                return selected
+            }
+            guard let choice = choices.first(where: { $0.id == selected }) else { return nil }
+            if choice.automatic {
+                guard live, let now = monitor.proxies[choice.id]?.now,
+                      concrete.contains(where: { $0.id == now }) else { return nil }
+                return now
+            }
+            if choice.smartSwitch {
+                if live {
+                    let status = monitor.smartSwitches.values.first { $0.autoTag == choice.id }
+                    let firstHop = monitor.proxies[choice.id]?.now ?? status?.targetTag
+                    if let firstHop {
+                        if firstHop == id + "-auto" {
+                            if let secondHop = monitor.proxies[firstHop]?.now,
+                               concrete.contains(where: { $0.id == secondHop }) {
+                                return secondHop
+                            }
+                            return nil
+                        }
+                        if concrete.contains(where: { $0.id == firstHop }) {
+                            return firstHop
+                        }
+                    }
+                    return nil
+                }
+                let draft = model.selectorAutos(for: pinKey.route, udp: pinKey.udp).first { $0.compiledTag == choice.id }
+                guard let fallback = draft?.fallback, !fallback.isEmpty, fallback != SelectorAutoDraft.urltestTarget else {
+                    return nil
+                }
+                let directTag = "steer-route-\(fallback)"
+                if concrete.contains(where: { $0.id == directTag }) { return directTag }
+                let memberTag = "\(id)-node-\(fallback)"
+                if concrete.contains(where: { $0.id == memberTag }) { return memberTag }
+                return nil
+            }
+            return nil
+        }
+
         func visibleChoices(expanded: Bool, selected: String?) -> [Choice] {
             guard !expanded, choices.count > 5 else { return choices }
             let keep = choices.filter { $0.isVirtual || $0.id == selected }
             var remaining = max(0, 4 - keep.count)
             return choices.filter { value in
                 if value.isVirtual || value.id == selected { return true }
+                guard remaining > 0 else { return false }
+                remaining -= 1
+                return true
+            }
+        }
+
+        func visibleConcreteChoices(expanded: Bool, resolvedID: String?) -> [Choice] {
+            let concrete = concreteChoices
+            guard !expanded, concrete.count > 5 else { return concrete }
+            let keepResolved = resolvedID.flatMap { rid in concrete.contains { $0.id == rid } ? rid : nil }
+            var remaining = keepResolved == nil ? 5 : 4
+            return concrete.filter { value in
+                if value.id == keepResolved { return true }
                 guard remaining > 0 else { return false }
                 remaining -= 1
                 return true
@@ -353,9 +437,12 @@ struct RoutingGraph {
             if let outlet = controls[tag] {
                 let mixed = route?.kind == "selector"
                 let members = (object["members"]?.arrayValue ?? []).compactMap(\.stringValue)
+                let smartList = model.selectorAutos(for: routeID, udp: udp)
+                let smartByTag = Dictionary(uniqueKeysWithValues: smartList.map { ($0.compiledTag, $0) })
                 let choices = outlet.selector.members.enumerated().map { index, member -> Choice in
                     let isURLTest = member.tag == tag + "-auto"
-                    let isSmart = member.tag == tag + "-smart"
+                    let smartPolicy = smartByTag[member.tag]
+                    let isSmart = smartPolicy != nil || member.tag == tag + "-smart" || member.tag.hasPrefix(tag + "-smart-")
                     let virtual = isURLTest || isSmart
                     let childID = mixed && !virtual && members.indices.contains(index) ? members[index] : nil
                     let childNodes = childID.map { RouteNodePool.primaryNodeIDs(in: objects[$0] ?? [:]) } ?? []
@@ -364,14 +451,30 @@ struct RoutingGraph {
                     let targetKind = isSmart ? "smart" : (isURLTest ? "auto" : (mixed ? target?.kind : "node"))
                     return Choice(id: member.tag, title: member.label, enabled: member.enabled,
                                   nodeID: nodeID, child: childNodes.count > 1 ? member.tag : nil,
-                                  automatic: isURLTest, smartSwitch: isSmart, site: childID.flatMap { sites[$0] },
+                                  automatic: isURLTest, smartSwitch: isSmart,
+                                  smartPolicyID: smartPolicy?.id, smartPolicyKey: smartPolicy?.policyKey,
+                                  site: childID.flatMap { sites[$0] },
                                   targetKind: targetKind,
                                   targetSource: virtual ? nil : target?.sourceSubscription)
+                }
+                var strategies: [Strategy] = [
+                    Strategy(id: "fixed", title: "固定选择", kind: .fixed, targetTag: nil)
+                ]
+                if let autoChoice = choices.first(where: { $0.automatic }) {
+                    strategies.append(Strategy(id: autoChoice.id, title: autoChoice.title, kind: .urltest, targetTag: autoChoice.id))
+                }
+                for policy in smartList {
+                    strategies.append(Strategy(
+                        id: policy.compiledTag,
+                        title: policy.strategyLabel,
+                        kind: .smart(policyID: policy.id, policyKey: policy.policyKey, autoTag: policy.compiledTag, mode: policy.mode),
+                        targetTag: policy.compiledTag
+                    ))
                 }
                 return Group(id: tag, title: outlet.title, selector: outlet.selector, defaultTag: outlet.defaultTag,
                              enabled: outlet.enabled && outlet.selector.memberProblem == nil,
                              choices: choices, ruleIDs: refs, blocked: false, pinKey: pinKey,
-                             smartSwitchEligible: true)
+                             smartSwitchEligible: true, strategies: strategies)
             }
             let title: String
             let node = ids.first.flatMap { nodes[$0] }
@@ -396,6 +499,7 @@ struct RoutingGraph {
 private enum FlowAnchor: Hashable {
     case rule(String)
     case group(String)
+    case strategy(String, String)
     case choice(String, String)
 }
 
@@ -581,6 +685,7 @@ struct RoutingFlowView: View {
     @State private var editor: DraftEditorTarget?
     @State private var editingSite: TunnelTestSite?
     @State private var editingSmartSwitch: SelectorAutoEditorTarget?
+    @State private var managingSmartSwitch: SelectorAutoManagerTarget?
     @State private var targets = UserDefaults.standard.dictionary(forKey: TunnelTestEditor.key) as? [String: String] ?? [:]
     private let metricWidth: CGFloat = 74
 
@@ -627,7 +732,10 @@ struct RoutingFlowView: View {
         .padding(18)
         .sheet(item: $editingSite) { site in TunnelTestEditor(site: site, model: model, settings: $targets) }
         .sheet(item: $editingSmartSwitch) { target in
-            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
+            SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title, policyID: target.policyID)
+        }
+        .sheet(item: $managingSmartSwitch) { target in
+            SelectorAutoManagerSheet(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
         }
         .sheet(item: $editor) { target in DraftItemEditor(model: model, target: target) }
     }
@@ -641,14 +749,23 @@ struct RoutingFlowView: View {
         let shared = graph.groups.first { .group($0.id) == active }
         let highlight = Set(selected.map { graph.steps[$0].groups } ?? shared.map { [$0.id] } ?? [])
         let current = Dictionary(uniqueKeysWithValues: graph.groups.compactMap { g in selection(g).map { (g.id, $0) } })
+        let live = model.isRunning && !draftPending && monitor.available
+        let resolved = Dictionary(uniqueKeysWithValues: graph.groups.compactMap { g in
+            g.resolvedConcreteID(selected: current[g.id], model: model, monitor: monitor, live: live).map { (g.id, $0) }
+        })
+        let hasStrategies = graph.groups.contains { !$0.strategies.isEmpty }
         return GeometryReader { geo in
-            let left = floor(geo.size.width * 0.30)
-            let gutter = min(64, geo.size.width * 0.055)
-            let center = floor(geo.size.width * 0.18)
+            let gutter = min(40, max(22, floor(geo.size.width * 0.032)))
+            let left = floor(geo.size.width * (hasStrategies ? 0.23 : 0.30))
+            let center = floor(geo.size.width * (hasStrategies ? 0.155 : 0.18))
+            let strategyWidth = hasStrategies ? floor(geo.size.width * 0.185) : 0
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: gutter) {
                     Text("分流规则").frame(width: left, alignment: .leading)
                     Text("出口组").frame(width: center, alignment: .leading)
+                    if hasStrategies {
+                        Text("切换策略").frame(width: strategyWidth, alignment: .leading)
+                    }
                     HStack(spacing: 6) {
                         Text("可选出口").frame(maxWidth: .infinity, alignment: .leading)
                         Text("测连接").frame(width: metricWidth)
@@ -677,7 +794,8 @@ struct RoutingFlowView: View {
                         ScrollView {
                             VStack(spacing: 18) {
                                 ForEach(graph.groups) { group in
-                                    groupRow(group, width: center, gap: gutter, selected: current[group.id],
+                                    groupRow(group, width: center, strategyWidth: strategyWidth, gap: gutter,
+                                             selected: current[group.id], resolvedID: resolved[group.id],
                                              focused: highlight.contains(group.id), focusGroup: {
                                         focus = .group(group.id)
                                         if let id = group.ruleIDs.first { scroll.scrollTo(FlowAnchor.rule(id), anchor: .center) }
@@ -690,7 +808,7 @@ struct RoutingFlowView: View {
                         }
                     }
                     .backgroundPreferenceValue(FlowFrames.self) { anchors in
-                        connections(graph, active, highlight, current, anchors)
+                        connections(graph, active, highlight, current, resolved, anchors)
                     }
                     .clipped()
                     .onAppear {
@@ -709,7 +827,7 @@ struct RoutingFlowView: View {
     }
 
     private func connections(_ graph: RoutingGraph, _ focus: RoutingGraph.Focus?, _ highlighted: Set<String>,
-                             _ current: [String: String], _ anchors: FlowFrames.Value) -> some View {
+                             _ current: [String: String], _ resolved: [String: String], _ anchors: FlowFrames.Value) -> some View {
         GeometryReader { geo in
             Canvas { context, size in
                 func link(_ a: FlowAnchor, _ b: FlowAnchor, lit: Bool, dashed: Bool = false) {
@@ -734,9 +852,35 @@ struct RoutingFlowView: View {
                 }
                 for group in graph.groups {
                     let lit = highlighted.contains(group.id)
-                    for choice in group.choices {
-                        let chosen = choice.id == current[group.id]
-                        link(.group(group.id), .choice(group.id, choice.id), lit: lit && chosen, dashed: !chosen)
+                    let concrete = group.concreteChoices
+                    if group.strategies.isEmpty {
+                        for pass in [false, true] {
+                            for choice in concrete {
+                                let chosen = choice.id == current[group.id]
+                                if chosen == pass {
+                                    link(.group(group.id), .choice(group.id, choice.id), lit: lit && chosen, dashed: !chosen)
+                                }
+                            }
+                        }
+                    } else {
+                        let activeStrat = group.activeStrategyID(selected: current[group.id])
+                        let resolvedID = resolved[group.id]
+                        for pass in [false, true] {
+                            for strategy in group.strategies {
+                                let isCurrent = strategy.id == activeStrat
+                                if isCurrent == pass {
+                                    link(.group(group.id), .strategy(group.id, strategy.id), lit: lit && isCurrent, dashed: !isCurrent)
+                                }
+                            }
+                        }
+                        for pass in [false, true] {
+                            for choice in concrete {
+                                let isHit = choice.id == resolvedID
+                                if isHit == pass {
+                                    link(.strategy(group.id, activeStrat), .choice(group.id, choice.id), lit: lit && isHit, dashed: !isHit)
+                                }
+                            }
+                        }
                     }
                 }
                 for pass in [false, true] {
@@ -810,16 +954,21 @@ struct RoutingFlowView: View {
         }.help(step.title + " · " + step.source + "\n" + step.detail)
     }
 
-    private func groupRow(_ group: RoutingGraph.Group, width: CGFloat, gap: CGFloat, selected: String?,
+    private func groupRow(_ group: RoutingGraph.Group, width: CGFloat, strategyWidth: CGFloat, gap: CGFloat,
+                          selected: String?, resolvedID: String?,
                           focused: Bool, focusGroup: @escaping () -> Void,
                           inspect: @escaping (String) -> Void) -> some View {
         let expanded = expandedGroups.contains(group.id)
-        let items = group.visibleChoices(expanded: expanded, selected: selected)
+        let concrete = group.concreteChoices
+        let items = group.visibleConcreteChoices(expanded: expanded, resolvedID: resolvedID)
+        let activeStratID = group.activeStrategyID(selected: selected)
+        let activeStrategy = group.strategies.first { $0.id == activeStratID }
         let pending = monitor.pendingSelections.contains(group.id)
         let canSelect = group.canChoose(model, monitor)
         let unavailable = !group.enabled || (group.selector != nil && selected == nil)
         let label = group.selector == nil ? (group.ruleIDs.count > 1 ? "固定 · \(group.ruleIDs.count) 条规则" : "固定出口") :
             (group.ruleIDs.count == 1 ? "1 条规则" : "\(group.ruleIDs.count) 条规则共用")
+        let smartPolicies = model.selectorAutos(for: group.pinKey.route, udp: group.pinKey.udp)
         return HStack(alignment: items.count > 5 ? .top : .center, spacing: gap) {
             VStack(alignment: .leading, spacing: 7) {
                 Button(action: focusGroup) {
@@ -859,32 +1008,20 @@ struct RoutingFlowView: View {
                     .accessibilityIdentifier("flow.pin.\(group.id)")
                 }
                 if group.smartSwitchEligible {
-                    let configured = model.selectorAuto(for: group.pinKey.route, udp: group.pinKey.udp) != nil
-                    let statusKey = SelectorAutoDraft.statusKey(route: group.pinKey.route, udp: group.pinKey.udp)
-                    HStack(spacing: 6) {
-                        Button {
-                            editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
-                        } label: {
-                            Label(configured ? "已配智能切换" : "智能切换…", systemImage: "wand.and.stars")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(configured ? Color.accentColor : Color.secondary)
+                    Button {
+                        if smartPolicies.isEmpty {
+                            editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: nil)
+                        } else {
+                            managingSmartSwitch = SelectorAutoManagerTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
                         }
-                        .buttonStyle(.borderless)
-                        .disabled(!model.canEditDraft)
-                        .help("按物理网卡探针或 Starlark 脚本自动切换此出口组")
-
-                        if configured && model.isRunning && !draftPending && monitor.available {
-                            Button {
-                                monitor.triggerSmartSwitch(routeID: statusKey)
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("立即经物理网卡重新探测")
-                        }
+                    } label: {
+                        Label(smartPolicies.isEmpty ? "智能切换…" : "管理策略 (\(smartPolicies.count))", systemImage: "wand.and.stars")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(smartPolicies.isEmpty ? Color.secondary : Color.accentColor)
                     }
+                    .buttonStyle(.borderless)
+                    .disabled(!model.canEditDraft)
+                    .help("管理此出口组的智能切换规则与 Starlark 脚本策略")
                 }
                 if group.selector != nil && !group.probeTags.isEmpty {
                     if model.isRunning || !group.nodeIDs.isEmpty {
@@ -920,13 +1057,47 @@ struct RoutingFlowView: View {
             .flowSurface(selected: focused).flowAnchor(.group(group.id))
             .id(FlowAnchor.group(group.id))
             .padding(.top, items.count > 5 ? 20 : 0)
+
+            if strategyWidth > 0 {
+                if !group.strategies.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(group.strategies) { strategy in
+                            strategyRow(strategy, group: group, active: strategy.id == activeStratID,
+                                        selected: selected, resolvedID: resolvedID,
+                                        focused: focused, canSelect: canSelect)
+                        }
+                        if group.smartSwitchEligible && smartPolicies.count < SelectorAutoDraft.maxPerGroup {
+                            Button {
+                                editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: nil)
+                            } label: {
+                                Label("新增智能切换", systemImage: "plus.circle")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(!model.canEditDraft)
+                            .padding(.leading, 4)
+                            .padding(.top, 2)
+                            .help("为此出口组添加一条新的智能切换策略")
+                        }
+                    }
+                    .frame(width: strategyWidth, alignment: .leading)
+                    .padding(.top, items.count > 5 ? 16 : 0)
+                } else {
+                    Color.clear.frame(width: strategyWidth, height: 1)
+                }
+            }
+
             VStack(spacing: 7) {
                 ForEach(items) { choice in
-                    choiceRow(choice, group: group, chosen: selected == choice.id, focused: focused,
-                              canSelect: canSelect, inspect: inspect)
+                    choiceRow(choice, group: group,
+                              fixedChosen: activeStratID == "fixed" && selected == choice.id,
+                              strategyResolved: activeStratID != "fixed" && resolvedID == choice.id,
+                              activeStrategyTitle: activeStrategy?.title,
+                              focused: focused, canSelect: canSelect, inspect: inspect)
                 }
-                if group.choices.count > 5 {
-                    Button(expanded ? "收起" : "展开全部 \(group.choices.count) 项") {
+                if concrete.count > 5 {
+                    Button(expanded ? "收起" : "展开全部 \(concrete.count) 个出口") {
                         if expanded { expandedGroups.remove(group.id) } else { expandedGroups.insert(group.id) }
                     }.buttonStyle(.link).controlSize(.small)
                 }
@@ -934,52 +1105,156 @@ struct RoutingFlowView: View {
         }
     }
 
-    private func choiceRow(_ choice: RoutingGraph.Choice, group: RoutingGraph.Group, chosen: Bool,
+    private func strategyRow(_ strategy: RoutingGraph.Strategy, group: RoutingGraph.Group, active: Bool,
+                             selected: String?, resolvedID: String?, focused: Bool, canSelect: Bool) -> some View {
+        let offline = !model.isRunning
+        let live = model.isRunning && !draftPending && monitor.available
+        let preselected = strategy.targetTag != nil && group.preselected(model) == strategy.targetTag
+        let icon: String = {
+            switch strategy.kind {
+            case .fixed: return "pin"
+            case .urltest: return "bolt.horizontal"
+            case .smart: return "wand.and.stars"
+            }
+        }()
+        let smartStatus: SmartSwitchRuntimeStatus? = {
+            guard case let .smart(_, _, autoTag, _) = strategy.kind, live else { return nil }
+            return monitor.smartSwitches.values.first { $0.autoTag == autoTag }
+        }()
+        let subtitle: String? = {
+            switch strategy.kind {
+            case .fixed:
+                return active ? "点右侧出口可随时切换" : "手动锁定单个出口"
+            case .urltest:
+                if active && !live { return preselected ? "下次连接生效" : "按延迟自动选优" }
+                return active ? (resolvedID != nil ? "已按延迟命中" : "等待测速结果…") : "延迟测速选优"
+            case let .smart(_, _, _, mode):
+                if let st = smartStatus {
+                    if !st.error.isEmpty { return "异常：\(st.error)" }
+                    if !active && !st.active { return "待命（选中后探测）" }
+                    if !st.matchedRule.isEmpty {
+                        return st.latencyMS > 0 ? "\(st.matchedRule) · \(st.latencyMS)ms" : st.matchedRule
+                    }
+                    if !st.detail.isEmpty { return st.detail }
+                }
+                if active && offline { return preselected ? "下次连接生效" : "连接后实时探测" }
+                return mode == "script" ? "Starlark 脚本" : "规则探针"
+            }
+        }()
+        let canPickStrategy: Bool = {
+            guard canSelect else { return false }
+            switch strategy.kind {
+            case .fixed:
+                guard !active else { return false }
+                return (resolvedID ?? group.concreteChoices.first(where: \.enabled)?.id) != nil
+            case .urltest, .smart:
+                return !(active && (!offline || preselected))
+            }
+        }()
+        return HStack(spacing: 4) {
+            Button {
+                if !focused { focus = .group(group.id) }
+                switch strategy.kind {
+                case .fixed:
+                    if let target = resolvedID ?? group.concreteChoices.first(where: \.enabled)?.id {
+                        group.pick(target, offline: offline, model: model, monitor: monitor)
+                    }
+                case .urltest, .smart:
+                    if let target = strategy.targetTag {
+                        group.pick(target, offline: offline, model: model, monitor: monitor)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                        .font(.caption)
+                        .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Image(systemName: icon).font(.caption2).foregroundStyle(active ? Color.accentColor : Color.secondary)
+                            Text(strategy.title).font(.callout).fontWeight(active ? .semibold : .regular).lineLimit(1)
+                        }
+                        if let subtitle {
+                            Text(subtitle).font(.caption2).lineLimit(2)
+                                .foregroundStyle(smartStatus?.error.isEmpty == false ? Color.orange : Color.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(FlowChoiceStyle())
+            .disabled(!canPickStrategy)
+            .help({
+                switch strategy.kind {
+                case .fixed: return "切回固定选择并锁定当前出口（也可以直接点右侧节点）"
+                case .urltest: return "使用延迟测速自动选优"
+                case .smart: return "切换到智能策略「\(strategy.title)」"
+                }
+            }())
+
+            if case let .smart(policyID, policyKey, _, _) = strategy.kind {
+                if active && live {
+                    Button {
+                        monitor.triggerSmartSwitch(routeID: policyKey, groupTag: group.id)
+                    } label: {
+                        Image(systemName: "arrow.clockwise").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("立即经物理网卡重新探测")
+                }
+                Button {
+                    editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: policyID)
+                } label: {
+                    Image(systemName: "pencil").font(.caption2).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!model.canEditDraft)
+                .help("编辑智能切换策略「\(strategy.title)」")
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .flowSurface(selected: active && focused)
+        .flowAnchor(.strategy(group.id, strategy.id))
+    }
+
+    private func choiceRow(_ choice: RoutingGraph.Choice, group: RoutingGraph.Group,
+                           fixedChosen: Bool, strategyResolved: Bool, activeStrategyTitle: String?,
                            focused: Bool, canSelect: Bool, inspect: @escaping (String) -> Void) -> some View {
         let selectable = group.selector != nil
         let offline = !model.isRunning
         let preselected = group.preselected(model) == choice.id
         let live = model.isRunning && !draftPending && monitor.available
-        let resolved = choice.isVirtual && live ? monitor.proxies[choice.id]?.now : nil
-        let resolvedChoice = resolved.flatMap { tag in group.choices.first(where: { $0.id == tag }) }
-        let resolvedLabel: String? = {
-            guard let resolvedChoice else { return nil }
-            if choice.smartSwitch, resolvedChoice.automatic,
-               let nestedTag = monitor.proxies[resolvedChoice.id]?.now,
-               let nested = group.choices.first(where: { $0.id == nestedTag && !$0.isVirtual }) {
-                return "\(resolvedChoice.title) → \(nested.title)"
-            }
-            return resolvedChoice.title
-        }()
-        let statusKey = SelectorAutoDraft.statusKey(route: group.pinKey.route, udp: group.pinKey.udp)
-        let smartStatus = choice.smartSwitch && live ? monitor.smartSwitches[statusKey] : nil
+        let highlighted = fixedChosen || strategyResolved
         return HStack(spacing: 6) {
             Button {
                 guard canSelect, choice.enabled else { return }
                 if !focused { focus = .group(group.id) }
+                // Clicking a concrete node always switches to Fixed Selection on that node.
                 group.pick(choice.id, offline: offline, model: model, monitor: monitor)
             } label: {
                 HStack(spacing: 7) {
                     if selectable {
-                        Image(systemName: chosen && (!offline || preselected) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(chosen && (live || preselected) ? Color.accentColor : Color.secondary)
+                        if fixedChosen {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(live || preselected ? Color.accentColor : Color.secondary)
+                        } else if strategyResolved {
+                            Image(systemName: "arrow.right.circle.fill")
+                                .foregroundStyle(live ? Color.accentColor : Color.secondary)
+                        } else {
+                            Image(systemName: "circle")
+                                .foregroundStyle(Color.secondary)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(choice.site?.name ?? choice.title).lineLimit(2).fontWeight(chosen ? .medium : .regular)
-                        if let resolvedLabel {
-                            if let smartStatus {
-                                let detail = !smartStatus.error.isEmpty ? "探测异常：\(smartStatus.error)" :
-                                    (!smartStatus.matchedRule.isEmpty ? "当前 · \(resolvedLabel) · \(smartStatus.matchedRule)" :
-                                        (smartStatus.detail.isEmpty ? "当前 · \(resolvedLabel)" : "当前 · \(resolvedLabel) · \(smartStatus.detail)"))
-                                Text(detail).font(.caption).lineLimit(2)
-                                    .foregroundStyle(smartStatus.error.isEmpty ? Color.secondary : Color.orange)
-                            } else {
-                                Text("当前 · " + resolvedLabel).font(.caption).foregroundStyle(.secondary)
-                            }
+                        Text(choice.site?.name ?? choice.title).lineLimit(2).fontWeight(highlighted ? .medium : .regular)
+                        if strategyResolved, let stratTitle = activeStrategyTitle {
+                            Text(live ? "当前由「\(stratTitle)」选中 · 点击可固定" : "「\(stratTitle)」兜底 · 点击可固定")
+                                .font(.caption).foregroundStyle(live ? Color.accentColor : Color.secondary)
                         } else if !choice.enabled {
                             Text("不可用").font(.caption).foregroundStyle(.orange)
-                        } else if selectable && chosen && !model.isRunning {
-                            Text(preselected ? "下次连接" : "配置默认").font(.caption).foregroundStyle(preselected ? Color.accentColor : Color.secondary)
+                        } else if selectable && fixedChosen && !model.isRunning {
+                            Text(preselected ? "下次连接 · 固定选择" : "配置默认").font(.caption).foregroundStyle(preselected ? Color.accentColor : Color.secondary)
                         } else if choice.tunnel {
                             Text("WireGuard").font(.caption).foregroundStyle(.secondary)
                         }
@@ -988,9 +1263,9 @@ struct RoutingFlowView: View {
                 }.contentShape(Rectangle())
             }
             .buttonStyle(FlowChoiceStyle())
-            .disabled(!selectable || !choice.enabled || !canSelect || (chosen && (!offline || preselected)))
+            .disabled(!selectable || !choice.enabled || !canSelect || (fixedChosen && (!offline || preselected)))
             .accessibilityIdentifier("flow.select.\(group.id).\(choice.id)")
-            .help(selectable ? "为「\(group.title)」的 \(group.ruleIDs.count) 条规则选择「\(choice.title)」" : choice.title)
+            .help(selectable ? "点选以「固定选择」方式切换到「\(choice.title)」" : choice.title)
             if let child = choice.child {
                 Button("选节点") { inspect(child) }.buttonStyle(.link).controlSize(.small)
             }
@@ -1012,7 +1287,7 @@ struct RoutingFlowView: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-        .flowSurface(selected: chosen && focused)
+        .flowSurface(selected: highlighted && focused)
         .flowAnchor(.choice(group.id, choice.id))
     }
 
@@ -1122,9 +1397,20 @@ struct RoutingFlowView: View {
         let step = graph.steps.first { .rule($0.id) == active }
         let group = graph.groups.first { .group($0.id) == active || $0.id == step?.groups.first }
         let selected = group.flatMap { selection($0) }
-        let member = group?.choices.first { $0.id == selected }
+        let live = model.isRunning && !draftPending && monitor.available
+        let stratTitle = group.flatMap { g -> String? in
+            guard !g.strategies.isEmpty else { return nil }
+            let sid = g.activeStrategyID(selected: selected)
+            return g.strategies.first(where: { $0.id == sid })?.title
+        }
+        let resolvedChoice = group.flatMap { g -> RoutingGraph.Choice? in
+            if let rid = g.resolvedConcreteID(selected: selected, model: model, monitor: monitor, live: live) {
+                return g.concreteChoices.first { $0.id == rid }
+            }
+            return g.choices.first { $0.id == selected }
+        }
         var titles: [String] = []
-        for value in [step?.title, group?.title, member?.title].compactMap({ $0 }) where value != titles.last {
+        for value in [step?.title, group?.title, stratTitle, resolvedChoice?.title].compactMap({ $0 }) where value != titles.last {
             titles.append(value)
         }
         let path = titles.joined(separator: " → ")

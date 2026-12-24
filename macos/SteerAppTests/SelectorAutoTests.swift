@@ -302,4 +302,113 @@ final class SelectorAutoTests: XCTestCase {
         model.removeDraftItem(from: "subscriptions", at: 0)
         XCTAssertTrue(model.selectorAutos.isEmpty)
     }
+
+    @MainActor
+    func testMultipleNamedStrategiesAndResolvedArrowTargets() throws {
+        let model = AppModel()
+        model.rawJSON = """
+        {
+          "main": {
+            "id": "main",
+            "schema_version": 10,
+            "enabled": true,
+            "log_level": "warn",
+            "probe_direct": "https://direct.example/",
+            "probe_proxy": "https://proxy.example/",
+            "speedtest_proxy": "https://speed.example/",
+            "selector_autos": [
+              {
+                "id": "campus",
+                "name": "校园 DNS",
+                "route": "proxy",
+                "mode": "rules",
+                "default_auto": true,
+                "fallback": "@auto",
+                "rules": [
+                  {
+                    "name": "校园 DNS 可达",
+                    "target": "n1",
+                    "probes": [{ "kind": "dns", "server": "10.0.0.53", "domain": "intranet.campus.example" }]
+                  }
+                ]
+              },
+              {
+                "id": "script_alt",
+                "name": "自定义脚本",
+                "route": "proxy",
+                "mode": "script",
+                "default_auto": false,
+                "fallback": "n2",
+                "script": "def select(ctx):\\n    return \\"n2\\"\\n"
+              }
+            ]
+          },
+          "bootstrap": { "id": "bootstrap", "protocol": "udp", "server": "1.1.1.1", "server_port": 53, "strategy": "prefer_ipv4" },
+          "nodes": [
+            { "id": "n1", "enabled": true, "name": "Node1", "type": "socks", "server": "198.51.100.1", "server_port": 1080 },
+            { "id": "n2", "enabled": true, "name": "Node2", "type": "socks", "server": "198.51.100.2", "server_port": 1080 }
+          ],
+          "subscriptions": [],
+          "routes": [
+            { "id": "direct", "enabled": true, "kind": "direct" },
+            { "id": "block", "enabled": true, "kind": "block" },
+            { "id": "proxy", "enabled": true, "name": "Proxy", "kind": "single", "nodes": ["n1", "n2"] }
+          ],
+          "dns_profiles": [
+            { "id": "public", "enabled": true, "protocol": "udp", "server": "1.1.1.1", "server_port": 53 }
+          ],
+          "local_proxies": [],
+          "rules": [
+            { "id": "default", "enabled": true, "default": true, "dns_profile": "public", "route": "proxy" }
+          ]
+        }
+        """
+
+        let graph = RoutingGraph(model: model)
+        let proxy = try XCTUnwrap(graph.groups.first { $0.id == "steer-route-proxy" })
+        // Strategy column lists: 固定选择, 自动选优, 智能 · 校园 DNS, 智能 · 自定义脚本
+        XCTAssertEqual(proxy.strategies.map(\.id), [
+            "fixed",
+            "steer-route-proxy-auto",
+            "steer-route-proxy-smart-campus",
+            "steer-route-proxy-smart-script_alt",
+        ])
+        XCTAssertEqual(proxy.strategies.map(\.title), ["固定选择", "自动选优", "智能 · 校园 DNS", "智能 · 自定义脚本"])
+        // Concrete right column excludes virtual strategies.
+        XCTAssertEqual(proxy.concreteChoices.map(\.id), ["steer-route-proxy-node-n1", "steer-route-proxy-node-n2"])
+        XCTAssertEqual(proxy.defaultTag, "steer-route-proxy-smart-campus")
+        XCTAssertEqual(proxy.activeStrategyID(selected: "steer-route-proxy-smart-campus"), "steer-route-proxy-smart-campus")
+        XCTAssertEqual(proxy.activeStrategyID(selected: "steer-route-proxy-node-n1"), "fixed")
+
+        // Arrow resolution: smart policy delegating to @auto resolves 2 hops to the live concrete node!
+        let monitor = TelemetryMonitor()
+        monitor.proxies = [
+            "steer-route-proxy": TelemetryProxyInfo(name: "steer-route-proxy", type: "Selector", now: "steer-route-proxy-smart-campus", all: []),
+            "steer-route-proxy-smart-campus": TelemetryProxyInfo(name: "steer-route-proxy-smart-campus", type: "Selector", now: "steer-route-proxy-auto", all: []),
+            "steer-route-proxy-auto": TelemetryProxyInfo(name: "steer-route-proxy-auto", type: "URLTest", now: "steer-route-proxy-node-n2", all: []),
+        ]
+        XCTAssertEqual(
+            proxy.resolvedConcreteID(selected: "steer-route-proxy-smart-campus", model: model, monitor: monitor, live: true),
+            "steer-route-proxy-node-n2"
+        )
+        // Offline smart policy with concrete fallback resolves to fallback node.
+        XCTAssertEqual(
+            proxy.resolvedConcreteID(selected: "steer-route-proxy-smart-script_alt", model: model, monitor: monitor, live: false),
+            "steer-route-proxy-node-n2"
+        )
+        // Offline preselection supports named multi-policy tag.
+        let pre = try XCTUnwrap(proxy.nextExit(for: "steer-route-proxy-smart-script_alt"))
+        XCTAssertEqual(pre.kind, "smart")
+        XCTAssertEqual(pre.target, "steer-route-proxy-smart-script_alt")
+
+        // Setting second policy as default clears first policy's defaultAuto.
+        model.setDefaultSelectorAuto(routeID: "proxy", udp: false, policyID: "script_alt")
+        XCTAssertEqual(model.selectorAuto(for: "proxy", udp: false, policyID: "campus")?.defaultAuto, false)
+        XCTAssertEqual(model.selectorAuto(for: "proxy", udp: false, policyID: "script_alt")?.defaultAuto, true)
+
+        // Campus DNS default script checks target DNS directly without relying on 192.168.1.1.
+        let campusScript = SelectorAutoDraft.defaultCampusDNSScript(primary: "direct", fallback: "wg_campus")
+        XCTAssertTrue(campusScript.contains("ctx.dns("))
+        XCTAssertFalse(campusScript.contains("192.168.1.1"))
+    }
 }

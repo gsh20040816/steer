@@ -175,6 +175,28 @@ func TestSelectorAutosValidationAndJSONOmit(t *testing.T) {
 	if got := Validate(pool); !got.OK {
 		t.Fatalf("multi-node single pool smart switch should validate OK, got %+v", got.Errors)
 	}
+
+	// Multiple named smart-switch policies on the same exit group validate OK
+	// when IDs are distinct and at most one sets default_auto=true.
+	multi := selectorAutoTestIntent()
+	multi.Main.SelectorAutos = []SelectorAuto{
+		{
+			ID: "campus_dns", Name: "校园 DNS", Route: "home", Mode: "rules", DefaultAuto: true, Fallback: "proxy",
+			Rules: []SelectorAutoRule{{Target: "direct", Probes: []SelectorAutoProbe{{Kind: "dns", Server: "10.0.0.53", Domain: "intranet.campus.example"}}}},
+		},
+		{
+			ID: "home_lan", Name: "家庭网络", Route: "home", Mode: "script", DefaultAuto: false, Fallback: "proxy",
+			Script: "def select(ctx):\n  return \"direct\"\n",
+		},
+	}
+	if got := Validate(multi); !got.OK {
+		t.Fatalf("multiple named policies on one exit group should validate OK, got %+v", got.Errors)
+	}
+	// Two default_auto=true on the same group must be rejected.
+	multi.Main.SelectorAutos[1].DefaultAuto = true
+	if got := Validate(multi); got.OK {
+		t.Fatal("two default_auto=true policies on the same exit group should fail")
+	}
 }
 
 func TestPruneSelectorAutos(t *testing.T) {

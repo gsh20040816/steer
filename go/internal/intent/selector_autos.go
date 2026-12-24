@@ -12,6 +12,7 @@ import (
 
 const (
 	MaxSelectorAutoScriptBytes = 16384
+	MaxSelectorAutosPerGroup   = 8
 	// SelectorAutoURLTestTarget is a reserved target ID for multi-node proxy
 	// pools (kind="single") that delegates selection to sing-box's urltest
 	// outbound (-auto / -udp-auto). "@" cannot appear in any valid node ID.
@@ -26,8 +27,11 @@ var SelectorAutoScriptValidator func(src string) error
 // SelectorAuto is a local overlay attaching automatic probe-driven switching
 // to any switchable exit group: an enabled selector route (local or
 // subscription-managed) or a multi-node single route (primary or UDP pool).
-// Subscriptions never write or modify SelectorAutos.
+// Multiple named policies may coexist on the same exit group, distinguished by
+// ID. Subscriptions never write or modify SelectorAutos.
 type SelectorAuto struct {
+	ID              string             `json:"id,omitempty"`
+	Name            string             `json:"name,omitempty"`
 	Route           string             `json:"route"`
 	UDP             bool               `json:"udp,omitempty"`
 	Mode            string             `json:"mode"` // "rules" or "script"
@@ -39,13 +43,37 @@ type SelectorAuto struct {
 	Script          string             `json:"script,omitempty"`
 }
 
-// SelectorAutoKey uniquely identifies a smart-switch configuration by route ID
-// and UDP pool flag. ":" cannot appear in any valid route ID.
+// SelectorAutoKey uniquely identifies an exit group by route ID and UDP flag.
+// ":" cannot appear in any valid route ID.
 func SelectorAutoKey(routeID string, udp bool) string {
 	if udp {
 		return routeID + ":udp"
 	}
 	return routeID
+}
+
+// SelectorAutoPolicyKey uniquely identifies one smart-switch policy on an exit
+// group. Neither ":" nor "#" can appear in any valid route or policy ID.
+func SelectorAutoPolicyKey(routeID string, udp bool, policyID string) string {
+	base := SelectorAutoKey(routeID, udp)
+	if policyID == "" {
+		return base
+	}
+	return base + "#" + policyID
+}
+
+func (s SelectorAuto) PolicyKey() string {
+	return SelectorAutoPolicyKey(s.Route, s.UDP, s.ID)
+}
+
+func (s SelectorAuto) DisplayName() string {
+	if trimmed := strings.TrimSpace(s.Name); trimmed != "" {
+		return trimmed
+	}
+	if s.ID != "" {
+		return s.ID
+	}
+	return "智能切换"
 }
 
 type SelectorAutoRule struct {
@@ -82,6 +110,18 @@ func (v Intent) SelectorAutoForTarget(routeID string, udp bool) (SelectorAuto, b
 		}
 	}
 	return SelectorAuto{}, false
+}
+
+// SelectorAutosForTarget returns all smart-switch policies configured on
+// (routeID, udp) in declaration order.
+func (v Intent) SelectorAutosForTarget(routeID string, udp bool) []SelectorAuto {
+	var list []SelectorAuto
+	for _, item := range v.Main.SelectorAutos {
+		if item.Route == routeID && item.UDP == udp {
+			list = append(list, item)
+		}
+	}
+	return list
 }
 
 // ValidateSelectorAutoScript checks script size and, when Starlark support is
@@ -145,9 +185,10 @@ func PruneSelectorAutos(v *Intent) bool {
 
 	changed := false
 	seen := make(map[string]bool, len(v.Main.SelectorAutos))
+	hasDefault := make(map[string]bool)
 	kept := make([]SelectorAuto, 0, len(v.Main.SelectorAutos))
 	for _, item := range v.Main.SelectorAutos {
-		key := SelectorAutoKey(item.Route, item.UDP)
+		key := item.PolicyKey()
 		if seen[key] {
 			changed = true
 			continue
@@ -236,6 +277,15 @@ func PruneSelectorAutos(v *Intent) bool {
 			updated.Fallback = chosen
 			changed = true
 		}
+		groupKey := SelectorAutoKey(updated.Route, updated.UDP)
+		if updated.DefaultAuto {
+			if hasDefault[groupKey] {
+				updated.DefaultAuto = false
+				changed = true
+			} else {
+				hasDefault[groupKey] = true
+			}
+		}
 		kept = append(kept, updated)
 	}
 	if !changed {
@@ -309,9 +359,11 @@ func ValidateSelectorAutoEntry(item SelectorAuto, members []string, fail func(st
 
 func validateSelectorAutos(v Intent, routes map[string]Route, nodes map[string]Node, fail, warn issueFn) {
 	seen := map[string]bool{}
+	groupCounts := map[string]int{}
+	groupDefaults := map[string]bool{}
 	smartTags := map[string]string{}
 	for _, item := range v.Main.SelectorAutos {
-		label := SelectorAutoKey(item.Route, item.UDP)
+		label := item.PolicyKey()
 		if item.Route == "" {
 			label = "(未指定)"
 		}
@@ -328,11 +380,33 @@ func validateSelectorAutos(v Intent, routes map[string]Route, nodes map[string]N
 			invalid("缺少出口组 ID")
 			continue
 		}
+		if item.ID != "" && !validID.MatchString(item.ID) {
+			invalid("策略 ID 只能包含小写字母、数字、下划线或短横线，且须以字母开头（最多 32 字符）")
+			continue
+		}
+		if len(strings.TrimSpace(item.Name)) > 64 {
+			invalid("策略名称不能超过 64 个字符")
+			continue
+		}
 		if seen[label] {
-			invalid("同一个出口组只能配置一条智能切换策略")
+			invalid("同一个出口组下存在重复的智能切换策略 ID")
 			continue
 		}
 		seen[label] = true
+
+		groupKey := SelectorAutoKey(item.Route, item.UDP)
+		groupCounts[groupKey]++
+		if groupCounts[groupKey] > MaxSelectorAutosPerGroup {
+			invalid(fmt.Sprintf("同一个出口组最多配置 %d 条智能切换策略", MaxSelectorAutosPerGroup))
+			continue
+		}
+		if item.DefaultAuto {
+			if groupDefaults[groupKey] {
+				invalid("同一个出口组只能将一条智能切换策略设为默认")
+				continue
+			}
+			groupDefaults[groupKey] = true
+		}
 
 		route, ok := routes[item.Route]
 		if !ok || !route.Enabled {
@@ -349,6 +423,9 @@ func validateSelectorAutos(v Intent, routes map[string]Route, nodes map[string]N
 				continue
 			}
 			smartTag = item.Route + "-smart"
+			if item.ID != "" {
+				smartTag += "-" + item.ID
+			}
 			if _, collides := routes[smartTag]; collides {
 				invalid("内部智能出口标签与已有路由 " + smartTag + " 冲突")
 				continue
@@ -370,6 +447,9 @@ func validateSelectorAutos(v Intent, routes map[string]Route, nodes map[string]N
 				pool = route.UDPNodePool()
 			}
 			smartTag = item.Route + suffix
+			if item.ID != "" {
+				smartTag += "-" + item.ID
+			}
 			if _, collides := routes[smartTag]; collides {
 				invalid("内部智能出口标签与已有路由 " + smartTag + " 冲突")
 				continue
