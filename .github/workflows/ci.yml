@@ -145,46 +145,54 @@ jobs:
           docker exec steer-linux-system python3 /workspace/tests/integration/check-netlink-guard.py \
             /artifacts/steer-openwrt /artifacts/sing-box
 
-  macos:
-    name: Test macOS (arm64)
-    runs-on: macos-latest
+  # Prefer the self-hosted Mac. A job cannot move once a runner takes it, so the
+  # tests run in a separate macos.yml run that this job watches. Unless that run
+  # succeeds, the macos job below repeats the tests on a GitHub-hosted runner.
+  self-hosted-mac:
+    name: Try self-hosted Mac
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      passed: ${{ steps.run.outputs.passed }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Set up Go from the module requirement
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - name: Request a short-lived runner status token
+        id: runner-status-token
+        if: vars.MACOS_RUNNER_APP_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          client-id: ${{ vars.MACOS_RUNNER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MACOS_RUNNER_APP_PRIVATE_KEY }}
+          permission-administration: read
 
-      - name: Test native macOS packaging and generated Xcode project consistency
-        run: |
-          python3 tests/check-macos-packaging.py
-          python3 macos/scripts/generate-xcodeproj.py
-          git diff --exit-code macos/Steer.xcodeproj macos/SteerApp/Assets.xcassets
-
-      # Shared packages are tested on Linux; macOS tests verify the embedded
-      # sing-box NE static core, Swift GUI, and full Xcode App+Extension bundle.
-      - name: Build embedded Steer NE static core
-        run: ./macos/scripts/build-ne-core.sh
-
-      - name: Test native macOS adapter, NE core, and helper
-        working-directory: go
-        run: |
-          tags="$(awk -F'"' '/^feature_tags=/ {print $2}' ../macos/scripts/build-ne-core.sh),badlinkname,tfogo_checklinkname0"
-          go test -race ./cmd/steer-macos/... ./internal/platform/macos/...
-          go test -tags "$tags" -ldflags "-checklinkname=0" ./internal/necore/...
-          go vet ./cmd/steer-macos/... ./internal/platform/macos/... ./internal/necore/... ./cmd/steer-ne/...
-
-      - name: Test Swift GUI and NEBackendClient
-        working-directory: macos
-        run: swift test --disable-sandbox
-
-      - name: Verify Xcode App + NEPacketTunnelProvider Extension bundle
+      - name: Run macOS tests on the self-hosted Mac
+        id: run
+        continue-on-error: true
+        timeout-minutes: 35
         env:
-          STEER_UNSIGNED_BUILD: "1"
-          APP_BUNDLE_ID: org.example.citest
-          TUNNEL_BUNDLE_ID: org.example.citest.provider
-          APP_GROUP_ID: group.org.example.citest
-        run: ./macos/scripts/build-ne-app.sh
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_STATUS_TOKEN: ${{ steps.runner-status-token.outputs.token }}
+          DISPATCH_REF: ${{ github.head_ref || github.ref_name }}
+        run: ./macos/scripts/run-self-hosted-ci.sh
+
+      - name: Cancel the self-hosted run
+        if: always() && steps.run.outputs.run_id && steps.run.outputs.passed != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.run.outputs.run_id }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/cancel" || true
+
+  macos:
+    name: Test macOS (arm64)
+    needs: self-hosted-mac
+    if: ${{ !cancelled() && needs.self-hosted-mac.outputs.passed != 'true' }}
+    uses: ./.github/workflows/macos.yml
+    with:
+      runner: macos-latest

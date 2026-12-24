@@ -1,0 +1,75 @@
+name: macOS tests
+
+# Called by ci.yml for GitHub-hosted runners, and dispatched by
+# macos/scripts/run-self-hosted-ci.sh for the self-hosted Mac.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label
+        type: string
+        default: steer-mac
+      sha:
+        description: Commit to test (defaults to the selected branch)
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  GEODATA_URL: ${{ vars.GEODATA_URL }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.sha }}
+
+      - name: Set up Go from the module requirement
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go/go.mod
+          # A self-hosted runner keeps its own Go module cache between jobs.
+          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-dependency-path: go/go.sum
+
+      - name: Test native macOS packaging and generated Xcode project consistency
+        run: |
+          python3 tests/check-macos-packaging.py
+          python3 macos/scripts/generate-xcodeproj.py
+          git diff --exit-code macos/Steer.xcodeproj macos/SteerApp/Assets.xcassets
+
+      # Shared packages are tested on Linux; macOS tests verify the embedded
+      # sing-box NE static core, Swift GUI, and full Xcode App+Extension bundle.
+      - name: Build embedded Steer NE static core
+        run: ./macos/scripts/build-ne-core.sh
+
+      - name: Test native macOS adapter, NE core, and helper
+        working-directory: go
+        run: |
+          tags="$(awk -F'"' '/^feature_tags=/ {print $2}' ../macos/scripts/build-ne-core.sh),badlinkname,tfogo_checklinkname0"
+          go test -race ./cmd/steer-macos/... ./internal/platform/macos/...
+          go test -tags "$tags" -ldflags "-checklinkname=0" ./internal/necore/...
+          go vet ./cmd/steer-macos/... ./internal/platform/macos/... ./internal/necore/... ./cmd/steer-ne/...
+
+      - name: Test Swift GUI and NEBackendClient
+        working-directory: macos
+        run: swift test --disable-sandbox
+
+      - name: Verify Xcode App + NEPacketTunnelProvider Extension bundle
+        env:
+          STEER_UNSIGNED_BUILD: "1"
+          APP_BUNDLE_ID: org.example.citest
+          TUNNEL_BUNDLE_ID: org.example.citest.provider
+          APP_GROUP_ID: group.org.example.citest
+        run: ./macos/scripts/build-ne-app.sh
