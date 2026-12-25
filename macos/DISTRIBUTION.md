@@ -79,4 +79,5 @@ GitHub 托管的 macOS 机器紧张时，CI 的 macOS 任务可能因排不到�
 - `package-ne-zip.sh` 检查凭据、证书和两个描述文件，先签系统扩展，再签应用。使用 hardened runtime 和时间戳。提交临时 ZIP 后必须获得 Apple 的 Accepted。把票据附到应用，验证，再重新压缩。对解压结果复验签名、票据和 Gatekeeper。任一步失败都会阻止发布。
 - Release 发布后，独立的 homebrew 任务重新下载 `steer-macos-arm64.zip` 和 `SHA256SUMS`，验证后计算哈希、更新并回读 Cask。拒绝降级和替换同版本归档。若写入失败，原 Cask 仍然有效，修复权限后只重跑失败任务，避免重新签名同一版本。
 - 首次对外发布前，先用测试机验证已公证构建。检查首次授权、系统扩展替换、旧配置导入、断开重连、订阅与出口、热重载回滚和退出。断开 VPN 后扩展进程可能仍由系统管理，使用 `scutil --nc status Steer` 确认会话为 Disconnected。再次打开不得因为更新脚本自动连接。
+- 每次本地构建或重装需要替换系统扩展时，请递增 `STEER_BUILD_NUMBER`（`CURRENT_PROJECT_VERSION`）；系统扩展的 `NEMachServiceName` 会附带该构建号，避免 macOS 26 原地替换扩展时发生 Mach 服务名冲突。
 - 离线预检可运行 `python3 tests/check-macos-distribution.py` 和 `python3 tests/check-release-consistency.py`。这些测试不使用签名凭据，也不会联系 Apple 或 GitHub。

@@ -32,11 +32,35 @@ final class DistributionTests: XCTestCase {
                        "brew update && brew upgrade --cask example/tools/steer@alpha")
     }
 
-    func testSystemExtensionUpgrade() {
+    func testSystemExtensionUpgrade() throws {
         XCTAssertTrue(TunnelActivation.allowsReplacement(current: "9", incoming: "12"))
         XCTAssertFalse(TunnelActivation.allowsReplacement(current: "120", incoming: "12"))
         XCTAssertTrue(TunnelActivation.allowsReplacement(current: "12", incoming: "12"))
         XCTAssertEqual(SteerConstants.systemExtensionPath, "Contents/Library/SystemExtensions/\(SteerConstants.tunnelBundleIdentifier).systemextension")
+
+        // Verify SteerConstants.resolvedMachService reads NEMachServiceName directly from
+        // either the extension bundle itself or an embedded system extension inside the host app.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appURL = root.appendingPathComponent("Steer.app", isDirectory: true)
+        let extURL = appURL.appendingPathComponent(SteerConstants.systemExtensionPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: appURL.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: extURL.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        let appPlist: [String: Any] = ["CFBundleIdentifier": SteerConstants.appBundleIdentifier, "CFBundleVersion": "42"]
+        let extPlist: [String: Any] = [
+            "CFBundleIdentifier": SteerConstants.tunnelBundleIdentifier,
+            "CFBundleVersion": "42",
+            "NetworkExtension": ["NEMachServiceName": "group.fixture.steer.tunnel.42"],
+        ]
+        try PropertyListSerialization.data(fromPropertyList: appPlist, format: .xml, options: 0)
+            .write(to: appURL.appendingPathComponent("Contents/Info.plist"))
+        try PropertyListSerialization.data(fromPropertyList: extPlist, format: .xml, options: 0)
+            .write(to: extURL.appendingPathComponent("Contents/Info.plist"))
+
+        let extBundle = try XCTUnwrap(Bundle(url: extURL))
+        let appBundle = try XCTUnwrap(Bundle(url: appURL))
+        XCTAssertEqual(SteerConstants.resolvedMachService(in: extBundle), "group.fixture.steer.tunnel.42")
+        XCTAssertEqual(SteerConstants.resolvedMachService(in: appBundle), "group.fixture.steer.tunnel.42")
     }
 
     func testSnapshotRestrictsProviderAndSubscriptionWrites() {

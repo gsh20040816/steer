@@ -683,6 +683,40 @@ final class AppStateDraftLifecycleTests: XCTestCase {
         XCTAssertFalse(saved.document.contains(#""log_level" : "debug""#))
     }
 
+    func testHotReloadApplyFailureSurvivesHealthyLifecycleRefreshAndDismissTracksSequence() async throws {
+        let backend = DraftLifecycleBackend(document: savedDocument)
+        let model = AppModel(backend: backend)
+        model.loadInitialState()
+        try await waitUntil { !model.isBusy && model.hasInitializedDraft }
+        await backend.failUpcomingApply()
+
+        model.applySaved()
+        try await waitUntil { !model.isBusy }
+
+        XCTAssertTrue(model.runtime.healthy)
+        XCTAssertEqual(model.operationErrorTitle, "应用配置失败")
+        XCTAssertFalse(model.operationErrorDetail.isEmpty)
+
+        // Simulating a background VPN status refresh (e.g. reasserting -> connected rollback)
+        // must NOT swallow an active hot-reload apply failure even though runtime.healthy is true.
+        model.handleExternalVPNStatusChange()
+        try await waitUntil { !model.isBusy }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(model.operationErrorTitle, "应用配置失败")
+        XCTAssertFalse(model.operationErrorDetail.isEmpty)
+
+        // Auxiliary refresh failure must NOT clobber the active apply error banner.
+        let originalDetail = model.operationErrorDetail
+        model.refreshLogs()
+        try await waitUntil { !model.isBusy }
+        XCTAssertEqual(model.operationErrorTitle, "应用配置失败")
+        XCTAssertEqual(model.operationErrorDetail, originalDetail)
+
+        // Dismissing clears the banner cleanly.
+        model.dismissOperationError()
+        XCTAssertTrue(model.operationErrorDetail.isEmpty)
+    }
+
     func testInvalidDraftDoesNotBlockSavedToggle() async throws {
         let backend = DraftLifecycleBackend(document: savedDocument)
         let model = AppModel(backend: backend)

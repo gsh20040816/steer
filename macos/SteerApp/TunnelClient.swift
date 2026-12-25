@@ -10,14 +10,32 @@ enum TunnelClient {
         return ns.domain == NSCocoaErrorDomain && (ns.code == 4097 || ns.code == 4099)
     }
 
-    private static func friendlyXPCError(_ error: Error) -> Error {
-        guard isTransientXPCError(error) else { return error }
+    private static func isMachServiceMissingError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == NSCocoaErrorDomain && ns.code == 4099
+    }
+
+    private static func friendlyXPCError(_ error: Error, connected: Bool) async -> Error {
+        // Only reinterpret 4099 (Mach service unreachable). Preserve 4097 (interrupted),
+        // which usually means the extension process terminated mid-request.
+        guard isMachServiceMissingError(error) else { return error }
+        if connected {
+            return BackendClientError.processFailed(
+                "系统扩展版本与 App 不一致（App 已更新）。请先断开再重新连接 Steer 以完成扩展更新。（\(error.localizedDescription)）"
+            )
+        }
+        let status = await TunnelActivation.status()
+        if status.state == .outdated {
+            return BackendClientError.processFailed(
+                "系统扩展版本与 App 不一致，请重新连接 Steer 以完成扩展更新。（\(error.localizedDescription)）"
+            )
+        }
         return BackendClientError.processFailed(
-            "无法连接 Steer 系统扩展服务（macOS 尚未完成 Mach 服务注册，常见于扩展原地升级后）。请前往「网络与设置 → 系统组件」先卸载扩展再重新连接，或重启 Mac 后重试。（\(error.localizedDescription)）"
+            "无法连接 Steer 系统扩展服务（macOS 尚未完成 Mach 服务注册）。请前往「网络与设置 → 系统组件」先卸载扩展再重新连接，或重启 Mac 后重试。（\(error.localizedDescription)）"
         )
     }
 
-    static func exchange(_ input: TunnelTransfer, retryTransientXPC: Bool = false) async throws -> TunnelReceipt {
+    static func exchange(_ input: TunnelTransfer, retryTransientXPC: Bool = false, connected: Bool = false) async throws -> TunnelReceipt {
         let delays: [UInt64] = retryTransientXPC ? [0, 350_000_000, 700_000_000] : [0]
         var lastError: Error?
         for delay in delays {
@@ -29,11 +47,11 @@ enum TunnelClient {
             } catch {
                 lastError = error
                 if !retryTransientXPC || !isTransientXPCError(error) {
-                    throw friendlyXPCError(error)
+                    throw await friendlyXPCError(error, connected: connected)
                 }
             }
         }
-        throw friendlyXPCError(lastError ?? BackendClientError.invalidResponse)
+        throw await friendlyXPCError(lastError ?? BackendClientError.invalidResponse, connected: connected)
     }
 
     private static func exchangeOnce(_ input: TunnelTransfer) async throws -> TunnelReceipt {
@@ -79,13 +97,13 @@ enum TunnelClient {
             legacy = try? Data(contentsOf: cache)
         }
         let input = try TunnelTransfer(snapshot: .read(paths, runtime: true), digest: digest, legacyCache: legacy)
-        guard let token = try await exchange(input, retryTransientXPC: starting).token else { throw BackendClientError.invalidResponse }
+        guard let token = try await exchange(input, retryTransientXPC: starting, connected: !starting).token else { throw BackendClientError.invalidResponse }
         return (token, input.snapshot.files[TunnelSnapshot.selection])
     }
 
     static func refresh(_ paths: NEStoragePaths, subscription: String?) async throws -> Data {
         let input = try TunnelTransfer(snapshot: .read(paths, runtime: false), digest: nil, subscription: subscription)
-        let receipt = try await exchange(input)
+        let receipt = try await exchange(input, connected: true)
         guard let response = receipt.response, let next = receipt.snapshot else { throw BackendClientError.invalidResponse }
         try merge(paths, expected: input.snapshot, next: next)
         return response

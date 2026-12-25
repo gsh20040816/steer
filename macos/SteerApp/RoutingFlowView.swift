@@ -516,16 +516,41 @@ private struct FlowChoiceStyle: ButtonStyle {
     }
 }
 
+private struct FlowHoverSurface<Content: View>: View {
+    @State private var hovering = false
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(hovering)
+            .onHover { hovering = $0 }
+    }
+}
+
 private extension View {
     func flowAnchor(_ key: FlowAnchor) -> some View {
         anchorPreference(key: FlowFrames.self, value: .bounds) { [key: $0] }
     }
 
-    func flowSurface(selected: Bool) -> some View {
-        background(selected ? Color.accentColor.opacity(0.09) : Color(nsColor: .controlBackgroundColor),
-                   in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .stroke(selected ? Color.accentColor.opacity(0.8) : Color.secondary.opacity(0.2), lineWidth: 1))
+    func flowEntityCard(selected: Bool, cornerRadius: CGFloat = 10) -> some View {
+        background(Color(nsColor: .controlBackgroundColor),
+                   in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color(nsColor: .separatorColor),
+                              lineWidth: selected ? 1.25 : 0.75))
+    }
+
+    func flowGroupedContainer() -> some View {
+        background(Color(nsColor: .controlBackgroundColor),
+                   in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.75))
+    }
+
+    func flowRowHighlight(selected: Bool, focused: Bool) -> some View {
+        background(
+            selected ? Color.accentColor.opacity(focused ? 0.12 : 0.06) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
     }
 }
 
@@ -687,31 +712,37 @@ struct RoutingFlowView: View {
     @State private var editingSmartSwitch: SelectorAutoEditorTarget?
     @State private var managingSmartSwitch: SelectorAutoManagerTarget?
     @State private var targets = UserDefaults.standard.dictionary(forKey: TunnelTestEditor.key) as? [String: String] ?? [:]
-    private let metricWidth: CGFloat = 74
+    private let metricWidth: CGFloat = 62
 
     private var draftPending: Bool { model.isDirty || (model.isRunning && model.overviewLifecycle.pendingApply) }
     private var canOperate: Bool { model.canEditDraft && !draftPending && model.draftSyntaxError == nil }
-    private var hint: String {
-        if model.isDirty { return "有未保存的修改。请先保存或撤销。" }
+    private var statusNotice: String? {
+        if model.isDirty { return "有未保存的修改，请先保存或撤销。" }
         if !model.isRunning, let error = model.nextExitError { return error + " 可在概览中处理。" }
-        if !model.isRunning { return "未连接，点选出口将在下次连接时生效。WireGuard 需连接后测速。" }
-        if model.overviewLifecycle.pendingApply { return "配置待应用，切换和测速已暂停。" }
-        if !monitor.available { return "等待读取运行中的出口…" }
-        return "切换只影响新连接。可连续点选测速，下载依次进行并消耗流量。自动选优可能换节点。"
+        if !model.isRunning { return "未连接 · 点选出口将在下次连接时生效" }
+        if model.overviewLifecycle.pendingApply { return "配置待应用，切换与测速已暂停。" }
+        if !monitor.available { return "正在读取运行中的出口…" }
+        return nil
     }
 
     var body: some View {
         let graph = model.routingGraph
         let active = graph.resolved(focus)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: model.isRunning && monitor.available ? "arrow.triangle.branch" : "info.circle")
-                Text(hint).font(.callout).fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if graph.inactiveCount > 0 {
-                    Button("已停用 \(graph.inactiveCount) 条") { model.navigateToDestination("rules") }
-                }
-            }.foregroundStyle(.secondary)
+            if statusNotice != nil || graph.inactiveCount > 0 {
+                HStack(spacing: 8) {
+                    if let notice = statusNotice {
+                        Image(systemName: "info.circle")
+                        Text(notice).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if graph.inactiveCount > 0 {
+                        Button("已停用 \(graph.inactiveCount) 条规则") { model.navigateToDestination("rules") }
+                            .buttonStyle(.link)
+                            .font(.callout)
+                    }
+                }.foregroundStyle(.secondary)
+            }
             if let error = model.draftSyntaxError {
                 Text(error).foregroundStyle(.red)
             } else if graph.steps.isEmpty {
@@ -755,10 +786,10 @@ struct RoutingFlowView: View {
         })
         let hasStrategies = graph.groups.contains { !$0.strategies.isEmpty }
         return GeometryReader { geo in
-            let gutter = min(40, max(22, floor(geo.size.width * 0.032)))
-            let left = floor(geo.size.width * (hasStrategies ? 0.23 : 0.30))
-            let center = floor(geo.size.width * (hasStrategies ? 0.155 : 0.18))
-            let strategyWidth = hasStrategies ? floor(geo.size.width * 0.185) : 0
+            let gutter = min(34, max(20, floor(geo.size.width * 0.028)))
+            let left = floor(geo.size.width * (hasStrategies ? 0.25 : 0.30))
+            let center = floor(geo.size.width * (hasStrategies ? 0.145 : 0.18))
+            let strategyWidth = hasStrategies ? floor(geo.size.width * 0.175) : 0
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: gutter) {
                     Text("分流规则").frame(width: left, alignment: .leading)
@@ -768,11 +799,11 @@ struct RoutingFlowView: View {
                     }
                     HStack(spacing: 6) {
                         Text("可选出口").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("测连接").frame(width: metricWidth)
-                        Text("测下载").frame(width: metricWidth)
-                    }.padding(.horizontal, 12)
-                     .padding(.trailing, NSScroller.preferredScrollerStyle == .legacy
-                              ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
+                        Text("连接").frame(width: metricWidth)
+                        Text("下载").frame(width: metricWidth)
+                    }.padding(.horizontal, 10)
+                     .padding(.trailing, 2 + (NSScroller.preferredScrollerStyle == .legacy
+                              ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0))
                 }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 ScrollViewReader { scroll in
                     HStack(alignment: .top, spacing: gutter) {
@@ -830,25 +861,33 @@ struct RoutingFlowView: View {
                              _ current: [String: String], _ resolved: [String: String], _ anchors: FlowFrames.Value) -> some View {
         GeometryReader { geo in
             Canvas { context, size in
-                func link(_ a: FlowAnchor, _ b: FlowAnchor, lit: Bool, dashed: Bool = false) {
+                func link(_ a: FlowAnchor, _ b: FlowAnchor, activePath: Bool, lit: Bool) {
                     guard let left = anchors[a], let right = anchors[b] else { return }
                     let from = geo[left], to = geo[right]
                     guard from.midY >= 0, to.midY >= 0, from.midY <= size.height, to.midY <= size.height else { return }
                     let start = CGPoint(x: from.maxX, y: from.midY)
                     let end = CGPoint(x: to.minX - 1, y: to.midY)
                     let middle = (start.x + end.x) / 2
-                    let color = lit ? Color.accentColor : Color.secondary.opacity(0.42)
+                    let color: Color = lit
+                        ? Color.accentColor
+                        : (activePath ? Color.secondary.opacity(0.55) : Color(nsColor: .separatorColor).opacity(0.6))
+                    let lineWidth: CGFloat = lit ? 2.0 : (activePath ? 1.25 : 0.75)
                     var curve = Path()
                     curve.move(to: start)
-                    curve.addCurve(to: CGPoint(x: end.x - 4, y: end.y),
-                                   control1: CGPoint(x: middle, y: start.y), control2: CGPoint(x: middle, y: end.y))
-                    context.stroke(curve, with: .color(color), style: StrokeStyle(lineWidth: lit ? 2 : 1.2, dash: dashed ? [4, 3] : []))
-                    var arrow = Path()
-                    arrow.move(to: end)
-                    arrow.addLine(to: CGPoint(x: end.x - 6, y: end.y - 3.5))
-                    arrow.addLine(to: CGPoint(x: end.x - 6, y: end.y + 3.5))
-                    arrow.closeSubpath()
-                    context.fill(arrow, with: .color(color))
+                    curve.addCurve(
+                        to: CGPoint(x: activePath ? end.x - 4 : end.x, y: end.y),
+                        control1: CGPoint(x: middle, y: start.y),
+                        control2: CGPoint(x: middle, y: end.y)
+                    )
+                    context.stroke(curve, with: .color(color), style: StrokeStyle(lineWidth: lineWidth))
+                    if activePath {
+                        var arrow = Path()
+                        arrow.move(to: end)
+                        arrow.addLine(to: CGPoint(x: end.x - 6, y: end.y - 3.5))
+                        arrow.addLine(to: CGPoint(x: end.x - 6, y: end.y + 3.5))
+                        arrow.closeSubpath()
+                        context.fill(arrow, with: .color(color))
+                    }
                 }
                 for group in graph.groups {
                     let lit = highlighted.contains(group.id)
@@ -858,7 +897,7 @@ struct RoutingFlowView: View {
                             for choice in concrete {
                                 let chosen = choice.id == current[group.id]
                                 if chosen == pass {
-                                    link(.group(group.id), .choice(group.id, choice.id), lit: lit && chosen, dashed: !chosen)
+                                    link(.group(group.id), .choice(group.id, choice.id), activePath: chosen, lit: lit && chosen)
                                 }
                             }
                         }
@@ -869,7 +908,7 @@ struct RoutingFlowView: View {
                             for strategy in group.strategies {
                                 let isCurrent = strategy.id == activeStrat
                                 if isCurrent == pass {
-                                    link(.group(group.id), .strategy(group.id, strategy.id), lit: lit && isCurrent, dashed: !isCurrent)
+                                    link(.group(group.id), .strategy(group.id, strategy.id), activePath: isCurrent, lit: lit && isCurrent)
                                 }
                             }
                         }
@@ -877,7 +916,7 @@ struct RoutingFlowView: View {
                             for choice in concrete {
                                 let isHit = choice.id == resolvedID
                                 if isHit == pass {
-                                    link(.strategy(group.id, activeStrat), .choice(group.id, choice.id), lit: lit && isHit, dashed: !isHit)
+                                    link(.strategy(group.id, activeStrat), .choice(group.id, choice.id), activePath: isHit, lit: lit && isHit)
                                 }
                             }
                         }
@@ -888,7 +927,7 @@ struct RoutingFlowView: View {
                         for id in step.groups {
                             let lit = focus == .rule(step.id) || focus == .group(id)
                             if lit == pass && (lit || graph.steps.count <= 6) {
-                                link(.rule(step.id), .group(id), lit: lit)
+                                link(.rule(step.id), .group(id), activePath: true, lit: lit)
                             }
                         }
                     }
@@ -903,43 +942,55 @@ struct RoutingFlowView: View {
         let traced = index <= (selected ?? -1)
         let expanded = expandedRules.contains(step.id)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                ZStack(alignment: .bottom) {
-                    Rectangle().frame(width: traced ? 2 : 1)
-                    Image(systemName: "arrowtriangle.down.fill").font(.system(size: 7))
-                }.frame(width: 20)
-                if index > 0 { Text("未命中") }
+            ZStack(alignment: .bottom) {
+                Rectangle().frame(width: traced ? 1.5 : 1)
+                Image(systemName: "arrowtriangle.down.fill").font(.system(size: 6))
             }
-            .font(.caption2).foregroundStyle(traced ? Color.accentColor : Color.secondary)
-            .padding(.leading, 11).frame(height: index == 0 ? 17 : 23)
+            .frame(width: 20, height: index == 0 ? 14 : 18)
+            .foregroundStyle(traced ? Color.accentColor : Color(nsColor: .separatorColor))
+            .padding(.leading, 11)
+            .accessibilityLabel(index == 0 ? "开始匹配" : "未命中后继续匹配")
+
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 3) {
+                HStack(spacing: 4) {
                     Button(action: select) {
-                        HStack(spacing: 9) {
+                        HStack(spacing: 8) {
                             Text(step.isDefault ? "↳" : String(format: "%02d", index + 1))
                                 .font(.caption.monospacedDigit().weight(.medium))
                                 .frame(width: 21, height: 21)
                                 .foregroundStyle(traced ? Color.accentColor : Color.secondary)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                            VStack(alignment: .leading, spacing: 3) {
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(step.title).fontWeight(.medium)
-                                Text(step.summary).font(.caption).foregroundStyle(.secondary)
-                                Text(step.members.count > 1 ? "\(step.members.count) 条规则 · 任一命中" : "→ " + target).font(.caption).foregroundStyle(hit || related ? Color.accentColor : Color.secondary)
+                                Text(step.members.count > 1 ? "\(step.summary) · \(step.members.count) 条任一命中" : step.summary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }.lineLimit(1)
                             Spacer(minLength: 0)
-                            if hit { Text(step.isDefault ? "默认" : "若命中").font(.caption2).foregroundStyle(Color.accentColor) }
+                            if hit {
+                                Text(step.isDefault ? "默认" : "命中")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(Color.accentColor)
+                            }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     Button {
                         select()
                         if expanded { expandedRules.remove(step.id) } else { expandedRules.insert(step.id) }
                     } label: {
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down").frame(width: 20, height: 24)
-                    }.buttonStyle(.borderless).help(expanded ? "收起条件" : "展开匹配条件与来源")
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .frame(width: 18, height: 22)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(expanded ? "收起条件" : "展开匹配条件与来源")
+                    .accessibilityLabel(expanded ? "收起匹配条件" : "展开匹配条件")
                 }
                 if expanded {
                     Divider()
-                    Text(step.source).font(.caption.weight(.semibold))
+                    Text("\(step.source) · → \(target)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(step.members) { member in
                         if step.members.count > 1 {
                             Text("原规则 \(member.index + 1) · \(member.title)").font(.caption.weight(.medium))
@@ -950,8 +1001,64 @@ struct RoutingFlowView: View {
                         }
                     }
                 }
-            }.padding(9).flowSurface(selected: hit || related).flowAnchor(.rule(step.id))
-        }.help(step.title + " · " + step.source + "\n" + step.detail)
+            }
+            .padding(9)
+            .flowEntityCard(selected: hit || related, cornerRadius: 8)
+            .flowAnchor(.rule(step.id))
+        }.help("\(step.title) → \(target) · \(step.source)\n\(step.detail)")
+    }
+
+    @ViewBuilder
+    private func groupActionMenuItems(_ group: RoutingGraph.Group, smartPolicies: [SelectorAutoDraft]) -> some View {
+        if group.selector != nil && !group.probeTags.isEmpty && (model.isRunning || !group.nodeIDs.isEmpty) {
+            Button {
+                expandedGroups.insert(group.id)
+                test(group, member: nil, download: false)
+            } label: {
+                Label("整组测连接", systemImage: "speedometer")
+            }
+            .disabled(!canTest(group, member: nil, download: false))
+
+            if !group.nodeIDs.isEmpty || group.choices.contains(where: {
+                guard let site = $0.site, model.isRunning else { return false }
+                return !site.probe(download: true, settings: targets).target.isEmpty
+            }) {
+                Button {
+                    expandedGroups.insert(group.id)
+                    test(group, member: nil, download: true)
+                } label: {
+                    Label("整组测下载", systemImage: "arrow.down.circle")
+                }
+                .disabled(!canTest(group, member: nil, download: true))
+                .help("依次测试可用的下载目标，消耗流量。未设置文件的隧道会跳过。")
+            }
+            Divider()
+        }
+        if group.smartSwitchEligible {
+            Button {
+                if smartPolicies.isEmpty {
+                    editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: nil)
+                } else {
+                    managingSmartSwitch = SelectorAutoManagerTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
+                }
+            } label: {
+                Label(smartPolicies.isEmpty ? "配置智能切换…" : "智能切换策略 (\(smartPolicies.count))…", systemImage: "wand.and.stars")
+            }
+            .disabled(!model.canEditDraft)
+        }
+        if !model.isRunning, let request = model.nextExits.first(where: { $0.id == group.pinKey }) {
+            Button("取消预选") { model.cancelPreselection(request) }
+                .disabled(!model.canCancelPreselection)
+        }
+        if group.canPin || pins.contains(group.pinKey) {
+            let pinned = pins.contains(group.pinKey)
+            Divider()
+            Button {
+                pins.toggle(group)
+            } label: {
+                Label(pinned ? "从概览取消固定" : "固定到概览", systemImage: pinned ? "pin.slash" : "pin")
+            }
+        }
     }
 
     private func groupRow(_ group: RoutingGraph.Group, width: CGFloat, strategyWidth: CGFloat, gap: CGFloat,
@@ -966,140 +1073,150 @@ struct RoutingFlowView: View {
         let pending = monitor.pendingSelections.contains(group.id)
         let canSelect = group.canChoose(model, monitor)
         let unavailable = !group.enabled || (group.selector != nil && selected == nil)
-        let label = group.selector == nil ? (group.ruleIDs.count > 1 ? "固定 · \(group.ruleIDs.count) 条规则" : "固定出口") :
-            (group.ruleIDs.count == 1 ? "1 条规则" : "\(group.ruleIDs.count) 条规则共用")
+        let label = group.selector == nil
+            ? (group.ruleIDs.count > 1 ? "固定 · \(group.ruleIDs.count) 条规则" : "固定出口")
+            : (group.ruleIDs.count == 1 ? "1 条规则" : "\(group.ruleIDs.count) 条规则共用")
         let smartPolicies = model.selectorAutos(for: group.pinKey.route, udp: group.pinKey.udp)
-        return HStack(alignment: items.count > 5 ? .top : .center, spacing: gap) {
-            VStack(alignment: .leading, spacing: 7) {
-                Button(action: focusGroup) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if group.selector != nil || group.title != group.choices.first?.title || group.choices.first?.nodeID == nil {
-                            Label(group.title, systemImage: group.selector == nil ? "arrow.right" : "square.stack.3d.up")
-                                .fontWeight(.semibold).lineLimit(2)
+        let pinned = pins.contains(group.pinKey)
+        let preselectRequest = !model.isRunning ? model.nextExits.first(where: { $0.id == group.pinKey }) : nil
+        let preselectInvalid = preselectRequest != nil && !model.isDirty && group.preselected(model) == nil
+        let hasActions = group.smartSwitchEligible || preselectRequest != nil || group.canPin || pinned
+            || (group.selector != nil && !group.probeTags.isEmpty && (model.isRunning || !group.nodeIDs.isEmpty))
+
+        return HStack(alignment: .top, spacing: gap) {
+            FlowHoverSurface { hoveringCard in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .top, spacing: 4) {
+                        Button(action: focusGroup) {
+                            Text(group.title)
+                                .fontWeight(.semibold)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
-                        Text(label).font(.caption).foregroundStyle(.secondary)
-                        if unavailable {
-                            Text(!group.enabled ? "出口不可用" : (draftPending ? "待应用" : "无法确认当前出口"))
-                                .font(.caption).foregroundStyle(.orange)
-                        } else if pending {
-                            Text("正在切换…").font(.caption).foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                        .help("查看使用「\(group.title)」的规则")
+
+                        if group.canPin || pinned {
+                            Button {
+                                pins.toggle(group)
+                            } label: {
+                                Image(systemName: pinned ? "pin.fill" : "pin")
+                                    .font(.caption)
+                                    .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .opacity(pinned || hoveringCard ? 1 : 0)
+                            .allowsHitTesting(pinned || hoveringCard)
+                            .help(pinned ? "从概览移除，不影响出口" : "将此组固定到概览，方便直接切换")
+                            .accessibilityLabel((pinned ? "从概览移除" : "固定到概览") + " · " + group.title)
+                            .accessibilityIdentifier("flow.pin.\(group.id)")
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("查看使用「\(group.title)」的规则")
-                if !model.isRunning, let request = model.nextExits.first(where: { $0.id == group.pinKey }) {
-                    if !model.isDirty && group.preselected(model) == nil {
+                        if hasActions {
+                            Menu {
+                                groupActionMenuItems(group, smartPolicies: smartPolicies)
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .opacity(hoveringCard || focused ? 1 : 0.45)
+                            .help("整组测速、智能切换与固定选项")
+                            .accessibilityLabel("更多操作 · \(group.title)")
+                        }
+                    }
+
+                    Text(label).font(.caption).foregroundStyle(.secondary)
+
+                    if model.isRunning, let error = monitor.selectionErrors[group.id] {
+                        Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                    } else if unavailable {
+                        Text(!group.enabled ? "出口不可用" : (draftPending ? "待应用" : "无法确认当前出口"))
+                            .font(.caption).foregroundStyle(.orange)
+                    } else if pending {
+                        Text("正在切换…").font(.caption).foregroundStyle(.secondary)
+                    } else if preselectInvalid {
                         Text("预选已失效").font(.caption).foregroundStyle(.orange)
                     }
-                    Button("取消预选") { model.cancelPreselection(request) }
-                        .buttonStyle(.link).controlSize(.small).disabled(!model.canCancelPreselection)
                 }
-                if group.canPin || pins.contains(group.pinKey) {
-                    let pinned = pins.contains(group.pinKey)
-                    Button {
-                        pins.toggle(group)
-                    } label: {
-                        Label(pinned ? "已固定到概览" : "固定到概览", systemImage: pinned ? "pin.fill" : "pin")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(pinned ? "从概览移除，不影响出口" : "将此组固定到概览，方便直接切换")
-                    .accessibilityLabel((pinned ? "从概览移除" : "固定到概览") + " · " + group.title)
-                    .accessibilityIdentifier("flow.pin.\(group.id)")
-                }
-                if group.smartSwitchEligible {
-                    Button {
-                        if smartPolicies.isEmpty {
-                            editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: nil)
-                        } else {
-                            managingSmartSwitch = SelectorAutoManagerTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
-                        }
-                    } label: {
-                        Label(smartPolicies.isEmpty ? "智能切换…" : "管理策略 (\(smartPolicies.count))", systemImage: "wand.and.stars")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(smartPolicies.isEmpty ? Color.secondary : Color.accentColor)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(!model.canEditDraft)
-                    .help("管理此出口组的智能切换规则与 Starlark 脚本策略")
-                }
-                if group.selector != nil && !group.probeTags.isEmpty {
-                    if model.isRunning || !group.nodeIDs.isEmpty {
-                        Button {
-                            expandedGroups.insert(group.id)
-                            test(group, member: nil, download: false)
-                        } label: {
-                            Label("整组测连接", systemImage: "speedometer")
-                        }
-                        .controlSize(.small)
-                        .disabled(!canTest(group, member: nil, download: false))
-                        if !group.nodeIDs.isEmpty || group.choices.contains(where: {
-                            guard let site = $0.site, model.isRunning else { return false }
-                            return !site.probe(download: true, settings: targets).target.isEmpty
-                        }) {
-                            Button {
-                                expandedGroups.insert(group.id)
-                                test(group, member: nil, download: true)
-                            } label: {
-                                Label("整组测下载", systemImage: "arrow.down.circle")
-                            }
-                            .controlSize(.small)
-                            .disabled(!canTest(group, member: nil, download: true))
-                            .help("依次测试可用的下载目标，消耗流量。未设置文件的隧道会跳过。")
-                        }
-                    }
-                }
-                if model.isRunning, let error = monitor.selectionErrors[group.id] {
-                    Text(error).font(.caption).foregroundStyle(.red)
-                }
+                .padding(10)
+                .frame(width: width - 4, alignment: .leading)
+                .flowEntityCard(selected: focused)
+                .contextMenu { groupActionMenuItems(group, smartPolicies: smartPolicies) }
             }
-            .padding(10).frame(width: width - 4, alignment: .leading)
-            .flowSurface(selected: focused).flowAnchor(.group(group.id))
+            .flowAnchor(.group(group.id))
             .id(FlowAnchor.group(group.id))
-            .padding(.top, items.count > 5 ? 20 : 0)
 
             if strategyWidth > 0 {
                 if !group.strategies.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(group.strategies) { strategy in
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(group.strategies.enumerated()), id: \.element.id) { idx, strategy in
+                            if idx > 0 {
+                                Divider().padding(.leading, 26)
+                            }
                             strategyRow(strategy, group: group, active: strategy.id == activeStratID,
                                         selected: selected, resolvedID: resolvedID,
                                         focused: focused, canSelect: canSelect)
                         }
-                        if group.smartSwitchEligible && smartPolicies.count < SelectorAutoDraft.maxPerGroup {
+                        if group.smartSwitchEligible {
+                            Divider()
                             Button {
-                                editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: nil)
+                                if smartPolicies.isEmpty {
+                                    editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: nil)
+                                } else {
+                                    managingSmartSwitch = SelectorAutoManagerTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title)
+                                }
                             } label: {
-                                Label("新增智能切换", systemImage: "plus.circle")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 6) {
+                                    Image(systemName: "slider.horizontal.3")
+                                        .font(.caption2)
+                                        .frame(width: 14)
+                                    Text(smartPolicies.isEmpty ? "配置智能切换…" : "管理策略…")
+                                        .font(.caption)
+                                    Spacer(minLength: 0)
+                                }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(FlowChoiceStyle())
                             .disabled(!model.canEditDraft)
-                            .padding(.leading, 4)
-                            .padding(.top, 2)
-                            .help("为此出口组添加一条新的智能切换策略")
+                            .help("配置或管理此出口组的智能切换策略")
                         }
                     }
+                    .flowGroupedContainer()
                     .frame(width: strategyWidth, alignment: .leading)
-                    .padding(.top, items.count > 5 ? 16 : 0)
                 } else {
                     Color.clear.frame(width: strategyWidth, height: 1)
                 }
             }
 
-            VStack(spacing: 7) {
-                ForEach(items) { choice in
-                    choiceRow(choice, group: group,
-                              fixedChosen: activeStratID == "fixed" && selected == choice.id,
-                              strategyResolved: activeStratID != "fixed" && resolvedID == choice.id,
-                              activeStrategyTitle: activeStrategy?.title,
-                              focused: focused, canSelect: canSelect, inspect: inspect)
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, choice in
+                        if idx > 0 {
+                            Divider().padding(.leading, group.selector != nil ? 30 : 12)
+                        }
+                        choiceRow(choice, group: group,
+                                  fixedChosen: activeStratID == "fixed" && selected == choice.id,
+                                  strategyResolved: activeStratID != "fixed" && resolvedID == choice.id,
+                                  activeStrategyTitle: activeStrategy?.title,
+                                  focused: focused, canSelect: canSelect, inspect: inspect)
+                    }
                 }
+                .flowGroupedContainer()
+
                 if concrete.count > 5 {
                     Button(expanded ? "收起" : "展开全部 \(concrete.count) 个出口") {
                         if expanded { expandedGroups.remove(group.id) } else { expandedGroups.insert(group.id) }
-                    }.buttonStyle(.link).controlSize(.small)
+                    }
+                    .buttonStyle(.link)
+                    .controlSize(.small)
+                    .padding(.leading, 4)
                 }
             }.frame(maxWidth: .infinity)
         }
@@ -1110,6 +1227,10 @@ struct RoutingFlowView: View {
         let offline = !model.isRunning
         let live = model.isRunning && !draftPending && monitor.available
         let preselected = strategy.targetTag != nil && group.preselected(model) == strategy.targetTag
+        let isSmart: Bool = {
+            if case .smart = strategy.kind { return true }
+            return false
+        }()
         let icon: String = {
             switch strategy.kind {
             case .fixed: return "pin"
@@ -1124,21 +1245,22 @@ struct RoutingFlowView: View {
         let subtitle: String? = {
             switch strategy.kind {
             case .fixed:
-                return active ? "点右侧出口可随时切换" : "手动锁定单个出口"
+                return nil
             case .urltest:
-                if active && !live { return preselected ? "下次连接生效" : "按延迟自动选优" }
-                return active ? (resolvedID != nil ? "已按延迟命中" : "等待测速结果…") : "延迟测速选优"
-            case let .smart(_, _, _, mode):
+                if active && offline && preselected { return "下次连接生效" }
+                if active && live && resolvedID == nil { return "等待测速…" }
+                return nil
+            case .smart:
                 if let st = smartStatus {
                     if !st.error.isEmpty { return "异常：\(st.error)" }
-                    if !active && !st.active { return "待命（选中后探测）" }
+                    if !active && !st.active { return "待命" }
                     if !st.matchedRule.isEmpty {
-                        return st.latencyMS > 0 ? "\(st.matchedRule) · \(st.latencyMS)ms" : st.matchedRule
+                        return st.latencyMS > 0 ? "\(st.matchedRule) · \(st.latencyMS) ms" : st.matchedRule
                     }
                     if !st.detail.isEmpty { return st.detail }
                 }
-                if active && offline { return preselected ? "下次连接生效" : "连接后实时探测" }
-                return mode == "script" ? "Starlark 脚本" : "规则探针"
+                if active && offline && preselected { return "下次连接生效" }
+                return nil
             }
         }()
         let canPickStrategy: Bool = {
@@ -1151,7 +1273,16 @@ struct RoutingFlowView: View {
                 return !(active && (!offline || preselected))
             }
         }()
-        return HStack(spacing: 4) {
+        let tooltip: String = {
+            switch strategy.kind {
+            case .fixed: return "固定选择：手动锁定单个出口（也可以直接点右侧节点）"
+            case .urltest: return "自动选优：按延迟测速自动选择最快出口"
+            case let .smart(_, _, _, mode):
+                return "智能切换（\(mode == "script" ? "Starlark 脚本" : "规则探针")）：\(strategy.title)"
+            }
+        }()
+
+        return FlowHoverSurface { hovering in
             Button {
                 if !focused { focus = .group(group.id) }
                 switch strategy.kind {
@@ -1166,55 +1297,68 @@ struct RoutingFlowView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: icon)
                         .font(.caption)
+                        .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Image(systemName: icon).font(.caption2).foregroundStyle(active ? Color.accentColor : Color.secondary)
-                            Text(strategy.title).font(.callout).fontWeight(active ? .semibold : .regular).lineLimit(1)
-                        }
+                        .frame(width: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(strategy.title)
+                            .font(.callout)
+                            .fontWeight(active ? .semibold : .regular)
+                            .lineLimit(1)
                         if let subtitle {
-                            Text(subtitle).font(.caption2).lineLimit(2)
+                            Text(subtitle)
+                                .font(.caption2)
+                                .lineLimit(1)
                                 .foregroundStyle(smartStatus?.error.isEmpty == false ? Color.orange : Color.secondary)
                         }
                     }
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
+                    Spacer(minLength: 4)
+                    if active && !(hovering && isSmart) {
+                        Image(systemName: "checkmark")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .padding(.trailing, (hovering && isSmart) ? (active && live ? 34 : 18) : 0)
+                .contentShape(Rectangle())
             }
             .buttonStyle(FlowChoiceStyle())
             .disabled(!canPickStrategy)
-            .help({
-                switch strategy.kind {
-                case .fixed: return "切回固定选择并锁定当前出口（也可以直接点右侧节点）"
-                case .urltest: return "使用延迟测速自动选优"
-                case .smart: return "切换到智能策略「\(strategy.title)」"
-                }
-            }())
-
-            if case let .smart(policyID, policyKey, _, _) = strategy.kind {
-                if active && live {
-                    Button {
-                        monitor.triggerSmartSwitch(routeID: policyKey, groupTag: group.id)
-                    } label: {
-                        Image(systemName: "arrow.clockwise").font(.caption2).foregroundStyle(.secondary)
+            .help(tooltip)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .overlay(alignment: .trailing) {
+                if case let .smart(policyID, policyKey, _, _) = strategy.kind, hovering {
+                    HStack(spacing: 4) {
+                        if active && live {
+                            Button {
+                                monitor.triggerSmartSwitch(routeID: policyKey, groupTag: group.id)
+                            } label: {
+                                Image(systemName: "arrow.clockwise").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("立即经物理网卡重新探测")
+                            .accessibilityLabel("重新探测 · \(strategy.title)")
+                        }
+                        Button {
+                            editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: policyID)
+                        } label: {
+                            Image(systemName: "pencil").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!model.canEditDraft)
+                        .help("编辑智能切换策略「\(strategy.title)」")
+                        .accessibilityLabel("编辑策略 · \(strategy.title)")
                     }
-                    .buttonStyle(.borderless)
-                    .help("立即经物理网卡重新探测")
+                    .padding(.trailing, 8)
                 }
-                Button {
-                    editingSmartSwitch = SelectorAutoEditorTarget(id: group.pinKey.route, udp: group.pinKey.udp, title: group.title, policyID: policyID)
-                } label: {
-                    Image(systemName: "pencil").font(.caption2).foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .disabled(!model.canEditDraft)
-                .help("编辑智能切换策略「\(strategy.title)」")
             }
+            .flowRowHighlight(selected: active, focused: focused)
+            .padding(2)
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-        .flowSurface(selected: active && focused)
         .flowAnchor(.strategy(group.id, strategy.id))
     }
 
@@ -1233,30 +1377,37 @@ struct RoutingFlowView: View {
                 // Clicking a concrete node always switches to Fixed Selection on that node.
                 group.pick(choice.id, offline: offline, model: model, monitor: monitor)
             } label: {
-                HStack(spacing: 7) {
+                HStack(spacing: 6) {
                     if selectable {
-                        if fixedChosen {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(live || preselected ? Color.accentColor : Color.secondary)
-                        } else if strategyResolved {
-                            Image(systemName: "arrow.right.circle.fill")
-                                .foregroundStyle(live ? Color.accentColor : Color.secondary)
-                        } else {
-                            Image(systemName: "circle")
-                                .foregroundStyle(Color.secondary)
+                        Group {
+                            if fixedChosen {
+                                Image(systemName: "checkmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(live || preselected ? Color.accentColor : Color.secondary)
+                            } else if strategyResolved {
+                                Image(systemName: "arrow.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(live ? Color.accentColor : Color.secondary)
+                            } else {
+                                Color.clear
+                            }
                         }
+                        .frame(width: 14, height: 14)
                     }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(choice.site?.name ?? choice.title).lineLimit(2).fontWeight(highlighted ? .medium : .regular)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(choice.site?.name ?? choice.title)
+                            .lineLimit(1)
+                            .fontWeight(highlighted ? .medium : .regular)
                         if strategyResolved, let stratTitle = activeStrategyTitle {
-                            Text(live ? "当前由「\(stratTitle)」选中 · 点击可固定" : "「\(stratTitle)」兜底 · 点击可固定")
-                                .font(.caption).foregroundStyle(live ? Color.accentColor : Color.secondary)
+                            Text(live ? stratTitle : "\(stratTitle) · 兜底")
+                                .font(.caption2)
+                                .foregroundStyle(live ? Color.accentColor : Color.secondary)
                         } else if !choice.enabled {
-                            Text("不可用").font(.caption).foregroundStyle(.orange)
-                        } else if selectable && fixedChosen && !model.isRunning {
-                            Text(preselected ? "下次连接 · 固定选择" : "配置默认").font(.caption).foregroundStyle(preselected ? Color.accentColor : Color.secondary)
+                            Text("不可用").font(.caption2).foregroundStyle(.orange)
+                        } else if selectable && fixedChosen && !model.isRunning && preselected {
+                            Text("下次连接").font(.caption2).foregroundStyle(Color.accentColor)
                         } else if choice.tunnel {
-                            Text("WireGuard").font(.caption).foregroundStyle(.secondary)
+                            Text("WireGuard").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                     Spacer(minLength: 0)
@@ -1265,12 +1416,14 @@ struct RoutingFlowView: View {
             .buttonStyle(FlowChoiceStyle())
             .disabled(!selectable || !choice.enabled || !canSelect || (fixedChosen && (!offline || preselected)))
             .accessibilityIdentifier("flow.select.\(group.id).\(choice.id)")
-            .help(selectable ? "点选以「固定选择」方式切换到「\(choice.title)」" : choice.title)
+            .help(selectable
+                  ? (strategyResolved ? "当前由「\(activeStrategyTitle ?? "策略")」选中；点击可固定到此出口" : "点击以固定选择切换到「\(choice.title)」")
+                  : choice.title)
             if let child = choice.child {
                 Button("选节点") { inspect(child) }.buttonStyle(.link).controlSize(.small)
             }
             if let site = choice.site {
-                Button { editingSite = site } label: { Image(systemName: "gearshape") }
+                Button { editingSite = site } label: { Image(systemName: "gearshape").foregroundStyle(.secondary) }
                     .buttonStyle(.borderless).help("设置此隧道的连接和下载地址")
                     .accessibilityLabel("设置 \(site.name) 测速目标")
             }
@@ -1280,14 +1433,16 @@ struct RoutingFlowView: View {
                         (choice.tunnel || choice.nodeID != nil || (!download && model.isRunning)) {
                         probeButton(group, choice, download: download)
                     } else {
-                        Text("—").foregroundStyle(.tertiary)
+                        Color.clear.frame(height: 22)
                     }
                 }.frame(width: metricWidth)
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-        .flowSurface(selected: highlighted && focused)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .flowRowHighlight(selected: highlighted, focused: focused)
+        .padding(2)
         .flowAnchor(.choice(group.id, choice.id))
     }
 
@@ -1376,15 +1531,27 @@ struct RoutingFlowView: View {
         }
         let label = busy ? (running ? "测速中…" : "排队中") : (failed ? "重试" : (metric ?? title))
         let enabled = !busy && (configure || canTest(group, member: choice, download: download))
-        let color: Color = !enabled ? .secondary : (failed ? .red : (stale ? .orange : .accentColor))
+        let showIconOnly = !busy && !failed && metric == nil && !configure
+        let color: Color = !enabled ? .secondary : (failed ? .red : (stale ? .orange : .secondary))
         return Button {
             if configure { editingSite = choice.site }
             else { test(group, member: choice, download: download) }
         } label: {
-            Text(label).lineLimit(1).minimumScaleFactor(0.8).font(.caption.monospacedDigit())
-                .foregroundStyle(color).frame(width: metricWidth, height: 24)
-                .background(color.opacity(enabled ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
+            Group {
+                if showIconOnly {
+                    Image(systemName: download ? "arrow.down.circle" : "speedometer")
+                        .font(.caption)
+                        .foregroundStyle(enabled ? Color.secondary : Color.secondary.opacity(0.4))
+                } else {
+                    Text(label)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(configure ? Color.accentColor : color)
+                }
+            }
+            .frame(width: metricWidth, height: 22)
+            .contentShape(Rectangle())
         }
         .buttonStyle(FlowChoiceStyle())
         .disabled(!enabled)
@@ -1415,9 +1582,21 @@ struct RoutingFlowView: View {
         }
         let path = titles.joined(separator: " → ")
         return HStack(spacing: 10) {
-            Image(systemName: "arrow.triangle.branch").foregroundStyle(Color.accentColor)
+            Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text(path).fontWeight(.medium).lineLimit(1).help(path)
+                HStack(spacing: 5) {
+                    ForEach(Array(titles.enumerated()), id: \.offset) { idx, segment in
+                        if idx > 0 {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        Text(segment)
+                            .fontWeight(idx == titles.count - 1 ? .semibold : .regular)
+                            .foregroundStyle(idx == titles.count - 1 ? .primary : .secondary)
+                            .lineLimit(1)
+                    }
+                }.help(path)
                 let total = monitor.testingDelayTags.count + monitor.testingTunnels.count + model.activeProbeKeys.count
                 let running = monitor.runningDelayTags.count + monitor.runningTunnels.count + model.runningProbeKeys.count
                 if total > 0 {

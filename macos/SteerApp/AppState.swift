@@ -2197,19 +2197,41 @@ final class AppModel: ObservableObject {
     @Published var isDirty = false
     @Published var isBusy = false
     @Published var message = ""
+    enum OperationErrorKind {
+        case start
+        case stop
+        case apply
+        case other
+    }
+
     @Published var operationErrorTitle = ""
     @Published var operationErrorDetail = ""
+    @Published private(set) var dismissedFailedApplySequence: String?
+    private var operationErrorKind: OperationErrorKind = .other
+    private var operationErrorApplySequence: String?
 
     func clearOperationError() {
         operationErrorTitle = ""
         operationErrorDetail = ""
+        operationErrorKind = .other
+        operationErrorApplySequence = nil
     }
 
-    func recordOperationError(title: String, detail: String) {
+    func dismissOperationError() {
+        if let seq = runtime.lastApply?.sequence, runtime.lastApply?.result.ok == false {
+            dismissedFailedApplySequence = seq
+        }
+        clearOperationError()
+    }
+
+    func recordOperationError(title: String, detail: String, kind: OperationErrorKind = .other) {
         let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         operationErrorTitle = title
         operationErrorDetail = trimmed
+        operationErrorKind = kind
+        operationErrorApplySequence = runtime.lastApply?.sequence
+        dismissedFailedApplySequence = nil
     }
     @Published var diagnosticsLog = ""
     @Published var versions = RuntimeVersions()
@@ -2588,7 +2610,8 @@ final class AppModel: ObservableObject {
         guard !isBusy else { return }
         perform(message: removeUserData
                 ? "正在卸载 Steer 系统组件并删除用户数据；macOS 将请求管理员授权…"
-                : "正在卸载 Steer 系统组件；macOS 将请求管理员授权…") {
+                : "正在卸载 Steer 系统组件；macOS 将请求管理员授权…",
+                errorTitle: "卸载系统组件失败") {
             try await self.backend.uninstallSystemComponents(removeUserData: removeUserData)
             let components = await self.backend.componentStatus()
             self.updateComponentStatus(components)
@@ -3131,7 +3154,7 @@ final class AppModel: ObservableObject {
         let document = rawJSON
         let expectedRevision = savedRevision
         let draftSequence = draftMutationSequence
-        perform(message: "正在保存并应用配置…") {
+        perform(message: "正在保存并应用配置…", errorTitle: "保存并应用失败", errorKind: .apply) {
             do {
                 try await self.applyCurrentDraft(
                     document: document,
@@ -3151,7 +3174,7 @@ final class AppModel: ObservableObject {
         let draftWasDirty = isDirty
         let draftDocumentBeforeApply = rawJSON
         let draftSequenceBeforeApply = draftMutationSequence
-        perform(message: "正在应用已保存配置…") {
+        perform(message: "正在应用已保存配置…", errorTitle: "应用配置失败", errorKind: .apply) {
             let snapshot = try await self.backend.loadConfiguration()
             let outcome: ApplyOutcome
             do {
@@ -3198,7 +3221,7 @@ final class AppModel: ObservableObject {
                 self.appendUnchangedRuntimeNotice(outcome)
             } else {
                 let reason = outcome.error.isEmpty ? "运行配置未改变，请查看「连接与诊断 → 网络与日志」。" : outcome.error
-                self.recordOperationError(title: "应用配置失败", detail: reason)
+                self.recordOperationError(title: "应用配置失败", detail: reason, kind: .apply)
                 self.message = "已保存配置应用失败：\(outcome.error.isEmpty ? "运行配置未改变" : outcome.error)"
             }
         }
@@ -3210,7 +3233,11 @@ final class AppModel: ObservableObject {
         let document = rawJSON
         let sequence = draftMutationSequence
         let wasDirty = isDirty
-        perform(message: enabled ? "正在启用 Steer…" : "正在停用 Steer…") {
+        perform(
+            message: enabled ? "正在启用 Steer…" : "正在停用 Steer…",
+            errorTitle: enabled ? "启动 Steer 失败" : "停用 Steer 失败",
+            errorKind: enabled ? .start : .stop
+        ) {
             let (outcome, snapshot) = try await self.backend.setEnabled(enabled)
             self.runtime = outcome.status
             self.overviewLifecycle.saved.available = true
@@ -3226,7 +3253,11 @@ final class AppModel: ObservableObject {
                 self.clearOperationError()
             } else {
                 let reason = outcome.error.isEmpty ? "未能完成操作，请查看「连接与诊断 → 网络与日志」。" : outcome.error
-                self.recordOperationError(title: enabled ? "启动 Steer 失败" : "停用 Steer 失败", detail: reason)
+                self.recordOperationError(
+                    title: enabled ? "启动 Steer 失败" : "停用 Steer 失败",
+                    detail: reason,
+                    kind: enabled ? .start : .stop
+                )
             }
             self.message = outcome.applied
                 ? (enabled ? "Steer 已启用" : "Steer 已停用并清理运行资源")
@@ -3377,7 +3408,8 @@ final class AppModel: ObservableObject {
         let repairing = systemComponentsNeedRepair || systemComponentsUpdateAvailable
         perform(message: repairing
                 ? "正在修复 Steer 系统组件；macOS 将请求一次管理员授权…"
-                : "正在安装 Steer 系统组件；macOS 将请求一次管理员授权…") {
+                : "正在安装 Steer 系统组件；macOS 将请求一次管理员授权…",
+                errorTitle: repairing ? "修复系统组件失败" : "安装系统组件失败") {
             if decision == .save, wasInstalled {
                 do {
                     let draftStayedAtSavedVersion = try await self.saveCurrentDraft(
@@ -3541,7 +3573,7 @@ final class AppModel: ObservableObject {
         revisionConflict = nil
         switch conflict.operation {
         case .apply:
-            perform(message: "正在覆盖保存并应用…") {
+            perform(message: "正在覆盖保存并应用…", errorTitle: "保存并应用失败", errorKind: .apply) {
                 do {
                     try await self.applyCurrentDraft(
                         document: document,
@@ -5339,8 +5371,19 @@ final class AppModel: ObservableObject {
         if runtime != lifecycle.active {
             runtime = lifecycle.active
         }
-        if lifecycle.active.healthy {
-            clearOperationError()
+        switch operationErrorKind {
+        case .start:
+            if lifecycle.active.healthy { clearOperationError() }
+        case .stop:
+            if !lifecycle.active.healthy { clearOperationError() }
+        case .apply:
+            if let apply = lifecycle.active.lastApply,
+               apply.result.ok,
+               apply.sequence != operationErrorApplySequence {
+                clearOperationError()
+            }
+        case .other:
+            break
         }
     }
 
@@ -5470,7 +5513,7 @@ final class AppModel: ObservableObject {
         }
         if !outcome.applied {
             let reason = outcome.error.isEmpty ? "运行配置未改变，请查看「连接与诊断 → 网络与日志」。" : outcome.error
-            recordOperationError(title: "保存并应用失败", detail: reason)
+            recordOperationError(title: "保存并应用失败", detail: reason, kind: .apply)
             message = draftStayedAtSavedVersion
                 ? "配置已保存，但应用失败：\(outcome.error.isEmpty ? "运行配置未改变" : outcome.error)"
                 : "操作开始时的工作副本已保存但应用失败；期间产生的新修改仍未保存"
@@ -5519,7 +5562,12 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    private func perform(message pendingMessage: String, operation: @escaping () async throws -> Void) {
+    private func perform(
+        message pendingMessage: String,
+        errorTitle: String? = nil,
+        errorKind: OperationErrorKind = .other,
+        operation: @escaping () async throws -> Void
+    ) {
         guard !isBusy, pendingDraftAction == nil else { return }
         isBusy = true
         message = pendingMessage
@@ -5529,7 +5577,9 @@ final class AppModel: ObservableObject {
                 try await operation()
             } catch {
                 message = error.localizedDescription
-                recordOperationError(title: "操作未完成", detail: error.localizedDescription)
+                if let errorTitle {
+                    recordOperationError(title: errorTitle, detail: error.localizedDescription, kind: errorKind)
+                }
             }
         }
     }

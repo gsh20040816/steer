@@ -570,112 +570,216 @@ struct SelectorAutoManagerSheet: View {
     let title: String
     @Environment(\.dismiss) private var dismiss
     @State private var editingTarget: SelectorAutoEditorTarget?
+    @State private var selectedKey: String?
+    @State private var pendingDelete: SelectorAutoDraft?
 
     private var policies: [SelectorAutoDraft] {
         model.selectorAutos(for: routeID, udp: udp)
     }
 
+    private var selectedPolicy: SelectorAutoDraft? {
+        guard let selectedKey else { return nil }
+        return policies.first { $0.policyKey == selectedKey }
+    }
+
+    private func fallbackLabel(for id: String, members: [(id: String, label: String)]) -> String {
+        if id == SelectorAutoDraft.urltestTarget { return "自动选优" }
+        return members.first(where: { $0.id == id })?.label ?? id
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("智能切换策略 · \(title)").font(.title2.weight(.semibold))
-                    Text("可为同一出口组配置多条智能切换策略，在分流图「策略」层随时切换。仅激活中的策略会在后台探测。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: nil)
-                } label: {
-                    Label("新建策略", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(policies.count >= SelectorAutoDraft.maxPerGroup)
+        let members = model.selectorMemberChoices(for: routeID, udp: udp)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("智能切换策略").font(.headline)
+                Text(title).font(.subheadline).foregroundStyle(.secondary)
             }
-            .padding(18)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
             Divider()
 
             if policies.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "wand.and.stars").font(.largeTitle).foregroundStyle(.secondary)
-                    Text("尚未配置智能切换策略").font(.headline)
-                    Text("添加基于目标 DNS 可达性、TCP/HTTP 探针或 Starlark 脚本的策略后，可在分流图「出口组 → 策略 → 节点」中一键切换。")
-                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
-                    Button("新建第一条策略…") {
-                        editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: nil)
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(24)
+                emptyState
             } else {
-                List {
+                List(selection: $selectedKey) {
                     ForEach(policies, id: \.policyKey) { policy in
-                        let status = model.isRunning ? monitor.smartSwitches.values.first(where: { $0.autoTag == policy.compiledTag }) : nil
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(policy.displayName).fontWeight(.semibold)
-                                    Text(policy.mode == "script" ? "Starlark 脚本" : "规则探针（\(policy.rules.count) 条）")
-                                        .font(.caption2)
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(.quaternary, in: Capsule())
-                                    if policy.defaultAuto {
-                                        Text("默认")
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(Color.accentColor)
-                                            .padding(.horizontal, 6).padding(.vertical, 2)
-                                            .background(Color.accentColor.opacity(0.12), in: Capsule())
-                                    }
-                                }
-                                Text("兜底：\(policy.fallback == SelectorAutoDraft.urltestTarget ? "自动选优" : policy.fallback) · 每 \(policy.intervalSeconds) 秒 · 防抖 \(policy.failThreshold) 次")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                if let status {
-                                    Text(status.active ? (status.error.isEmpty ? "运行中 · \(status.detail)" : "探测异常：\(status.error)") : "待命（未选中）")
-                                        .font(.caption)
-                                        .foregroundStyle(status.error.isEmpty ? Color.secondary : Color.orange)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            Button(policy.defaultAuto ? "取消默认" : "设为默认") {
-                                model.setDefaultSelectorAuto(routeID: routeID, udp: udp, policyID: policy.defaultAuto ? nil : policy.id)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            Button("编辑") {
-                                editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: policy.id)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            Button(role: .destructive) {
-                                model.removeSelectorAuto(routeID: routeID, udp: udp, policyID: policy.id)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .help("删除此策略")
-                        }
-                        .padding(.vertical, 4)
+                        policyRow(policy, fallbackText: fallbackLabel(for: policy.fallback, members: members))
+                            .tag(policy.policyKey)
                     }
                 }
+                .listStyle(.inset(alternatesRowBackgrounds: false))
+                .contextMenu(forSelectionType: String.self) { keys in
+                    if let key = keys.first, let policy = policies.first(where: { $0.policyKey == key }) {
+                        Button("编辑…") {
+                            editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: policy.id)
+                        }
+                        Button(policy.defaultAuto ? "取消默认" : "设为默认") {
+                            model.setDefaultSelectorAuto(routeID: routeID, udp: udp, policyID: policy.defaultAuto ? nil : policy.id)
+                        }
+                        Divider()
+                        Button("删除…", role: .destructive) {
+                            pendingDelete = policy
+                        }
+                    }
+                } primaryAction: { keys in
+                    if let key = keys.first, let policy = policies.first(where: { $0.policyKey == key }) {
+                        editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: policy.id)
+                    }
+                }
+                .onDeleteCommand {
+                    if let selected = selectedPolicy {
+                        pendingDelete = selected
+                    }
+                }
+
+                Divider()
+                HStack(spacing: 12) {
+                    HStack(spacing: 4) {
+                        Button {
+                            editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: nil)
+                        } label: {
+                            Image(systemName: "plus")
+                                .frame(width: 22, height: 20)
+                        }
+                        .disabled(policies.count >= SelectorAutoDraft.maxPerGroup)
+                        .help("新建智能切换策略")
+                        .accessibilityLabel("新建策略")
+
+                        Button {
+                            pendingDelete = selectedPolicy
+                        } label: {
+                            Image(systemName: "minus")
+                                .frame(width: 22, height: 20)
+                        }
+                        .disabled(selectedPolicy == nil)
+                        .help("删除所选策略")
+                        .accessibilityLabel("删除所选策略")
+                    }
+                    .buttonStyle(.borderless)
+
+                    Divider().frame(height: 14)
+
+                    if let chosen = selectedPolicy {
+                        Button("编辑…") {
+                            editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: chosen.id)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.callout)
+                        Button(chosen.defaultAuto ? "取消默认" : "设为默认") {
+                            model.setDefaultSelectorAuto(routeID: routeID, udp: udp, policyID: chosen.defaultAuto ? nil : chosen.id)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.callout)
+                    } else {
+                        Text("双击或右键策略可编辑；仅激活中的策略会在后台探测。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(.bar)
             }
 
             Divider()
             HStack {
-                Text("共 \(policies.count) / \(SelectorAutoDraft.maxPerGroup) 条策略 · 仅保存在本机")
+                Text("共 \(policies.count) / \(SelectorAutoDraft.maxPerGroup) 条 · 仅保存在本机")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("完成") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
-            .padding(16)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
-        .frame(width: 600, height: 420)
+        .frame(minWidth: 520, idealWidth: 580, minHeight: 360, idealHeight: 420)
         .sheet(item: $editingTarget) { target in
             SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title, policyID: target.policyID)
         }
+        .confirmationDialog(
+            "删除策略「\(pendingDelete?.displayName ?? "")」？",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let target = pendingDelete {
+                    model.removeSelectorAuto(routeID: routeID, udp: udp, policyID: target.id)
+                    if selectedKey == target.policyKey { selectedKey = nil }
+                }
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("此操作会从工作副本中移除该策略，保存并应用后生效。")
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if #available(macOS 14.0, *) {
+            ContentUnavailableView {
+                Label("尚未配置智能切换策略", systemImage: "wand.and.stars")
+            } description: {
+                Text("添加基于目标 DNS、TCP/HTTP 探针或 Starlark 脚本的策略后，可在分流图「切换策略」列一键切换。")
+            } actions: {
+                Button("新建策略…") {
+                    editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: nil)
+                }
+                .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "wand.and.stars").font(.largeTitle).foregroundStyle(.secondary)
+                Text("尚未配置智能切换策略").font(.headline)
+                Text("添加基于目标 DNS、TCP/HTTP 探针或 Starlark 脚本的策略后，可在分流图「切换策略」列一键切换。")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+                Button("新建策略…") {
+                    editingTarget = SelectorAutoEditorTarget(id: routeID, udp: udp, title: title, policyID: nil)
+                }
+                .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
+        }
+    }
+
+    private func policyRow(_ policy: SelectorAutoDraft, fallbackText: String) -> some View {
+        let status = model.isRunning ? monitor.smartSwitches.values.first(where: { $0.autoTag == policy.compiledTag }) : nil
+        let dotColor: Color = {
+            guard let status, status.active else { return Color.secondary.opacity(0.45) }
+            return status.error.isEmpty ? .green : .orange
+        }()
+        let modeText = policy.mode == "script" ? "Starlark 脚本" : "规则 · \(policy.rules.count) 条"
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(policy.displayName).fontWeight(.medium)
+                    if policy.defaultAuto {
+                        Text("默认")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text("\(modeText) · 兜底 \(fallbackText) · \(policy.intervalSeconds) 秒")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let status, status.active, (!status.error.isEmpty || !status.detail.isEmpty) {
+                    Text(status.error.isEmpty ? status.detail : "探测异常：\(status.error)")
+                        .font(.caption)
+                        .foregroundStyle(status.error.isEmpty ? Color.secondary : Color.orange)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
     }
 }
 
@@ -694,6 +798,8 @@ struct SelectorAutoEditor: View {
     @State private var testError: String?
     @State private var copiedMemberID: String?
     @State private var showScheduling = false
+    @State private var showAPIHelp = false
+    @State private var confirmDelete = false
 
     private let members: [(id: String, label: String)]
     private let hasExisting: Bool
@@ -775,9 +881,11 @@ struct SelectorAutoEditor: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("智能切换 · \(title)").font(.title2.weight(.semibold))
-                    Text("经物理网卡直连探测（绕过 TUN / WireGuard），仅保存在本机。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text(hasExisting ? "编辑「\(draft.displayName)」" : "新建智能切换策略")
+                        .font(.headline)
+                    Text("\(title) · 经物理网卡直连探测")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Menu("套用模板") {
@@ -791,8 +899,8 @@ struct SelectorAutoEditor: View {
                     Button("家庭路由器 HTTPS 证书指纹") { applyHomeHTTPSTemplate() }
                     Button("Starlark 脚本 · 家庭路由器 TXT 示例") { applyScriptTemplate() }
                 }
-                .menuStyle(.borderedButton)
-                .controlSize(.small)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
@@ -816,14 +924,44 @@ struct SelectorAutoEditor: View {
 
                     Toggle("启动时默认启用此策略", isOn: $draft.defaultAuto)
 
-                    DisclosureGroup(
-                        "调度与防抖（每 \(draft.intervalSeconds) 秒 · 防抖 \(draft.failThreshold) 次）",
-                        isExpanded: $showScheduling
-                    ) {
-                        Stepper("复查间隔：\(draft.intervalSeconds) 秒", value: $draft.intervalSeconds, in: 5...3600, step: 5)
-                        Stepper("切回兜底防抖：\(draft.failThreshold) 次", value: $draft.failThreshold, in: 1...10)
+                    DisclosureGroup(isExpanded: $showScheduling) {
+                        LabeledContent("复查间隔") {
+                            HStack(spacing: 6) {
+                                TextField("", value: $draft.intervalSeconds, format: .number)
+                                    .frame(width: 56)
+                                    .multilineTextAlignment(.trailing)
+                                Text("秒").foregroundStyle(.secondary)
+                                Stepper("", value: $draft.intervalSeconds, in: 5...3600, step: 5)
+                                    .labelsHidden()
+                            }
+                        }
+                        .onChange(of: draft.intervalSeconds) { newValue in
+                            let clamped = min(3600, max(5, newValue))
+                            if clamped != newValue { draft.intervalSeconds = clamped }
+                        }
+
+                        LabeledContent("切回兜底防抖") {
+                            HStack(spacing: 6) {
+                                TextField("", value: $draft.failThreshold, format: .number)
+                                    .frame(width: 44)
+                                    .multilineTextAlignment(.trailing)
+                                Text("次").foregroundStyle(.secondary)
+                                Stepper("", value: $draft.failThreshold, in: 1...10)
+                                    .labelsHidden()
+                            }
+                        }
+                        .onChange(of: draft.failThreshold) { newValue in
+                            let clamped = min(10, max(1, newValue))
+                            if clamped != newValue { draft.failThreshold = clamped }
+                        }
+
                         Text("切 Wi-Fi 或唤醒时会立即重测；命中分支立刻切换，未命中需连续确认后再切兜底。")
                             .font(.caption).foregroundStyle(.secondary)
+                    } label: {
+                        LabeledContent("调度与防抖") {
+                            Text("每 \(draft.intervalSeconds) 秒 · 防抖 \(draft.failThreshold) 次")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
@@ -839,15 +977,14 @@ struct SelectorAutoEditor: View {
 
             Divider()
             HStack {
-                if hasExisting, let existingID = editingPolicyID {
+                if hasExisting, editingPolicyID != nil {
                     Button("删除此策略", role: .destructive) {
-                        model.removeSelectorAuto(routeID: routeID, udp: udp, policyID: existingID)
-                        dismiss()
+                        confirmDelete = true
                     }
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("确定") {
+                Button("保存") {
                     model.upsertSelectorAuto(draft, replacingPolicyID: editingPolicyID)
                     dismiss()
                 }
@@ -856,9 +993,24 @@ struct SelectorAutoEditor: View {
                 .disabled(!canSave)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.vertical, 12)
         }
-        .frame(width: 580, height: 640)
+        .frame(minWidth: 540, idealWidth: 580, minHeight: 540, idealHeight: 640)
+        .confirmationDialog(
+            "删除策略「\(draft.displayName)」？",
+            isPresented: $confirmDelete,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let existingID = editingPolicyID {
+                    model.removeSelectorAuto(routeID: routeID, udp: udp, policyID: existingID)
+                }
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("此操作会从工作副本中移除该策略，保存并应用后生效。")
+        }
         .onDisappear {
             testTask?.cancel()
             testTask = nil
@@ -893,7 +1045,7 @@ struct SelectorAutoEditor: View {
                 Button {
                     rule.probes.append(SelectorAutoProbeDraft(kind: "dns"))
                 } label: {
-                    Label("添加且（AND）探针", systemImage: "plus")
+                    Label("添加探针", systemImage: "plus")
                 }
                 .disabled(rule.probes.count >= 8)
             } header: {
@@ -901,11 +1053,15 @@ struct SelectorAutoEditor: View {
                     Text(draft.rules.count == 1 ? "条件分支" : "条件分支 \(ordinal)")
                     Spacer()
                     if draft.rules.count > 1 {
-                        Button("删除分支", role: .destructive) {
+                        Button(role: .destructive) {
                             draft.rules.removeAll { $0.id == ruleID }
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .font(.caption)
+                        .help("删除此条件分支")
+                        .accessibilityLabel("删除条件分支 \(ordinal)")
                     }
                 }
             }
@@ -920,61 +1076,90 @@ struct SelectorAutoEditor: View {
             }
             .disabled(draft.rules.count >= 16)
         } footer: {
-            Text("按从上到下顺序匹配第一条命中的分支；同分支内所有探针需同时满足，均未命中时走上方兜底出口。")
+            Text("按从上到下顺序匹配第一条命中的分支；同分支内所有探针需同时满足（AND），均未命中时走上方兜底出口。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     private var scriptSection: some View {
-        Section("Starlark 探测脚本") {
+        Section {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("成员 ID（点击复制）").font(.caption).foregroundStyle(.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(members, id: \.id) { member in
-                                Button {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(member.id, forType: .string)
-                                    copiedMemberID = member.id
-                                } label: {
-                                    Text(copiedMemberID == member.id ? "已复制 \(member.id)" : "\(member.label): \(member.id)")
-                                        .font(.caption.monospaced())
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
+                HStack(spacing: 8) {
+                    Menu("复制成员 ID") {
+                        ForEach(members, id: \.id) { member in
+                            Button("\(member.label) — \(member.id)") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(member.id, forType: .string)
+                                copiedMemberID = member.id
                             }
                         }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    if let copiedMemberID {
+                        Text("已复制 \(copiedMemberID)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        showAPIHelp.toggle()
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("查看 Starlark 脚本接口说明")
+                    .accessibilityLabel("脚本接口说明")
+                    .popover(isPresented: $showAPIHelp, arrowEdge: .top) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Starlark 探测脚本接口").font(.headline)
+                            Text("定义 def select(ctx): 并返回成员 ID 或 None（走兜底出口）。")
+                                .font(.callout)
+                            Text("""
+                            • ctx.dns(server, domain, qtype="A", timeout_ms=1000)
+                            • ctx.tcp(host, port, timeout_ms=800)
+                            • ctx.http(url, tls_sha256="", insecure=False)
+                            • ctx.wan() / ctx.in_subnet(cidr)
+                            """)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(14)
+                        .frame(width: 390, alignment: .leading)
                     }
                 }
 
                 TextEditor(text: $draft.script)
                     .font(.system(size: 12, design: .monospaced))
+                    .scrollContentBackground(.hidden)
                     .frame(minHeight: 195)
-                    .padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
-
-                Text("需定义 `def select(ctx):` 并返回成员 ID 或 `None`（兜底）。接口：`ctx.dns(server, domain, qtype=\"A\", timeout_ms=1000)`、`ctx.tcp(host, port)`、`ctx.http(url, tls_sha256=\"\")`、`ctx.wan()`、`ctx.in_subnet(cidr)`。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                    .padding(6)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.75))
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
+        } header: {
+            Text("Starlark 探测脚本")
+        } footer: {
+            Text("定义 def select(ctx): 并返回出口成员 ID 或 None（兜底）。点击右上角「?」查看可用探针 API。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     private var testSection: some View {
         Section("实时测试") {
-            HStack {
+            HStack(spacing: 8) {
                 Button {
                     runDryTest()
                 } label: {
-                    if testing {
-                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("正在经物理网卡探测…") }
-                    } else {
-                        Label("立即测试探针", systemImage: "play.circle")
-                    }
+                    Label("立即测试探针", systemImage: "play.circle")
                 }
                 .disabled(testing || !canSave)
+                if testing {
+                    ProgressView().controlSize(.small)
+                }
                 Spacer()
                 if let wan = testOutput?.wan, !wan.interface.isEmpty {
                     Text("物理网卡 \(wan.interface) · \(wan.ips.joined(separator: ", "))")
@@ -1162,21 +1347,25 @@ private struct SelectorAutoProbeRows: View {
         }
         let ms = probe.timeoutMS.trimmingCharacters(in: .whitespacesAndNewlines)
         if !ms.isEmpty { parts.append("\(ms) ms") }
-        if probe.negate { parts.append("已取反") }
-        return parts.isEmpty ? "更多选项（超时 / 取反）" : "更多选项（\(parts.joined(separator: " · "))）"
+        if probe.negate { parts.append("取反") }
+        return parts.isEmpty ? "默认" : parts.joined(separator: " · ")
     }
 
     var body: some View {
         let insecureWithoutFP = probe.kind == "http" && probe.insecure && probe.tlsSHA256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if totalCount > 1 {
             HStack {
-                Text("探针 \(index)（与同分支其余探针同时满足）")
+                Text("探针 \(index)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("移除", role: .destructive, action: onRemove)
-                    .buttonStyle(.borderless)
-                    .font(.caption)
+                Button(role: .destructive, action: onRemove) {
+                    Image(systemName: "minus.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("移除探针 \(index)")
+                .accessibilityLabel("移除探针 \(index)")
             }
             .padding(.top, index > 1 ? 6 : 0)
         }
@@ -1192,7 +1381,7 @@ private struct SelectorAutoProbeRows: View {
         case "dns":
             TextField("DNS 服务器", text: $probe.server, prompt: Text("例如 10.0.0.53"))
             TextField("查询域名", text: $probe.domain, prompt: Text("例如 intranet.campus.example"))
-            DisclosureGroup(advancedSummary, isExpanded: $showAdvanced) {
+            DisclosureGroup(isExpanded: $showAdvanced) {
                 Picker("记录类型", selection: $probe.qtype) {
                     Text("A（IPv4）").tag("A")
                     Text("AAAA（IPv6）").tag("AAAA")
@@ -1206,18 +1395,26 @@ private struct SelectorAutoProbeRows: View {
                 TextField("端口", text: $probe.port, prompt: Text("默认 53"))
                 TextField("超时 (ms)", text: $probe.timeoutMS, prompt: Text("默认 1000"))
                 Toggle("条件取反（探测失败时命中）", isOn: $probe.negate)
+            } label: {
+                LabeledContent("更多选项") {
+                    Text(advancedSummary).foregroundStyle(.secondary)
+                }
             }
         case "tcp":
             TextField("目标 IP", text: $probe.server, prompt: Text("例如 10.0.0.1"))
             TextField("端口", text: $probe.port, prompt: Text("例如 22 或 80"))
-            DisclosureGroup(advancedSummary, isExpanded: $showAdvanced) {
+            DisclosureGroup(isExpanded: $showAdvanced) {
                 TextField("超时 (ms)", text: $probe.timeoutMS, prompt: Text("默认 800"))
                 Toggle("条件取反（连接失败时命中）", isOn: $probe.negate)
+            } label: {
+                LabeledContent("更多选项") {
+                    Text(advancedSummary).foregroundStyle(.secondary)
+                }
             }
         case "http":
             TextField("目标 URL", text: $probe.url, prompt: Text("例如 https://192.168.1.1/"))
             TextField("证书 SHA-256 指纹", text: $probe.tlsSHA256, prompt: Text("可选，64 位十六进制，防撞网段"))
-            DisclosureGroup(advancedSummary, isExpanded: $showAdvanced) {
+            DisclosureGroup(isExpanded: $showAdvanced) {
                 TextField("期望状态码", text: $probe.expectStatus, prompt: Text("可选，如 200, 302"))
                 Toggle("跳过 CA 校验", isOn: $probe.insecure)
                 if insecureWithoutFP {
@@ -1227,6 +1424,10 @@ private struct SelectorAutoProbeRows: View {
                 }
                 TextField("超时 (ms)", text: $probe.timeoutMS, prompt: Text("默认 1500"))
                 Toggle("条件取反（请求失败时命中）", isOn: $probe.negate)
+            } label: {
+                LabeledContent("更多选项") {
+                    Text(advancedSummary).foregroundStyle(.secondary)
+                }
             }
         case "subnet":
             TextField("物理网卡网段", text: $probe.cidrs, prompt: Text("如 10.88.0.0/24, 192.168.50.0/24"))

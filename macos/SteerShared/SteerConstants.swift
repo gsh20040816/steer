@@ -14,9 +14,32 @@ public enum SteerConstants {
     public static let teamIdentifier = setting("SteerTeamIdentifier")
     public static let vpnLocalizedDescription = "Steer"
     public static let vpnServerAddress = "Steer Packet Tunnel"
+    public static let bundleVersion = setting("CFBundleVersion", fallback: "1")
     public static let candidateOptionKey = "SteerSessionToken"
-    public static let machService = appGroupIdentifier + ".tunnel"
     public static let systemExtensionPath = "Contents/Library/SystemExtensions/" + tunnelBundleIdentifier + ".systemextension"
+    // Single source of truth: read NEMachServiceName from our own Info.plist (extension)
+    // or the embedded system extension's Info.plist (host app), falling back to the
+    // build-versioned convention only in unbundled test binaries.
+    public static let machService = resolvedMachService(in: .main)
+
+    private static func declaredMachService(in bundle: Bundle) -> String? {
+        guard let ne = bundle.object(forInfoDictionaryKey: "NetworkExtension") as? [String: Any],
+              let name = ne["NEMachServiceName"] as? String,
+              !name.isEmpty, !name.contains("$(") else { return nil }
+        return name
+    }
+
+    public static func resolvedMachService(in bundle: Bundle) -> String {
+        if let own = declaredMachService(in: bundle) {
+            return own
+        }
+        let embeddedURL = bundle.bundleURL.appendingPathComponent(systemExtensionPath)
+        if let embedded = Bundle(url: embeddedURL),
+           let name = declaredMachService(in: embedded) {
+            return name
+        }
+        return appGroupIdentifier + ".tunnel." + bundleVersion
+    }
     public static let legacySupportDirectory = "/Library/Application Support/Steer"
     public static let errorRevisionConflict = "REVISION_CONFLICT"
     public static let errorTunnelFatal = "TUNNEL_FATAL"

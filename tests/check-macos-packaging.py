@@ -89,21 +89,54 @@ with tempfile.TemporaryDirectory(prefix="steer uninstall bundle test ") as direc
             fail(f"uninstaller resolved {relative_script} to {resolved!r}, expected {str(app)!r}")
 
 PROVIDER = (ROOT / "macos/SteerTunnel/PacketTunnelProvider.swift").read_text(encoding="utf-8")
-for op in (
-    "delay-test",
-    "wireguard-probe",
-    "domain-live",
-    "smart-switch-probe",
-    "smart-switch-trigger",
-    "status",
-    "logs",
-    "loaded-configuration",
-    "telemetry",
-    "close-connection",
-    "select-proxy",
-    "reload",
-):
-    if f'"{op}"' not in PROVIDER:
-        fail(f"PacketTunnelProvider.swift handleAppMessage missing allowed operation {op!r}")
+handle_match = re.search(r"override func handleAppMessage\([\s\S]*?\n    \}", PROVIDER)
+if handle_match is None:
+    fail("PacketTunnelProvider.swift missing handleAppMessage implementation")
+handle_body = handle_match.group()
+
+async_list_match = re.search(r"if\s+\[([^\]]+)\]\.contains\(request\.operation\)", handle_body)
+sync_list_match = re.search(r"guard\s+\[([^\]]+)\]\s*\.contains\(request\.operation\)", handle_body)
+if async_list_match is None or sync_list_match is None:
+    fail("PacketTunnelProvider.swift handleAppMessage missing expected operation allowlists")
+provider_ops = set(re.findall(r'"([^"]+)"', async_list_match.group(1)))
+provider_ops.update(re.findall(r'"([^"]+)"', sync_list_match.group(1)))
+if 'request.operation == "reload"' in handle_body:
+    provider_ops.add("reload")
+
+# Extract every operation actually dispatched to the running provider via sendMessage(... over: session)
+# in NEBackendClient.swift and verify the provider allowlist covers every one of them.
+NE_CLIENT = (ROOT / "macos/SteerApp/NEBackendClient.swift").read_text(encoding="utf-8")
+session_ops = set()
+# Inline calls: sendMessage(NEOperationRequest(operation: "status", ...), over: session)
+session_ops.update(
+    re.findall(r'sendMessage\(\s*NEOperationRequest\(operation:\s*"([^"]+)"[^)]*\)\s*,\s*over:\s*\w+', NE_CLIENT)
+)
+# Variable calls: track the most recent assignment to <var> before each sendMessage(<var>, over: ...)
+for func_block in re.split(r"\n(?=\s*(?:private |static |fileprivate )?func )", NE_CLIENT):
+    var_ops = {}
+    for line in func_block.splitlines():
+        assign = re.search(r'(?:let|var)\s+(\w+)\s*=\s*NEOperationRequest\(operation:\s*"([^"]+)"', line)
+        if assign:
+            var_ops[assign.group(1)] = assign.group(2)
+        sent = re.search(r'sendMessage\(\s*(\w+)\s*,\s*over:\s*\w+', line)
+        if sent and sent.group(1) in var_ops:
+            session_ops.add(var_ops[sent.group(1)])
+
+missing_ops = sorted(session_ops - provider_ops)
+if missing_ops:
+    fail(f"PacketTunnelProvider.swift handleAppMessage allowlist missing NEBackendClient session ops: {missing_ops}")
+if len(session_ops) < 10:
+    fail(f"Expected >= 10 NEBackendClient session operations, parsed only {sorted(session_ops)}")
+
+APP_PLIST = (ROOT / "macos/SteerApp/Info.plist").read_text(encoding="utf-8")
+TUNNEL_PLIST = (ROOT / "macos/SteerTunnel/Info.plist").read_text(encoding="utf-8")
+for label, plist_text in (("SteerApp/Info.plist", APP_PLIST), ("SteerTunnel/Info.plist", TUNNEL_PLIST)):
+    if not re.search(r"<key>CFBundleVersion</key>\s*<string>\$\(CURRENT_PROJECT_VERSION\)</string>", plist_text):
+        fail(f"{label} CFBundleVersion must expand $(CURRENT_PROJECT_VERSION)")
+if not re.search(r"<key>NEMachServiceName</key>\s*<string>\$\(STEER_APP_GROUP\)\.tunnel\.\$\(CURRENT_PROJECT_VERSION\)</string>", TUNNEL_PLIST):
+    fail("SteerTunnel/Info.plist NEMachServiceName must be $(STEER_APP_GROUP).tunnel.$(CURRENT_PROJECT_VERSION)")
+# Ensure default group + ".tunnel." + up to 10-digit build number stays well under Apple's 128-byte Mach name limit.
+if len("group.org.example.steer") + len(".tunnel.") + 10 >= 128:
+    fail("NEMachServiceName length budget exceeded")
 
 print("macOS installer quarantine checks passed")

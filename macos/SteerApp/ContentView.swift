@@ -44,13 +44,12 @@ struct ContentView: View, Equatable {
         NavigationSplitView {
             SidebarView(model: model, navigation: model.navigation)
         } detail: {
-            PageView(model: model, navigation: model.navigation)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    OperationErrorBanner(model: model)
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    PendingChangesInset(model: model)
-                }
+            VStack(spacing: 0) {
+                OperationErrorBanner(model: model)
+                PageView(model: model, navigation: model.navigation)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PendingChangesInset(model: model)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -62,47 +61,47 @@ struct ContentView: View, Equatable {
     }
 }
 
+private extension ToolbarContent {
+    @ToolbarContentBuilder
+    func noSharedGlass() -> some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+}
+
 private struct PrimaryToolbarContent: ToolbarContent {
     @ObservedObject var model: AppModel
 
     @ToolbarContentBuilder
     var body: some ToolbarContent {
-        if model.isBusy {
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .primaryAction) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 16, height: 16)
-                        .padding(.horizontal, 4)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 16, height: 16)
-                }
-            }
+        ToolbarItem(placement: .primaryAction) {
+            connectionToggle
         }
-
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .primaryAction) {
-                connectionToggle
-            }
-            .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .primaryAction) {
-                connectionToggle
-            }
-        }
+        .noSharedGlass()
 
         ToolbarItem(placement: .primaryAction) {
-            Button { model.refreshStatus() } label: {
-                Label("刷新", systemImage: "arrow.clockwise")
+            Button {
+                if !model.isBusy { model.refreshStatus() }
+            } label: {
+                Label {
+                    Text(model.isBusy ? "正在处理" : "刷新")
+                } icon: {
+                    ZStack {
+                        if model.isBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .frame(width: 16, height: 16)
+                }
             }
-            .help("刷新服务运行状态")
-            .disabled(model.isBusy || model.pendingDraftAction != nil)
-            .onChange(of: model.runtime.generationID) { _ in TelemetryMonitor.shared.invalidateDelays() }
+            .help(model.isBusy ? "正在处理…" : "刷新服务运行状态")
+            .accessibilityHint(model.isBusy ? "当前有操作正在进行" : "刷新服务运行状态")
+            .disabled(model.pendingDraftAction != nil)
         }
     }
 
@@ -119,44 +118,69 @@ private struct PrimaryToolbarContent: ToolbarContent {
 
 private struct OperationErrorBanner: View {
     @ObservedObject var model: AppModel
+    @State private var expanded = false
+
+    private var isLongDetail: Bool {
+        model.operationErrorDetail.count > 100 || model.operationErrorDetail.contains("\n")
+    }
 
     var body: some View {
-        if !model.operationErrorDetail.isEmpty {
-            VStack(spacing: 0) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+        VStack(spacing: 0) {
+            if !model.operationErrorDetail.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "xmark.octagon.fill")
                         .foregroundStyle(.red)
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(model.operationErrorTitle.isEmpty ? "启动或应用失败" : model.operationErrorTitle)
                             .font(.callout.weight(.semibold))
                         Text(model.operationErrorDetail)
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                            .lineLimit(expanded ? 10 : 2)
                             .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .help(model.operationErrorDetail)
                     }
                     Spacer(minLength: 12)
                     HStack(spacing: 8) {
-                        Button("系统组件") { model.navigateToDestination("system") }
-                            .controlSize(.small)
-                        Button("网络与日志") { model.navigateToDestination("diagnostics") }
-                            .controlSize(.small)
+                        if isLongDetail {
+                            Button(expanded ? "收起" : "展开") { expanded.toggle() }
+                                .buttonStyle(.borderless)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        Menu("前往") {
+                            Button("网络与日志") { model.navigateToDestination("diagnostics") }
+                            Button("系统组件") { model.navigateToDestination("system") }
+                            Divider()
+                            Button("复制错误详情") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(model.operationErrorDetail, forType: .string)
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
                         Button {
-                            model.clearOperationError()
+                            expanded = false
+                            model.dismissOperationError()
                         } label: {
-                            Image(systemName: "xmark")
+                            Label("关闭错误提示", systemImage: "xmark.circle.fill")
+                                .labelStyle(.iconOnly)
                         }
                         .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
                         .help("关闭错误提示")
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.red.opacity(0.08))
-                Divider()
+                .padding(.vertical, 9)
+                .background(.bar)
+                .overlay(alignment: .bottom) { Divider() }
+                .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.18), value: model.operationErrorDetail.isEmpty)
+        .onChange(of: model.operationErrorDetail) { _ in expanded = false }
+        .onChange(of: model.runtime.generationID) { _ in TelemetryMonitor.shared.invalidateDelays() }
     }
 }
 
@@ -450,6 +474,7 @@ private struct PendingChangesBar: View {
         .padding(.vertical, 10)
         .modifier(GlassSurfaceModifier(cornerRadius: 14))
         .padding(.horizontal, 16)
+        .padding(.top, 6)
         .padding(.bottom, 12)
         .onAppear { model.schedulePendingDiffRefresh() }
         .onChange(of: model.rawJSON) { _ in model.schedulePendingDiffRefresh() }
@@ -874,35 +899,25 @@ struct OverviewView: View {
     private var live: Bool { model.isRunning && monitor.available }
     private var hasProblem: Bool { model.runtimeHasProblem }
 
+    private var visibleFailedApplyError: String? {
+        guard model.operationErrorDetail.isEmpty,
+              !model.runtime.healthy,
+              let record = model.runtime.lastApply,
+              !record.result.ok,
+              model.dismissedFailedApplySequence != record.sequence,
+              let errorText = record.result.error?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !errorText.isEmpty else { return nil }
+        return errorText
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 status
-                if model.operationErrorDetail.isEmpty,
-                   let apply = model.runtime.lastApply?.result, !apply.ok,
-                   let errorText = apply.error, !errorText.isEmpty {
-                    GroupBox {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                                .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("上次启动或应用失败").font(.callout.weight(.semibold))
-                                Text(errorText)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 8)
-                            Button("系统组件") { model.navigateToDestination("system") }.controlSize(.small)
-                            Button("网络与日志") { model.navigateToDestination("diagnostics") }.controlSize(.small)
-                        }
-                        .padding(5)
-                    }
-                }
-                if let validation = model.validation, !validation.errors.isEmpty || !validation.warningGroups.isEmpty {
-                    reminders(validation)
+                let failedError = visibleFailedApplyError
+                let hasValidationIssues = model.validation.map { !$0.errors.isEmpty || !$0.warningGroups.isEmpty } ?? false
+                if failedError != nil || hasValidationIssues {
+                    reminders(validation: model.validation, failedApplyError: failedError)
                 }
                 shortcuts
                 if live {
@@ -962,8 +977,8 @@ struct OverviewView: View {
     }
 
     private var statusHint: String {
-        if let problem = model.componentProblem { return problem.detail + "。请查看「网络与设置 → 系统组件」。" }
-        if hasProblem { return "请在「连接与诊断 → 网络与日志」查看当前运行状态。" }
+        if let problem = model.componentProblem { return problem.detail }
+        if hasProblem { return "服务运行异常，请检查网络状态或日志。" }
         if model.draftSyntaxError != nil { return "工作副本有语法错误，已暂停切换。" }
         if model.isDirty { return "正在查看未保存的修改，已暂停切换。" }
         if !model.isRunning {
@@ -1042,7 +1057,7 @@ struct OverviewView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Label("常用出口", systemImage: "pin.fill").font(.headline)
                 Spacer()
                 if !available.isEmpty {
@@ -1051,10 +1066,17 @@ struct OverviewView: View {
                             Button(group.title) { pins.toggle(group) }
                         }
                     } label: {
-                        Label("添加", systemImage: "plus")
-                    }.fixedSize().controlSize(.small)
+                        Image(systemName: "plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("添加常用出口")
+                    .accessibilityLabel("添加常用出口")
                 }
-                Button("分流与出口") { model.navigateToDestination("flow") }.controlSize(.small)
+                Button("在分流图中查看") { model.navigateToDestination("flow") }
+                    .buttonStyle(.link)
+                    .font(.callout)
             }
         }
     }
@@ -1080,10 +1102,26 @@ struct OverviewView: View {
         .help("配置智能切换、调整顺序或从概览移除").accessibilityLabel("管理常用出口 · " + pin.label)
     }
 
-    private func reminders(_ validation: ValidationResult) -> some View {
+    private func reminders(validation: ValidationResult?, failedApplyError: String?) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
-                if let first = validation.errors.first {
+                if let failedApplyError {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Label("上次应用失败", systemImage: "xmark.octagon.fill")
+                            .foregroundStyle(.red)
+                            .fixedSize()
+                        Text(failedApplyError)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .textSelection(.enabled)
+                            .help(failedApplyError)
+                        Spacer(minLength: 8)
+                        Button("查看日志") { model.navigateToDestination("diagnostics") }.controlSize(.small)
+                    }
+                }
+                if let first = validation?.errors.first, let validation {
+                    if failedApplyError != nil { Divider() }
                     HStack {
                         Label("\(validation.errors.count) 个配置错误", systemImage: "xmark.octagon.fill")
                             .foregroundStyle(.red)
@@ -1091,7 +1129,7 @@ struct OverviewView: View {
                         Button("查看错误") { model.focusValidationIssue(first) }.controlSize(.small)
                     }
                 }
-                ForEach(validation.warningGroups) { group in
+                ForEach(validation?.warningGroups ?? []) { group in
                     HStack {
                         Text(warningGroupLabel(group)).font(.callout.weight(.medium))
                         Text("\(group.count) 处涉及\(warningGroupScope(group))").font(.callout).foregroundStyle(.secondary)
@@ -1110,8 +1148,8 @@ struct OverviewView: View {
     private var safeLastApplySummary: String {
         guard let result = model.runtime.lastApply?.result else { return "尚无应用记录" }
         if result.ok { return "上次应用成功" }
-        if result.activated == true { return "运行配置已变更但应用未完成，请前往诊断排查" }
-        return "上次应用失败，详见「连接与诊断 → 网络与日志」"
+        if result.activated == true { return "运行配置已变更但应用未完成" }
+        return "上次应用失败"
     }
 
     private var localizedLastApplyTime: String {
@@ -1280,7 +1318,7 @@ private struct PinnedGroupRow: View {
                     }
                 }
             }
-            Section(strategyChoices.isEmpty ? "可选出口" : "固定选择") {
+            Section(strategyChoices.isEmpty ? "可选出口" : "出口") {
                 ForEach(concrete) { item in
                     Button {
                         group.pick(item.id, offline: offline, model: model, monitor: monitor)

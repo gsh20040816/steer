@@ -179,9 +179,13 @@ private struct MenuBarContent: View {
         }
         .disabled(!model.canToggleEnabled)
         if !model.operationErrorDetail.isEmpty {
-            let preview = model.operationErrorDetail.count > 42
-                ? String(model.operationErrorDetail.prefix(42)) + "…"
-                : model.operationErrorDetail
+            let singleLine = model.operationErrorDetail
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            let preview = singleLine.count > 42
+                ? String(singleLine.prefix(42)) + "…"
+                : singleLine
             Button("失败：\(preview)") {
                 openWindow(id: "main")
                 NSApplication.shared.activate(ignoringOtherApps: true)
