@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/steer-org/steer/go/internal/generation"
+	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
 )
 
 func TestHandleOperationUntaggedLifecycle(t *testing.T) {
@@ -153,5 +156,79 @@ func TestLegacyLaunchDaemonImportForcesDisabledWhenLaunchdPresent(t *testing.T) 
 	})
 	if !hasLegacy.OK || !strings.Contains(string(hasLegacy.Payload), `"present":true`) {
 		t.Fatalf("expected has-legacy-launchdaemon present=true, got %s", string(hasLegacy.Payload))
+	}
+}
+
+func TestStartNetworkSettingsReprojectsFromCurrentPlatformPlan(t *testing.T) {
+	root := t.TempDir()
+	paths := EnvironmentPaths{
+		ConfigPath:     filepath.Join(root, "config", "config.json"),
+		StateDirectory: filepath.Join(root, "state"),
+		RunDirectory:   filepath.Join(root, "run"),
+	}
+	rPaths := generationPaths(paths.RunDirectory, paths.StateDirectory)
+	genDir := filepath.Join(rPaths.GenerationsDirectory, "gen-1")
+	if err := os.MkdirAll(genDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan := macosplatform.Plan{
+		PrivateRuleRoutes: []string{"10.8.0.0/24"},
+		SchemaVersion:     3,
+		Resources: macosplatform.Resources{
+			TunAddresses: []string{"198.18.0.1/30", "fdfe:dcba:9876::1/126"},
+		},
+	}
+	if err := generation.WriteJSON(filepath.Join(genDir, "platform.json"), plan); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a stale network-settings.json saved by an older Steer release
+	// that included 8000::/1 and excluded fe80::/10.
+	stale := `{"capture_private_rules":true,"tunnel_remote_address":"192.0.2.1","mtu":4064,"ipv4_addresses":["198.18.0.1"],"ipv4_subnet_masks":["255.255.255.252"],"ipv4_included_routes":[],"ipv4_excluded_routes":[{"destination_address":"169.254.0.0","subnet_mask":"255.255.0.0"}],"ipv6_addresses":["fdfe:dcba:9876::1"],"ipv6_prefix_lengths":[126],"ipv6_included_routes":[{"destination_address":"8000::","network_prefix_length":1}],"ipv6_excluded_routes":[{"destination_address":"fe80::","network_prefix_length":10}],"dns_servers":["198.18.0.2","fdfe:dcba:9876::2"],"match_domains":[""]}`
+	if err := os.WriteFile(filepath.Join(genDir, "network-settings.json"), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rPaths.Publish(macosplatform.PreparedGeneration{
+		Candidate: generation.Candidate{Directory: genDir},
+		Metadata: macosplatform.GenerationMetadata{
+			SchemaVersion: macosplatform.RuntimeSchemaVersion,
+			GenerationID:  "gen-1",
+			IntentDigest:  "sha256-test",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := HandleOperation(context.Background(), OperationRequest{
+		Operation: "network-settings",
+		Paths:     paths,
+	})
+	if !resp.OK {
+		t.Fatalf("network-settings failed: %+v", resp)
+	}
+	var settings macosplatform.NENetworkSettings
+	if err := json.Unmarshal(resp.Payload, &settings); err != nil {
+		t.Fatalf("decode network settings: %v", err)
+	}
+	if !settings.CapturePrivateRules {
+		t.Fatalf("expected capture_private_rules=true from current platform.json")
+	}
+	foundPrivate := false
+	for _, r := range settings.IPv4IncludedRoutes {
+		if r.DestinationAddress == "10.8.0.0" && r.SubnetMask == "255.255.255.0" {
+			foundPrivate = true
+		}
+	}
+	if !foundPrivate {
+		t.Fatalf("expected 10.8.0.0/24 in IPv4IncludedRoutes from current platform.json")
+	}
+	for _, r := range settings.IPv6ExcludedRoutes {
+		if r.DestinationAddress == "fe80::" || r.DestinationAddress == "ff00::" {
+			t.Fatalf("stale IPv6 excluded route leaked through: %+v", r)
+		}
+	}
+	for _, r := range settings.IPv4ExcludedRoutes {
+		if r.DestinationAddress == "169.254.0.0" || r.DestinationAddress == "224.0.0.0" {
+			t.Fatalf("stale IPv4 excluded route leaked through: %+v", r)
+		}
 	}
 }

@@ -58,7 +58,7 @@ DNS 默认跟随业务主出口；显式服务器查询出口优先，本地解�
 进入 `utun` 的端口 53 TCP/UDP 查询由 `sing-box` 的 `hijack-dns` 接管。同时针对 macOS 系统生态做了四层保护：
 
 1. **协议配置**：`includeAllNetworks=false`。默认排除本地网络，不强制路由；存在启用的非直连私网目标规则时设置 `excludeLocalNetworks=false`、`enforceRoutes=true`，由精确的包含/排除路由处理同网段目标。切换此模式需要断开并重新连接。
-2. **内核 `excludedRoutes` 精确裁剪**：回环、链路本地（`169.254.0.0/16`、`fe80::/10`）、组播（`224.0.0.0/4`、`ff00::/8`）及私网/CGNAT/ULA 默认排除在隧道之外；从排除列表中挖除显式非直连私网目标和已启用 WireGuard 的 `AllowedIPs`（含 `0.0.0.0/0` 与 `::/0` 全隧道），同时始终保留回环、链路本地与组播排除以保障 AirDrop 与 Bonjour。
+2. **内核路由精确裁剪**：通配（`0.0.0.0/8`、`::/8`）、回环（`127.0.0.0/8`、`::1/128`）、链路本地（`169.254.0.0/16`、`fe80::/10`）与组播/广播（`224.0.0.0/4`、`240.0.0.0/4`、`ff00::/8`）**同时不写入 `includedRoutes` 和 `excludedRoutes`**，避免进入隧道，也避免在 `enforceRoutes=true` 时被 NECP 强行绑定到 `en0` 而阻断 iPhone 镜像 / AWDL（`awdl0`）、AirDrop 与 mDNS；私网/CGNAT/ULA 默认排除在隧道之外，并从排除列表中挖除显式非直连私网目标和已启用 WireGuard 的 `AllowedIPs`（含 `0.0.0.0/0` 与 `::/0` 全隧道）。
 3. **物理网卡过滤**：`NWPathMonitor` 与 Go 默认网卡探测器严格过滤掉 `awdl0`、`llw0`、`p2p*`、`anpi*`、`utun*`，防止代理连接误绑到 AirDrop 专用接口。
 4. **热点探测域名直通与本地后缀兜底**：运行时在内存中为 `captive.apple.com`、`netcts.cdn-apple.com` 注入高优先级物理网卡 Scoped DHCP DNS（`type: local`）无缓存解析与 `direct` 出站；并在所有用户规则**之后**为 `.local`（及未启用 WireGuard 时的 `.lan` / `.home.arpa`）追加本地 DHCP DNS 直通兜底，不覆盖用户的 WireGuard 或内网自定义规则。
 

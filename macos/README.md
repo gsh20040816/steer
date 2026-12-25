@@ -15,7 +15,7 @@ Steer.app (APP_BUNDLE_ID)
              ↓
 TUNNEL_BUNDLE_ID.systemextension (TUNNEL_BUNDLE_ID, App Sandbox + NEPacketTunnelProvider)
   ├── 连接后按主程序请求下载订阅，复用运行中的路由和 DNS
-  ├── setTunnelNetworkSettings（下发 IPv4/IPv6 路由、LAN/AirDrop/组播排除网段、WireGuard 网段与默认 NEDNSSettings）
+  ├── setTunnelNetworkSettings（下发 IPv4/IPv6 路由、LAN 排除网段、WireGuard 网段与默认 NEDNSSettings；链路本地/组播/回环由系统按接口直连）
   ├── NWPathMonitor 跟踪真实物理 WAN 网卡（排除 awdl0/llw0/utun*，实时同步到 Go DefaultInterfaceMonitor）
   └── 内嵌 sing-box 1.14.4（dup 接管 utun fd、端口 53 DNS 劫持、热点探测 DHCP DNS 直通、WireGuard Endpoint 刷新、Clash API 遥测与两阶段事务化热重载）
 ```
@@ -127,9 +127,9 @@ STEER_UNSIGNED_BUILD=1 ./macos/scripts/build-ne-app.sh
 1. **`NETunnelProviderProtocol` 协议层配置**：
    - `includeAllNetworks = false`、默认 `enforceRoutes = false`：保留 macOS `captiveagent`（CNA 热点登录弹窗助手）、DHCP 与伴随设备底层直通路；
    - 默认 `excludeLocalNetworks = true`；启用非直连私网目的 IP/CIDR 后改为 false、`enforceRoutes = true`，精确包含目标并裁剪排除列表。切换模式需要断开重连。
-2. **内核路由表 `excludedRoutes` 精确裁剪（`ne_plan.go`）**：
-   - 将回环、链路本地（`169.254.0.0/16`、`fe80::/10`）、组播（`224.0.0.0/4`、`ff00::/8`）以及私网/CGNAT/ULA（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`fc00::/7`，涵盖常见酒店/校园网 Captive Portal 网关）直接放入 `NEPacketTunnelNetworkSettings` 的 `excludedRoutes`。
-   - 若用户启用了 WireGuard 隧道，通过 `netipx.IPSetBuilder` 自动从私网排除列表中挖除 `AllowedIPs`（包括 `0.0.0.0/0` 或 `::/0` 全隧道对私网/ULA 的覆盖），同时始终保留回环、链路本地（`fe80::/10`）与组播排除，确保 WireGuard 全隧道下 AirDrop 与 Bonjour 依旧正常。
+2. **内核路由表精确裁剪（`ne_plan.go`）**：
+   - 将通配（`0.0.0.0/8`、`::/8`）、回环（`127.0.0.0/8`、`::1/128`）、链路本地（`169.254.0.0/16`、`fe80::/10`）以及组播/广播（`224.0.0.0/4`、`240.0.0.0/4`、`ff00::/8`）同时从 `includedRoutes` 与 `excludedRoutes` 中移除，既不进入隧道，也不会在 `enforceRoutes = true` 下被 NECP 强制绑定到 `en0`，保障 iPhone 镜像（`awdl0`）、AirDrop、Bonjour 与多网卡本地通信正常。
+   - 将私网/CGNAT/ULA（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`fc00::/7`，涵盖常见酒店/校园网 Captive Portal 网关）放入 `NEPacketTunnelNetworkSettings` 的 `excludedRoutes`；若用户启用了显式非直连私网规则或 WireGuard 隧道，通过 `netipx.IPSetBuilder` 自动从私网排除列表中挖除对应目标与 `AllowedIPs`（包括 `0.0.0.0/0` 或 `::/0` 全隧道对私网/ULA 的覆盖），同时永不将回环、链路本地或组播写入隧道路由。
 3. **物理出站接口监控严格排除 `awdl0` / `llw0`**：
    - `PacketTunnelProvider` 的 `NWPathMonitor` 与 Go `detectPrimaryPhysicalInterface` 只采纳 `.wifi` / `.wiredEthernet` / `.cellular` 物理 WAN 接口，显式排除 `awdl*`、`llw*`、`p2p*`、`anpi*`、`bridge*`、`utun*`，杜绝代理 Socket 误绑到 AirDrop 无线直连网卡。
 4. **热点探测域名直通与本地后缀兜底**：

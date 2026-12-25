@@ -16,38 +16,84 @@ import (
 // headroom (4096 - 32 = 4064); larger MTUs degrade throughput under NE.
 const NETunMTU = 4064
 
-// neDefaultRouteAddress covers all routable IPv4 (1.0.0.0..255.255.255.255)
-// and IPv6 (0100::..ffff::) space without matching 0.0.0.0/8 or ::/8.
-// Leaving 0.0.0.0 and :: out of BOTH includedRoutes and excludedRoutes:
-//  1. keeps PrimaryRank = Never (avoiding PrimaryRank = First / enforceRoutes
-//     NECP denials),
-//  2. lets macOS nesessionmanager and NWPathMonitor unconstrained (<NULL>)
-//     path lookups resolve to the real physical interface (en0) instead of
-//     flapping primary physical/Wi-Fi interface to utun => (null), and
-//  3. avoids installing 0.0.0.0/8 or ::/127 NECP exclusion routes that hijack
-//     wildcard-bound sockets (bind("0.0.0.0", 0) / bind("::", 0)) onto en0.
-var neDefaultRouteAddress = []string{
-	"1.0.0.0/8",
-	"2.0.0.0/7",
-	"4.0.0.0/6",
-	"8.0.0.0/5",
-	"16.0.0.0/4",
-	"32.0.0.0/3",
-	"64.0.0.0/3",
-	"96.0.0.0/4",
-	"112.0.0.0/5",
-	"120.0.0.0/6",
-	"124.0.0.0/7",
-	"126.0.0.0/8",
-	"128.0.0.0/1",
-	"100::/8",
-	"200::/7",
-	"400::/6",
-	"800::/5",
-	"1000::/4",
-	"2000::/3",
-	"4000::/2",
-	"8000::/1",
+// neSystemOwnedPrefixes are OS-owned wildcard, loopback, link-local,
+// multicast, and broadcast/reserved ranges that must appear in NEITHER
+// NEPacketTunnelNetworkSettings.includedRoutes NOR excludedRoutes:
+//  1. 0.0.0.0/8 and ::/8 keep PrimaryRank = Never, let nesessionmanager and
+//     NWPathMonitor resolve unconstrained (<NULL>) paths to the physical WAN
+//     interface (en0), and avoid diverting wildcard-bound sockets onto en0.
+//  2. 127.0.0.0/8 and ::1/128 (inside ::/8) are owned by lo0.
+//  3. 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4, fe80::/10, and ff00::/8
+//     belong to per-interface link-local and multicast routing (including
+//     awdl0 / nan0 / llw0 used by iPhone Mirroring, AirDrop, Continuity,
+//     NDP, and mDNS). Including them hijacks them into utun, while putting
+//     them in excludedRoutes under enforceRoutes = true pins them via NECP to
+//     the primary physical interface (en0), causing immediate EHOSTUNREACH on
+//     awdl0/nan0 link-local sockets.
+var neSystemOwnedPrefixes = []string{
+	"0.0.0.0/8",
+	"127.0.0.0/8",
+	"169.254.0.0/16",
+	"224.0.0.0/4",
+	"240.0.0.0/4",
+	"::/8",
+	"fe80::/10",
+	"ff00::/8",
+}
+
+var neSystemOwnedIPSet = mustBuildIPSet(neSystemOwnedPrefixes)
+
+// neDefaultRouteAddress covers all routable IPv4 and IPv6 unicast space
+// outside neSystemOwnedPrefixes.
+var neDefaultRouteAddress = mustBuildDefaultNERoutes()
+
+func mustBuildIPSet(raws []string) *netipx.IPSet {
+	var b netipx.IPSetBuilder
+	for _, raw := range raws {
+		b.AddPrefix(netip.MustParsePrefix(raw).Masked())
+	}
+	set, err := b.IPSet()
+	if err != nil {
+		panic(fmt.Sprintf("build macOS NE IPSet: %v", err))
+	}
+	return set
+}
+
+func mustBuildDefaultNERoutes() []string {
+	var b netipx.IPSetBuilder
+	b.AddPrefix(netip.MustParsePrefix("0.0.0.0/0"))
+	b.AddPrefix(netip.MustParsePrefix("::/0"))
+	b.RemoveSet(neSystemOwnedIPSet)
+	set, err := b.IPSet()
+	if err != nil {
+		panic(fmt.Sprintf("build macOS NE default routes: %v", err))
+	}
+	prefixes := set.Prefixes()
+	out := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		out = append(out, p.String())
+	}
+	return out
+}
+
+func subtractSystemOwned(raw string) ([]string, error) {
+	prefix, err := netip.ParsePrefix(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse NE route prefix %q: %w", raw, err)
+	}
+	var b netipx.IPSetBuilder
+	b.AddPrefix(prefix.Masked())
+	b.RemoveSet(neSystemOwnedIPSet)
+	set, err := b.IPSet()
+	if err != nil {
+		return nil, fmt.Errorf("filter NE route prefix %q: %w", raw, err)
+	}
+	prefixes := set.Prefixes()
+	out := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		out = append(out, p.String())
+	}
+	return out, nil
 }
 
 // neTunnelRemoteAddress is a non-routable documentation placeholder (RFC 5737
@@ -55,24 +101,22 @@ var neDefaultRouteAddress = []string{
 // DNS server (198.18.0.2).
 const neTunnelRemoteAddress = "192.0.2.1"
 
-// neRouteExcludeIPv4 omits 0.0.0.0/8 and 127.0.0.0/8: installing 0.0.0.0/8 in
-// NEIPv4Settings excludedRoutes causes macOS NECP to divert wildcard-bound
-// sockets (bind("0.0.0.0", 0), e.g. Chromium/Electron, dig, nslookup) directly
-// onto the physical interface instead of utun, and macOS owns lo0 for
-// 127.0.0.0/8 (already absent from neDefaultRouteAddress).
+// neRouteExcludeIPv4 excludes special-use unicast ranges inside
+// neDefaultRouteAddress. Ranges in neSystemOwnedPrefixes (0.0.0.0/8,
+// 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4) are omitted from
+// both includedRoutes and excludedRoutes.
 var neRouteExcludeIPv4 = []string{
-	"169.254.0.0/16", "192.0.2.0/24", "192.88.99.0/24",
-	"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+	"192.0.2.0/24", "192.88.99.0/24",
+	"198.51.100.0/24", "203.0.113.0/24",
 }
 
-// neRouteExcludeIPv6 omits ::/128 and ::1/128: installing ::/128 (or ::/127
-// coalesced with ::1/128) in NEIPv6Settings excludedRoutes causes macOS NECP to
-// divert IPv6 wildcard-bound sockets (bind("::", 0)) onto the physical
-// interface, and macOS owns lo0 for ::1/128 (already absent from
-// neDefaultRouteAddress).
+// neRouteExcludeIPv6 excludes special-use unicast ranges inside
+// neDefaultRouteAddress. Ranges in neSystemOwnedPrefixes (::/8 including
+// ::/128, ::1/128, ::ffff:0:0/96, and 64:ff9b:1::/48, plus fe80::/10 and
+// ff00::/8) are omitted from both includedRoutes and excludedRoutes.
 var neRouteExcludeIPv6 = []string{
-	"::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "100:0:0:1::/64",
-	"2001:db8::/32", "2002::/16", "3fff::/20", "5f00::/16", "fe80::/10", "ff00::/8",
+	"100::/64", "100:0:0:1::/64",
+	"2001:db8::/32", "2002::/16", "3fff::/20", "5f00::/16",
 }
 
 const LocalDHCPDNSServerTag = "steer-dns-local-dhcp"
@@ -153,11 +197,15 @@ func (plan Plan) NECompilerOptions(stateDirectory string, geoDataDirectory ...st
 	}
 }
 
-// computeExcludedPrefixes excludes reserved, link-local, multicast (Bonjour/mDNS/AirDrop),
-// and RFC1918/CGNAT/ULA private LAN subnets (such as hotel/campus captive portal gateways)
-// directly in the macOS kernel routing table, while carving out explicit rule destinations and WireGuard AllowedIPs
-// (including full-tunnel 0.0.0.0/0 or ::/0 claims over private/ULA space, without ever removing
-// loopback, link-local, or multicast exclusions needed by AirDrop/Bonjour).
+// computeExcludedPrefixes excludes special-use unicast and RFC1918/CGNAT/ULA
+// private LAN subnets (such as hotel/campus captive portal gateways) directly
+// in the macOS kernel routing table, while carving out explicit rule
+// destinations and WireGuard AllowedIPs (including full-tunnel 0.0.0.0/0 or
+// ::/0 claims over private/ULA space). System-owned wildcard, loopback,
+// link-local, multicast, and broadcast ranges (neSystemOwnedPrefixes) are
+// omitted from both includedRoutes and excludedRoutes so per-interface
+// protocols (iPhone Mirroring/AWDL, AirDrop, Bonjour, lo0) are neither
+// hijacked into utun nor pinned to en0 under enforceRoutes.
 func (plan Plan) computeExcludedPrefixes() ([]string, error) {
 	var privateBuilder netipx.IPSetBuilder
 	for _, raw := range privateRouteAddress {
@@ -196,10 +244,11 @@ func (plan Plan) computeExcludedPrefixes() ([]string, error) {
 			builder.AddPrefix(prefix.Masked())
 		}
 	}
-	// Never exclude the TUN's own subnets (e.g. 198.18.0.0/30 and
-	// fdfe:dcba:9876::/126 inside fc00::/7); otherwise macOS NECP diverts
-	// queries to the TUN DNS servers (198.18.0.2 / fdfe:dcba:9876::2) onto
-	// the physical interface instead of utun.
+	// Never exclude system-owned wildcard/loopback/link-local/multicast ranges
+	// (already omitted from includedRoutes) or the TUN's own subnets (e.g.
+	// 198.18.0.0/30 and fdfe:dcba:9876::/126 inside fc00::/7); otherwise macOS
+	// NECP pins them onto the primary physical interface (en0).
+	builder.RemoveSet(neSystemOwnedIPSet)
 	for _, raw := range plan.Resources.TunAddresses {
 		prefix, err := netip.ParsePrefix(raw)
 		if err != nil {
@@ -250,10 +299,16 @@ func (plan Plan) NetworkSettings() (NENetworkSettings, error) {
 		}
 	}
 
-	included := append(append([]string{}, neDefaultRouteAddress...), plan.WireGuardRoutes...)
-	for _, p := range plan.PrivateRuleRoutes {
-		if !slices.Contains(included, p) {
-			included = append(included, p)
+	included := append([]string{}, neDefaultRouteAddress...)
+	for _, raw := range append(append([]string{}, plan.WireGuardRoutes...), plan.PrivateRuleRoutes...) {
+		filtered, err := subtractSystemOwned(raw)
+		if err != nil {
+			return NENetworkSettings{}, err
+		}
+		for _, p := range filtered {
+			if !slices.Contains(included, p) {
+				included = append(included, p)
+			}
 		}
 	}
 	for _, raw := range included {
