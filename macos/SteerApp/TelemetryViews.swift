@@ -679,10 +679,9 @@ struct LiveConnectionsView: View {
                         Label(sourceFilter, systemImage: "xmark.circle.fill").lineLimit(1)
                     }.help("取消来源筛选").frame(maxWidth: 165)
                 }
-                TextField(regions.enabled ? "搜索应用、进程、PID、IP、地区、规则或出口" : "搜索应用、进程、PID、地址、规则或出口", text: $searchText)
+                TextField("搜索应用、进程、PID、IP、地区、规则或出口", text: $searchText)
                     .textFieldStyle(.roundedBorder)
-                    .help(regions.enabled ? "可按地区或「广播 IP」筛选。输入完整 IP 可离线查看使用地和注册地。" : "开启「IP 旗帜」后可离线查看地区。")
-                regions.toggle
+                    .help("可按地区或「广播 IP」筛选。输入完整 IP 可离线查看使用地和注册地。")
                 if filtering {
                     Text("\(rows.count) / \(monitor.connections.count)").foregroundStyle(.secondary).monospacedDigit()
                     Button("清除") { searchText = ""; sourceFilter = nil }

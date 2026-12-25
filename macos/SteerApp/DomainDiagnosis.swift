@@ -276,7 +276,6 @@ struct DomainDiagnosisView: View {
             HStack {
                 Label("域名诊断", systemImage: "network").font(.headline)
                 Spacer()
-                regions.toggle
                 if model.isRunning {
                     Picker("配置来源", selection: $useDraft) {
                         Text("本次加载").tag(false)

@@ -222,22 +222,18 @@ struct DatabaseSubscriptionView: View {
 }
 
 struct IPSettingsView: View {
-    @AppStorage("showIPRegionFlags") private var enabled = false
-    @AppStorage("resolveNodeRegions") private var resolve = false
     @AppStorage("homebrew.automatic") private var autoCheck = true
     @AppStorage("homebrew.source") private var checkSource = ""
 
     var body: some View {
         Form {
             Section {
-                Toggle("显示 IP 国家或地区旗帜", isOn: $enabled)
-                Toggle("自动解析节点域名并缓存地区", isOn: $resolve).disabled(!enabled)
+                DatabaseSubscriptionView(kind: .nro)
             } header: {
                 Text("IP 标注")
             } footer: {
-                Text("旗帜表示估算使用地，与注册地不同时标注「广播 IP」。仅同时开启两项时，通过引导 DNS 解析节点列表中的域名，遇到虚拟地址时可用同一服务器显式指定直连的 HTTPS DNS 重试。地区在本机查询并缓存，断网时沿用上次结果。关闭旗帜可停止自动解析。")
+                Text("节点、分流图、概览、活跃连接、域名诊断与 DNS 均默认显示国家/地区旗帜（与注册地不同时标注「广播 IP」）。域名节点经引导 DNS 解析并本地缓存，断网时沿用上次结果。")
             }
-            Section { DatabaseSubscriptionView(kind: .nro) }
             Section("应用更新") {
                 Toggle("自动检查 Homebrew 更新", isOn: $autoCheck)
                 TextField("检查地址", text: $checkSource, prompt: Text(SteerCask.defaultSource))

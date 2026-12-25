@@ -83,8 +83,8 @@ extension LiveConnectionItem {
 // One shared preference. Keep only the results for the IPs in each visible view.
 // The core reads the local files on its asynchronous queue, even when disconnected.
 struct IPRegionDisplay: DynamicProperty {
-    @AppStorage("showIPRegionFlags") var enabled = false
-    @AppStorage("resolveNodeRegions") var resolveNodeRegions = false
+    let enabled = true
+    let resolveNodeRegions = true
     @AppStorage("ipDatabaseRevision") var revision = ""
     struct LookupKey: Equatable {
         let addresses: Set<String>
@@ -132,13 +132,6 @@ struct IPRegionDisplay: DynamicProperty {
             values = [:]
             unavailable = true
         }
-    }
-
-    var toggle: some View {
-        Toggle("IP 旗帜", isOn: $enabled)
-            .toggleStyle(.checkbox)
-            .fixedSize()
-            .help("显示 IP 估算使用地。节点库会通过引导 DNS 解析节点域名，地区信息在本机查询并缓存。")
     }
 
     @ViewBuilder var warning: some View {
