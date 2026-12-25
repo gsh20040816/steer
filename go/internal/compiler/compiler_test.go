@@ -595,6 +595,51 @@ func TestRuntimeDigestIgnoresInventoryOnlyChanges(t *testing.T) {
 	}
 }
 
+func TestRuntimeDigestIsIndependentOfContainerDirectories(t *testing.T) {
+	base := representativeIntent()
+
+	hostOpts := testOptions()
+	hostOpts.StateDirectory = "/Users/example/Library/Group Containers/group.example.steer/Library/Application Support/Steer/state"
+	hostOpts.GeoDataDirectory = "/Users/example/Library/Group Containers/group.example.steer/Library/Application Support/Steer/geodata-seed"
+	hostOpts.Target.LocalGeoDirectory = hostOpts.GeoDataDirectory
+
+	extOpts := testOptions()
+	extOpts.StateDirectory = "/var/root/Library/Application Support/Steer-501/runtime/state"
+	extOpts.GeoDataDirectory = "/var/root/Library/Application Support/Steer-501/runtime/geodata-seed"
+	extOpts.Target.LocalGeoDirectory = extOpts.GeoDataDirectory
+
+	hostBundle := Compile(base, hostOpts)
+	extBundle := Compile(base, extOpts)
+
+	if hostBundle.RuntimeDigest != extBundle.RuntimeDigest {
+		t.Fatalf("container paths altered runtime digest: host=%s ext=%s", hostBundle.RuntimeDigest, extBundle.RuntimeDigest)
+	}
+
+	// Verify round-tripping sing-box.json (as readNERuntimeStatus does) matches too.
+	raw, err := json.Marshal(extBundle.SingBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if got := RuntimeDigest(base, parsed); got != hostBundle.RuntimeDigest {
+		t.Fatalf("unmarshaled extension sing-box runtime digest mismatch: got=%s want=%s", got, hostBundle.RuntimeDigest)
+	}
+
+	// Ensure normalization never mutates compiled SingBox paths.
+	cachePath := hostBundle.SingBox["experimental"].(map[string]any)["cache_file"].(map[string]any)["path"].(string)
+	if cachePath != hostOpts.StateDirectory+"/cache.db" {
+		t.Fatalf("Compile mutated cache_file path: %q", cachePath)
+	}
+	ruleSets := hostBundle.SingBox["route"].(map[string]any)["rule_set"].([]any)
+	firstPath := ruleSets[0].(map[string]any)["path"].(string)
+	if !strings.HasPrefix(firstPath, hostOpts.GeoDataDirectory+"/rules/") {
+		t.Fatalf("Compile mutated rule_set path: %q", firstPath)
+	}
+}
+
 func TestCompileRoutePrivateOutboundsAndDetour(t *testing.T) {
 	intent := representativeIntent()
 	intent.Routes = append(intent.Routes, model.Route{ID: "chained", Enabled: true, Kind: "single", Node: "node", Detour: "proxy"})

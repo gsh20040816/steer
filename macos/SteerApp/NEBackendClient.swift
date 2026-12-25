@@ -708,13 +708,15 @@ struct NEBackendClient: BackendClient {
     }
 
     // The saved enable flag describes a configuration, not a live VPN session.
+    // When the tunnel is confirmed disconnected, there is no active runtime to
+    // drift from, so pendingApply must be false regardless of saved.enabled.
     static func reconcileOverview(_ state: OverviewLifecycleState, confirmedDisconnected: Bool) -> OverviewLifecycleState {
         guard confirmedDisconnected, !state.active.healthy,
               state.active.error.isEmpty || state.active.error == "Network Extension 隧道未连接" else { return state }
         var result = state
         result.active = RuntimeStatus()
         result.active.lastApply = state.active.lastApply
-        if state.saved.available && !state.saved.enabled { result.pendingApply = false }
+        result.pendingApply = false
         return result
     }
 

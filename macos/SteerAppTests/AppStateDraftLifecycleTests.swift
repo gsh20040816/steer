@@ -1027,6 +1027,37 @@ final class AppStateDraftLifecycleTests: XCTestCase {
         XCTAssertNil(model.validation, "a result bound to the old Draft must disappear immediately")
     }
 
+    func testCanSaveAndApplyRequiresDirtyDiscardRevertsAndDisconnectedDiffUsesSavedBaseline() async throws {
+        let backend = DraftLifecycleBackend(document: savedDocument)
+        let model = AppModel(backend: backend)
+        model.loadInitialState()
+        try await waitUntil { !model.isBusy && model.hasInitializedDraft }
+
+        XCTAssertFalse(model.isDirty)
+        XCTAssertFalse(model.canSaveDraft)
+        XCTAssertFalse(model.canSaveAndApplyDraft, "clean saved config must offer reload/applySaved, not saveAndApplyDraft")
+        XCTAssertTrue(model.canApplySaved)
+
+        model.runtime = RuntimeStatus()
+        model.rawJSON = editedDocument
+        model.markDirty()
+        XCTAssertTrue(model.canSaveDraft)
+        XCTAssertTrue(model.canSaveAndApplyDraft)
+
+        model.refreshPendingDiffNow()
+        try await waitUntil { model.pendingDiff != nil && !model.isLoadingDiff }
+        let diff = try XCTUnwrap(model.pendingDiff)
+        XCTAssertFalse(diff.hasActive)
+        XCTAssertTrue(diff.hasChanges)
+        XCTAssertFalse(diff.willRestart)
+        XCTAssertTrue(diff.conciseSummary.contains("未连接"))
+
+        model.discardDraftChanges()
+        try await waitUntil { !model.isBusy && !model.isDirty }
+        XCTAssertEqual(model.rawJSON, savedDocument)
+        XCTAssertFalse(model.canSaveAndApplyDraft)
+    }
+
     private func waitUntil(
         timeoutNanoseconds: UInt64 = 2_000_000_000,
         condition: @escaping @MainActor () -> Bool

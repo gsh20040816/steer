@@ -1317,10 +1317,17 @@ func readNEUIState(paths EnvironmentPaths, tunnelConnected bool, tunnelError str
 		})
 	}
 	active := readNERuntimeStatus(paths, tunnelConnected, tunnelError, nil)
-	pendingApply := uistate.PendingApply(saved, active.GenerationID, active.RuntimeDigest, active.LastApply)
-	// A normal stop leaves current.json for the next start. It does not
-	// constitute a failed session or an outstanding request to disable it.
-	if !tunnelConnected && active.Error == "" && !saved.Enabled {
+	pendingSaved := saved
+	if tunnelConnected {
+		pendingSaved.Enabled = true
+	}
+	pendingApply := uistate.PendingApply(pendingSaved, active.GenerationID, active.RuntimeDigest, active.LastApply)
+	// On macOS Network Extension, the connection toggle owns whether the VPN
+	// session is live. When disconnected, there is no running runtime to drift
+	// from, so saved main.enabled=true (e.g. after system disconnect, sleep,
+	// upgrade, or a failed start) or a leftover current.json must not surface
+	// a phantom "saved configuration not applied" banner.
+	if !tunnelConnected {
 		pendingApply = false
 	}
 	return neUILifecycleState{Saved: saved, Active: active, PendingApply: pendingApply}

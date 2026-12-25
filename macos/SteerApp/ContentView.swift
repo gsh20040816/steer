@@ -189,7 +189,10 @@ private struct PendingChangesInset: View {
 
     private var showPendingBar: Bool {
         model.hasInitializedDraft && (
-            model.isDirty || model.overviewLifecycle.pendingApply || model.draftSyntaxError != nil || (model.validation?.ok == false)
+            model.isDirty
+            || (model.isRunning && model.overviewLifecycle.pendingApply)
+            || model.draftSyntaxError != nil
+            || (model.validation?.ok == false)
         )
     }
 
@@ -427,47 +430,83 @@ private struct GlassSurfaceModifier: ViewModifier {
 private struct PendingChangesBar: View {
     @ObservedObject var model: AppModel
     @State private var showDiffSheet = false
+    @State private var confirmDiscard = false
+
+    private var hasValidationError: Bool {
+        model.draftSyntaxError == nil && model.validation?.ok == false
+    }
+
+    private var hasError: Bool {
+        model.draftSyntaxError != nil || hasValidationError
+    }
 
     private var summary: String {
         if model.draftSyntaxError != nil { return "配置存在格式错误，请修正后保存" }
-        if let v = model.validation, !v.ok { return "配置校验发现 \(v.errors.count) 个错误" }
-        if model.isDirty { return "有未保存的配置修改" }
-        return "已保存配置尚未应用到运行环境"
+        if let v = model.validation, !v.ok { return "配置有 \(v.errors.count) 个校验错误" }
+        if model.isDirty { return model.isRunning ? "有未生效的修改" : "有未保存的修改" }
+        return "配置已保存，尚未在当前连接中生效"
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: (model.draftSyntaxError != nil || model.validation?.ok == false) ? "exclamationmark.triangle.fill" : "circle.inset.filled")
-                .foregroundStyle((model.draftSyntaxError != nil || model.validation?.ok == false) ? .orange : .accentColor)
+        HStack(spacing: 10) {
+            Image(systemName: hasError ? "exclamationmark.triangle.fill" : "circle.inset.filled")
+                .foregroundStyle(hasError ? .orange : .accentColor)
             Text(summary)
                 .font(.callout)
             Spacer()
-            Button("变更详情") {
-                model.refreshPendingDiffNow()
-                showDiffSheet = true
-            }
-            .disabled(model.isBusy || model.draftSyntaxError != nil)
-            Button("校验") { model.validate() }
-                .disabled(model.isBusy || model.draftSyntaxError != nil)
-            if model.canSaveDraft {
-                Button("仅保存") { model.saveDraft() }
+            if model.isDirty {
+                Button("放弃") { confirmDiscard = true }
                     .disabled(model.isBusy)
             }
-            if model.canSaveDraft, let id = model.subscriptionSyncTarget,
-               let source = model.draftItems(for: "subscriptions").first(where: { $0.identifier == id }) {
-                Button("保存并同步") { model.saveAndSyncSubscription() }
-                    .buttonStyle(.borderedProminent)
-                    .help("只下载「\(source.title)」的所选内容，已断开时不会自动连接")
-            } else if model.canSaveAndApplyDraft {
-                Button("保存并应用") { model.saveAndApplyDraft() }
-                    .buttonStyle(.borderedProminent)
+            if model.draftSyntaxError != nil {
+                Button("前往修正") {
+                    model.navigation.selectedPage = .core
+                    model.navigation.coreSubTab = .raw
+                }
+                .buttonStyle(.borderedProminent)
+            } else if hasValidationError {
+                Button("重新校验") { model.validate() }
                     .disabled(model.isBusy)
-                    .help(model.pendingDiffTooltip)
-            } else if model.canApplySaved {
-                Button("立即应用") { model.applySaved() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.isBusy)
-                    .help(model.pendingDiffTooltip)
+                Button("查看错误") {
+                    model.navigation.selectedPage = .diagnostics
+                    model.navigation.diagnosticsSubTab = .network
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Button("变更详情") {
+                    model.refreshPendingDiffNow()
+                    showDiffSheet = true
+                }
+                .disabled(model.isBusy)
+                if model.canSaveDraft, let id = model.subscriptionSyncTarget,
+                   let source = model.draftItems(for: "subscriptions").first(where: { $0.identifier == id }) {
+                    Button("仅保存") { model.saveDraft() }
+                        .disabled(model.isBusy)
+                    Button("保存并同步") { model.saveAndSyncSubscription() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.isBusy)
+                        .help("只下载「\(source.title)」的所选内容，已断开时不会自动连接")
+                } else if model.isDirty {
+                    if model.isRunning {
+                        Button("仅保存") { model.saveDraft() }
+                            .disabled(!model.canSaveDraft)
+                            .help("仅保存到磁盘，暂不重载当前连接")
+                        Button("应用更改") { model.saveAndApplyDraft() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!model.canSaveAndApplyDraft)
+                            .help(model.pendingDiffTooltip)
+                    } else {
+                        Button("保存") { model.saveDraft() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!model.canSaveDraft)
+                            .help("保存修改，下次开启 Steer 时生效")
+                    }
+                } else if model.isRunning && model.canApplySaved {
+                    Button("重新加载") { model.applySaved() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.isBusy)
+                        .help(model.pendingDiffTooltip)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -478,7 +517,14 @@ private struct PendingChangesBar: View {
         .padding(.bottom, 12)
         .onAppear { model.schedulePendingDiffRefresh() }
         .onChange(of: model.rawJSON) { _ in model.schedulePendingDiffRefresh() }
+        .onChange(of: model.isRunning) { _ in model.schedulePendingDiffRefresh() }
         .onChange(of: model.overviewLifecycle.pendingApply) { _ in model.schedulePendingDiffRefresh() }
+        .confirmationDialog("放弃未保存的配置修改？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("放弃修改", role: .destructive) { model.discardDraftChanges() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("当前未保存的编辑将被丢弃，并恢复到上次已保存的配置。")
+        }
         .sheet(isPresented: $showDiffSheet) {
             PendingDiffSheet(model: model)
         }
@@ -508,10 +554,13 @@ private struct PendingDiffSheet: View {
             } else if let diff = model.pendingDiff {
                 HStack(spacing: 8) {
                     if !diff.hasChanges {
-                        Label("当前配置与运行状态一致", systemImage: "checkmark.circle.fill")
+                        Label(model.isRunning ? "当前配置与运行状态一致" : "当前修改与已保存配置一致", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
+                    } else if !model.isRunning {
+                        Label("当前未连接，保存后将在下次启动时生效", systemImage: "tray.and.arrow.down.fill")
+                            .foregroundStyle(.secondary)
                     } else if diff.willRestart {
-                        Label("应用将重启或重载 sing-box 核心", systemImage: "arrow.triangle.2.circlepath")
+                        Label("应用将重载 sing-box 核心", systemImage: "arrow.triangle.2.circlepath")
                             .foregroundStyle(.orange)
                     } else {
                         Label("仅元数据变化，将无重启热切换", systemImage: "bolt.fill")
@@ -565,15 +614,22 @@ private struct PendingDiffSheet: View {
                     .disabled(model.isLoadingDiff)
                 Spacer()
                 Button("关闭") { dismiss() }
-                if model.canSaveAndApplyDraft {
-                    Button("保存并应用") {
+                if !model.isRunning && model.canSaveDraft {
+                    Button("保存") {
+                        dismiss()
+                        model.saveDraft()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isBusy)
+                } else if model.isRunning && model.canSaveAndApplyDraft {
+                    Button("应用更改") {
                         dismiss()
                         model.saveAndApplyDraft()
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isBusy)
-                } else if model.canApplySaved {
-                    Button("立即应用") {
+                } else if model.isRunning && model.canApplySaved && model.overviewLifecycle.pendingApply {
+                    Button("重新加载") {
                         dismiss()
                         model.applySaved()
                     }

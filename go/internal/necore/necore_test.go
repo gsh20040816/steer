@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	coreapply "github.com/steer-org/steer/go/internal/apply"
+	"github.com/steer-org/steer/go/internal/compiler"
 	"github.com/steer-org/steer/go/internal/generation"
 	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
 )
@@ -313,5 +315,124 @@ func TestLogBufferWallClockTimestamp24hRetentionAndClear(t *testing.T) {
 	}
 	if got := readBoundedLogTail(logPath, 10); len(got) != 0 {
 		t.Fatalf("expected empty logs after clear-logs, got %v", got)
+	}
+}
+
+func TestReadNEUIStatePendingApplyLifecycle(t *testing.T) {
+	hostRoot := t.TempDir()
+	extRoot := t.TempDir()
+	hostPaths := EnvironmentPaths{
+		ConfigPath:       filepath.Join(hostRoot, "config", "config.json"),
+		StateDirectory:   filepath.Join(hostRoot, "state"),
+		RunDirectory:     filepath.Join(hostRoot, "run"),
+		GeoDataDirectory: filepath.Join(hostRoot, "geodata-seed"),
+	}
+	extPaths := EnvironmentPaths{
+		ConfigPath:       filepath.Join(extRoot, "config", "config.json"),
+		StateDirectory:   filepath.Join(extRoot, "state"),
+		RunDirectory:     filepath.Join(extRoot, "run"),
+		GeoDataDirectory: filepath.Join(extRoot, "geodata-seed"),
+	}
+	for _, p := range []EnvironmentPaths{hostPaths, extPaths} {
+		if err := ensureDefaultConfigAndMigrate(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(p.GeoDataDirectory, "rules"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p.GeoDataDirectory, "rules", "steer-geosite-cn.srs"), []byte("srs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p.GeoDataDirectory, "rules", "steer-geoip-cn.srs"), []byte("srs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Enable saved config on host, and simulate a failed apply while disconnected.
+	val, _, err := macosplatform.SavedStore(hostPaths.ConfigPath, hostPaths.StateDirectory).LoadSaved()
+	if err != nil {
+		t.Fatal(err)
+	}
+	val.Main.Enabled = true
+	rawEnabled, err := json.MarshalIndent(val, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostPaths.ConfigPath, rawEnabled, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compiled := compiler.Compile(val, macosplatform.NewPlan(val).NECompilerOptions(hostPaths.StateDirectory, hostPaths.GeoDataDirectory))
+	if err := writeLastApplyRecord(hostPaths.RunDirectory, coreapply.Result{
+		OK:            false,
+		Error:         "simulated startup failure",
+		RuntimeDigest: compiled.RuntimeDigest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	disconnected := readNEUIState(hostPaths, false, "")
+	if disconnected.PendingApply {
+		t.Fatal("disconnected macOS NE state must not report pendingApply even when saved.enabled=true and last apply failed")
+	}
+
+	// Simulate an active generation compiled in the separate extension container.
+	extCompiled := compiler.Compile(val, macosplatform.NewPlan(val).NECompilerOptions(extPaths.StateDirectory, extPaths.GeoDataDirectory))
+	if compiled.RuntimeDigest != extCompiled.RuntimeDigest {
+		t.Fatalf("host and extension runtime digests diverged: %s != %s", compiled.RuntimeDigest, extCompiled.RuntimeDigest)
+	}
+	if err := os.MkdirAll(filepath.Join(hostPaths.RunDirectory, "generations"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cand, err := generation.Create(filepath.Join(hostPaths.RunDirectory, "generations"), val, extCompiled.SingBox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := publishNECandidate(hostPaths.RunDirectory, cand, macosplatform.GenerationMetadata{
+		SchemaVersion: macosplatform.RuntimeSchemaVersion,
+		GenerationID:  extCompiled.IntentDigest,
+		IntentDigest:  extCompiled.IntentDigest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLastApplyRecord(hostPaths.RunDirectory, coreapply.Result{
+		OK:            true,
+		Activated:     true,
+		RuntimeDigest: extCompiled.RuntimeDigest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	connected := readNEUIState(hostPaths, true, "")
+	if connected.PendingApply {
+		t.Fatalf("connected state with matching config across containers must have pendingApply=false, got %+v", connected)
+	}
+
+	// On-Demand cold-boot (saved.enabled=false on disk, tunnelConnected=true): still no phantom pendingApply.
+	val.Main.Enabled = false
+	rawDisabled, err := json.MarshalIndent(val, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostPaths.ConfigPath, rawDisabled, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	onDemandConnected := readNEUIState(hostPaths, true, "")
+	if onDemandConnected.PendingApply {
+		t.Fatalf("On-Demand connected state with saved.enabled=false and matching runtime must have pendingApply=false, got %+v", onDemandConnected)
+	}
+
+	// Semantic change saved while connected must report pendingApply=true.
+	val.Main.Enabled = true
+	val.Main.LogLevel = "debug"
+	rawChanged, err := json.MarshalIndent(val, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostPaths.ConfigPath, rawChanged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	drifted := readNEUIState(hostPaths, true, "")
+	if !drifted.PendingApply {
+		t.Fatal("connected state after saving a semantic change must report pendingApply=true")
 	}
 }

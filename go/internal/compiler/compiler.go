@@ -125,8 +125,10 @@ func IntentDigest(intent model.Intent) string {
 
 // RuntimeDigest identifies the runtime projection that is actually activated.
 // Probe scalars live in the active Intent even though they are not sing-box
-// fields. Subscription metadata and unreferenced node inventory are
-// deliberately absent because they do not change active traffic or probes.
+// fields. Subscription metadata, unreferenced node inventory, and container-
+// specific filesystem prefixes (cache.db / geodata rule directories) are
+// deliberately absent so host-app and System Extension containers agree on the
+// exact same digest for identical runtime semantics.
 func RuntimeDigest(intent model.Intent, singBox map[string]any) string {
 	return digestValue(struct {
 		Enabled        bool                 `json:"enabled"`
@@ -139,8 +141,98 @@ func RuntimeDigest(intent model.Intent, singBox map[string]any) string {
 	}{
 		Enabled: intent.Main.Enabled, ProbeDirect: intent.Main.ProbeDirectURL,
 		ProbeProxy: intent.Main.ProbeProxyURL, ProbeSpeedtest: intent.Main.SpeedtestProxyURL,
-		Bypass: intent.Main.Bypass, SelectorAutos: intent.Main.SelectorAutos, SingBox: singBox,
+		Bypass: intent.Main.Bypass, SelectorAutos: intent.Main.SelectorAutos,
+		SingBox: normalizeSingBoxForDigest(singBox),
 	})
+}
+
+func normalizeSingBoxForDigest(singBox map[string]any) map[string]any {
+	if singBox == nil {
+		return nil
+	}
+	var cloned map[string]any
+	ensureClone := func() map[string]any {
+		if cloned == nil {
+			cloned = make(map[string]any, len(singBox))
+			for k, v := range singBox {
+				cloned[k] = v
+			}
+		}
+		return cloned
+	}
+
+	if exp, ok := singBox["experimental"].(map[string]any); ok {
+		if cache, ok := exp["cache_file"].(map[string]any); ok {
+			if path, ok := cache["path"].(string); ok && (path == "cache.db" || strings.HasSuffix(path, "/cache.db")) {
+				expCopy := make(map[string]any, len(exp))
+				for k, v := range exp {
+					expCopy[k] = v
+				}
+				cacheCopy := make(map[string]any, len(cache))
+				for k, v := range cache {
+					cacheCopy[k] = v
+				}
+				cacheCopy["path"] = "<state>/cache.db"
+				expCopy["cache_file"] = cacheCopy
+				ensureClone()["experimental"] = expCopy
+			}
+		}
+	}
+
+	if route, ok := singBox["route"].(map[string]any); ok {
+		if sets, ok := route["rule_set"].([]any); ok {
+			var setsCopy []any
+			for i, item := range sets {
+				entry, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				normPath, pathChanged := normalizeGeoRulePath(entry["path"])
+				normInit, initChanged := normalizeGeoRulePath(entry["initial_path"])
+				if !pathChanged && !initChanged {
+					continue
+				}
+				if setsCopy == nil {
+					setsCopy = append([]any(nil), sets...)
+				}
+				entryCopy := make(map[string]any, len(entry))
+				for k, v := range entry {
+					entryCopy[k] = v
+				}
+				if pathChanged {
+					entryCopy["path"] = normPath
+				}
+				if initChanged {
+					entryCopy["initial_path"] = normInit
+				}
+				setsCopy[i] = entryCopy
+			}
+			if setsCopy != nil {
+				routeCopy := make(map[string]any, len(route))
+				for k, v := range route {
+					routeCopy[k] = v
+				}
+				routeCopy["rule_set"] = setsCopy
+				ensureClone()["route"] = routeCopy
+			}
+		}
+	}
+
+	if cloned != nil {
+		return cloned
+	}
+	return singBox
+}
+
+func normalizeGeoRulePath(raw any) (string, bool) {
+	path, ok := raw.(string)
+	if !ok || !strings.HasSuffix(path, ".srs") {
+		return "", false
+	}
+	if idx := strings.LastIndex(path, "/rules/"); idx >= 0 {
+		return "<geodata>" + path[idx:], true
+	}
+	return "", false
 }
 
 func digestValue(value any) string {

@@ -504,9 +504,11 @@ struct IntentDiffPayload: Codable, Sendable, Equatable {
 
     var conciseSummary: String {
         if !hasChanges {
-            return "当前草稿与运行中配置一致"
+            return hasActive ? "当前草稿与运行中配置一致" : "当前修改与已保存配置一致"
         }
-        let mode = willRestart ? "将重启核心" : (hotSwitchOnly ? "热切换（无需重启）" : "将应用变更")
+        let mode = !hasActive
+            ? "未连接，保存后将在下次启动时生效"
+            : (willRestart ? "将重启核心" : (hotSwitchOnly ? "热切换（无需重启）" : "将应用变更"))
         let grouped = Dictionary(grouping: changes, by: \.sectionLabel)
         let orderedLabels = ["基础设置", "引导 DNS", "路由", "分流规则", "远程规则集", "节点", "DNS 配置", "来源", "本地入口", "WireGuard"]
         var parts: [String] = []
@@ -2449,7 +2451,7 @@ final class AppModel: ObservableObject {
     }
 
     var canSaveAndApplyDraft: Bool {
-        !isBusy && pendingDraftAction == nil
+        !isBusy && pendingDraftAction == nil && isDirty
             && savedRevision.isEmpty == false && draftSyntaxError == nil
     }
 
@@ -3352,6 +3354,11 @@ final class AppModel: ObservableObject {
 
     func loadDraft() {
         requestGuardedDraftAction(.reload)
+    }
+
+    func discardDraftChanges() {
+        guard !isBusy, pendingDraftAction == nil, isDirty else { return }
+        reloadDraftNow(discardedLocalChanges: true)
     }
 
     func beginTerminationGuard(reply: @escaping (Bool) -> Void) -> Bool {
@@ -5473,7 +5480,7 @@ final class AppModel: ObservableObject {
     func schedulePendingDiffRefresh() {
         diffRefreshTask?.cancel()
         guard hasInitializedDraft else { return }
-        guard isDirty || overviewLifecycle.pendingApply else {
+        guard isDirty || (isRunning && overviewLifecycle.pendingApply) else {
             pendingDiff = nil
             pendingDiffError = ""
             return
@@ -5508,7 +5515,18 @@ final class AppModel: ObservableObject {
         pendingDiffError = ""
         defer { isLoadingDiff = false }
         do {
-            pendingDiff = try await backend.diff(document: document)
+            if !isRunning, isDirty, let baseline = savedDraftBaseline, !baseline.isEmpty {
+                let changes = try await DraftEdits.compare(saved: baseline, current: document ?? rawJSON)
+                pendingDiff = IntentDiffPayload(
+                    hasActive: false,
+                    hasChanges: !changes.isEmpty,
+                    willRestart: false,
+                    hotSwitchOnly: false,
+                    changes: changes
+                )
+            } else {
+                pendingDiff = try await backend.diff(document: document)
+            }
         } catch {
             pendingDiffError = error.localizedDescription
         }

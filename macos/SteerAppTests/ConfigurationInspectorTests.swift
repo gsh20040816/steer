@@ -25,7 +25,7 @@ final class ConfigurationInspectorTests: XCTestCase {
         let stopped = NEBackendClient.reconcileOverview(state, confirmedDisconnected: true)
         XCTAssertTrue(stopped.active.error.isEmpty)
         XCTAssertTrue(stopped.active.generationID.isEmpty)
-        XCTAssertTrue(stopped.pendingApply)
+        XCTAssertFalse(stopped.pendingApply)
         XCTAssertEqual(stopped.active.lastApply, state.active.lastApply)
         state.saved.enabled = false
         state.active.error = "read failed"
