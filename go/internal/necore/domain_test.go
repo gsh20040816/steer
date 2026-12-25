@@ -168,3 +168,78 @@ func TestDomainQueryDoesNotLockTunnel(t *testing.T) {
 		t.Fatal("uncancellable DNS")
 	}
 }
+
+func TestDiagnosticIPTargetPreviewAndLive(t *testing.T) {
+	// Valid IPv4, IPv6, bracketed IPv6, IPv4-mapped IPv6.
+	cases := map[string]string{
+		"192.0.2.4":         "192.0.2.4",
+		" 2001:0db8::0001 ": "2001:db8::1",
+		"[2001:db8::2]":     "2001:db8::2",
+		"::ffff:192.0.2.5":  "192.0.2.5",
+	}
+	for raw, want := range cases {
+		got, isIP := diagnosticTarget(raw)
+		if !isIP || got != want {
+			t.Fatalf("diagnosticTarget(%q) = (%q, %v), want (%q, true)", raw, got, isIP, want)
+		}
+	}
+	// Reject bracketed IPv4, zone IDs, IP with port, invalid IPs.
+	for _, bad := range []string{"[192.0.2.4]", "fe80::1%en0", "192.0.2.4:443", "192.0.2.999", "https://192.0.2.4/"} {
+		if got, _ := diagnosticTarget(bad); got != "" {
+			t.Fatalf("invalid target accepted: %q -> %q", bad, got)
+		}
+	}
+	// Offline IP diagnosis: skips DNS, evaluates IP CIDR rules directly, ignores domain rules.
+	req := diagnosticRequest()
+	req.Target = "192.0.2.4"
+	req.QuerySystem = true // ignored for IP literals
+	src := domainSource{preselected: map[string]string{"campus": "wg-route"}}
+	resp := src.report(req, []byte(diagnosticFixture), nil)
+	if !resp.OK {
+		t.Fatalf("ip preview failed: %s", resp.Error)
+	}
+	var report domainReport
+	if err := json.Unmarshal(resp.Payload, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Host != "192.0.2.4" || len(report.DNS) != 0 || len(report.Answers) != 0 || len(report.Routes) != 1 {
+		t.Fatalf("unexpected ip report: %+v", report)
+	}
+	if report.Routes[0].IP != "192.0.2.4" || report.Routes[0].Decision.Action != "reject" || report.Routes[0].Decision.Index != 3 {
+		t.Fatalf("expected ip_cidr reject rule #3, got %+v", report.Routes[0])
+	}
+
+	// Non-matching IP falls through to final (not domain rule #4).
+	req.Target = "192.0.2.99"
+	resp2 := src.report(req, []byte(diagnosticFixture), nil)
+	var report2 domainReport
+	if !resp2.OK || json.Unmarshal(resp2.Payload, &report2) != nil {
+		t.Fatalf("ip fallback failed: %+v", resp2)
+	}
+	if report2.Routes[0].Decision.Index != 0 || report2.Routes[0].Decision.Steps[0].Tag != "direct" {
+		t.Fatalf("expected final direct, got %+v", report2.Routes[0])
+	}
+
+	// Live IP diagnosis skips DNS lookup completely (even with a blocking DNS router).
+	const liveDoc = `{"log":{"disabled":true},"dns":{"servers":[{"type":"local","tag":"fallback"}]},"outbounds":[{"type":"direct","tag":"direct"},{"type":"selector","tag":"pick","outbounds":["direct"]}],"route":{"rules":[{"ip_cidr":["2001:db8::/32"],"outbound":"pick"}],"final":"direct"}}`
+	engine, err := startSingBoxEngine([]byte(liveDoc), t.TempDir(), &checkPlatformStub{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	engine.dnsRouter = blockedDNS{started: make(chan struct{}, 1)}
+	manager := NewTunnelManager()
+	manager.engine = engine
+	liveReq := OperationRequest{Operation: "domain-live", Target: "[2001:0db8::42]", Kind: "tcp", Port: 443}
+	liveResp := manager.HandleControl(liveReq)
+	var liveReport domainReport
+	if !liveResp.OK || json.Unmarshal(liveResp.Payload, &liveReport) != nil {
+		t.Fatalf("live ip diagnose failed: %s", liveResp.Error)
+	}
+	if !liveReport.Loaded || liveReport.Host != "2001:db8::42" || len(liveReport.DNS) != 0 || len(liveReport.Answers) != 0 {
+		t.Fatalf("unexpected live ip report: %+v", liveReport)
+	}
+	if len(liveReport.Routes) != 1 || liveReport.Routes[0].IP != "2001:db8::42" || liveReport.Routes[0].Decision.Index != 1 || liveReport.Routes[0].Decision.Steps[0].Choice != "live" {
+		t.Fatalf("unexpected live ip route: %+v", liveReport.Routes)
+	}
+}

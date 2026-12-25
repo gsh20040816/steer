@@ -76,6 +76,31 @@ func diagnosticHost(s string) string {
 	return h
 }
 
+func diagnosticTarget(s string) (string, bool) {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) == 0 || len(trimmed) > 1024 {
+		return "", false
+	}
+	bracketed := strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")
+	inner := trimmed
+	if bracketed {
+		inner = trimmed[1 : len(trimmed)-1]
+	}
+	if addr, err := netip.ParseAddr(inner); err == nil {
+		if addr.Zone() != "" || (bracketed && !strings.Contains(inner, ":")) {
+			return "", false
+		}
+		return addr.Unmap().String(), true
+	}
+	if bracketed {
+		return "", false
+	}
+	if host := diagnosticHost(trimmed); host != "" {
+		return host, false
+	}
+	return "", false
+}
+
 func validDomainRequest(req OperationRequest) bool {
 	return req.Port != 0 && (req.Kind == "tcp" || req.Kind == "udp") && req.Target != ""
 }
@@ -118,9 +143,10 @@ func (a *domainAnswer) add(ip netip.Addr) {
 }
 
 func previewDomain(ctx context.Context, paths EnvironmentPaths, req OperationRequest) OperationResponse {
-	req.Target = diagnosticHost(req.Target)
+	target, isIP := diagnosticTarget(req.Target)
+	req.Target = target
 	if !validDomainRequest(req) {
-		return errResp("请检查域名、协议和端口")
+		return errResp("请检查域名或 IP、协议和端口")
 	}
 	preview, err := buildConfigurationPreview(paths, req.Document)
 	if err != nil {
@@ -142,7 +168,7 @@ func previewDomain(ctx context.Context, paths EnvironmentPaths, req OperationReq
 		}
 	}
 	var answers []domainAnswer
-	if req.QuerySystem {
+	if req.QuerySystem && !isIP {
 		answers = []domainAnswer{systemLookup(ctx, req.Target)}
 	}
 	return source.report(req, data, answers)
@@ -228,17 +254,21 @@ func lookupDomain(parent context.Context, router dnsExchanger, host string) []do
 }
 
 func (m *TunnelManager) diagnoseDomain(req OperationRequest) OperationResponse {
-	req.Target = diagnosticHost(req.Target)
+	target, isIP := diagnosticTarget(req.Target)
+	req.Target = target
 	if !validDomainRequest(req) || req.QuerySystem || req.Document != "" {
-		return errResp("请检查域名、协议和端口")
+		return errResp("请检查域名或 IP、协议和端口")
 	}
 	m.mu.Lock()
 	engine := m.engine
 	m.mu.Unlock()
-	if engine == nil || engine.box == nil || engine.dnsRouter == nil {
+	if engine == nil || engine.box == nil || (!isIP && engine.dnsRouter == nil) {
 		return errResp("当前内核不可用，请检查 Steer 连接")
 	}
-	answers := lookupDomain(engine.runContext, engine.dnsRouter, req.Target)
+	var answers []domainAnswer
+	if !isIP {
+		answers = lookupDomain(engine.runContext, engine.dnsRouter, req.Target)
+	}
 	// A reload may replace the instance during a query. Pin its rule sets and
 	// selection only during local matching, never while waiting on DNS.
 	m.mu.Lock()

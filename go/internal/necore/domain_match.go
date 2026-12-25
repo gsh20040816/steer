@@ -250,7 +250,13 @@ func (s domainSource) report(req OperationRequest, data []byte, answers []domain
 	if err := json.Unmarshal(data, &doc); err != nil || len(doc.DNS.Servers) == 0 || len(doc.Outbounds) == 0 {
 		return errResp("无法读取诊断所需的配置")
 	}
-	result := domainReport{Host: req.Target, Loaded: s.router != nil, Answers: answers}
+	targetIP, ipErr := netip.ParseAddr(req.Target)
+	isIP := ipErr == nil
+	if isIP {
+		targetIP = targetIP.Unmap()
+		req.Target = targetIP.String()
+	}
+	result := domainReport{Host: req.Target, Loaded: s.router != nil, DNS: []domainDecision{}, Answers: answers}
 	router := s.router
 	if router == nil {
 		local := &previewRuleSets{paths: s.seeds, sets: map[string]adapter.RuleSet{}}
@@ -264,14 +270,30 @@ func (s domainSource) report(req OperationRequest, data []byte, answers []domain
 		router = local
 	}
 	ctx := service.ContextWith[adapter.Router](context.Background(), router)
-	dnsRules := diagnosticRules(ctx, doc.DNS.Rules, true)
-	defer closeDiagnosticRules(dnsRules)
 	routeRules := diagnosticRules(ctx, doc.Route.Rules, false)
 	defer closeDiagnosticRules(routeRules)
 	objects := map[string]domainObject{}
 	for _, v := range append(doc.Outbounds, doc.Endpoints...) {
 		objects[v.Tag] = v
 	}
+	if isIP {
+		meta := adapter.InboundContext{
+			Inbound:     "steer-tun",
+			InboundType: "tun",
+			Network:     req.Kind,
+			Destination: M.Socksaddr{Addr: targetIP, Port: req.Port},
+			IPVersion:   4,
+		}
+		if targetIP.Is6() {
+			meta.IPVersion = 6
+		}
+		d, outbound := decideDomain(routeRules, doc.Route.Final, meta)
+		d.Steps = s.path(objects, outbound, req.Kind)
+		result.Routes = append(result.Routes, domainRoute{IP: targetIP.String(), Decision: d})
+		return okPayload(result)
+	}
+	dnsRules := diagnosticRules(ctx, doc.DNS.Rules, true)
+	defer closeDiagnosticRules(dnsRules)
 	byTag := map[string]domainObject{}
 	for _, v := range doc.DNS.Servers {
 		byTag[v.Tag] = v

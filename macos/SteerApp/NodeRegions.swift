@@ -48,7 +48,7 @@ actor NodeRegionCache {
         guard let raw, IPRegion.literal(raw) == nil else { return nil }
         var input = DomainInput()
         input.text = raw
-        guard input.validHost else { return nil }
+        guard !input.isIP, input.validDomain else { return nil }
         return input.host.hasSuffix(".") ? String(input.host.dropLast()) : input.host
     }
 

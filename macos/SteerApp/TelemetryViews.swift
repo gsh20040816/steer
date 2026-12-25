@@ -599,6 +599,8 @@ struct LiveConnectionsView: View {
     var lookupOwners: @Sendable ([ConnectionOwners.Query]) -> [ConnectionOwners.Query: ConnectionOwner] = { ConnectionOwners.lookup($0) }
     @State private var owners: [ConnectionOwners.Query: ConnectionOwner] = [:]
     @State private var sourceFilter: String?
+    @State private var inspectorWidth: CGFloat = 300
+    @State private var dragStartInspectorWidth: CGFloat?
     var regions = IPRegionDisplay()
 
     private var searchedIP: String? {
@@ -703,163 +705,196 @@ struct LiveConnectionsView: View {
             }
             Divider()
 
-            HSplitView {
-                VStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        Text("目标 / 来源与规则")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("协议")
-                            .frame(width: 38, alignment: .center)
-                        Text("出口链路")
-                            .frame(width: 150, alignment: .trailing)
-                        Text("下行流量")
-                            .frame(width: 82, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 7)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    Divider()
-
-                    List(rows, selection: $selectedID) { conn in
+            GeometryReader { geo in
+                let maxInspector = max(240, min(380, floor(geo.size.width - 420)))
+                let effectiveInspector = min(max(inspectorWidth, 240), min(maxInspector, floor(geo.size.width * 0.42)))
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
                         HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
-                                    regions.badge(conn.regionIP)
-                                    Text(conn.targetDisplay)
-                                        .font(.callout.weight(.medium).monospaced())
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .help(conn.targetDisplay)
-                                }
-                                HStack(spacing: 5) {
-                                    let source = owner(conn)
-                                    Text(source?.label ?? conn.sourceDisplay)
-                                        .fontWeight(.medium)
-                                        .layoutPriority(1)
-                                        .help(source?.detail ?? conn.sourceDisplay)
-                                    Text("· \(formattedRule(conn))").foregroundStyle(.secondary)
-                                }.font(.caption).lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(conn.network)
-                                .font(.caption2.monospaced())
+                            Text("目标 / 来源与规则")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text("协议")
                                 .frame(width: 38, alignment: .center)
-                                .padding(.vertical, 2)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                            Text(formattedChains(conn))
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                            Text("出口链路")
                                 .frame(width: 150, alignment: .trailing)
-                            Text("↓ \(formatSteerBytes(conn.download))")
-                                .font(.caption.monospacedDigit())
-                                .lineLimit(1)
+                            Text("下行流量")
                                 .frame(width: 82, alignment: .trailing)
                         }
-                        .padding(.vertical, 2)
-                        .tag(conn.id)
-                    }
-                    .listStyle(.inset)
-                }
-                .frame(minWidth: 480)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        Divider()
 
-                VStack(alignment: .leading, spacing: 10) {
-                    if let c = selectedConnection {
-                        let source = owner(c)
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("连接详情").font(.caption).foregroundStyle(.secondary)
-                                Text(c.targetDisplay).font(.headline.monospaced()).textSelection(.enabled)
-                                if !c.regionIP.isEmpty, c.host != c.regionIP, !c.host.isEmpty {
-                                    detailRow("目标 IP", c.regionIP)
-                                }
-                                if let info = regions[c.regionIP] {
-                                    detailRow("使用地（估算）", info.location.title)
-                                    detailRow("注册地", info.registration?.title ?? "未知")
-                                    if info.isBroadcast {
-                                        Label("广播 IP · 注册地与估算使用地不同", systemImage: "globe")
-                                            .font(.caption).foregroundStyle(.secondary)
+                        List(rows, selection: $selectedID) { conn in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        regions.badge(conn.regionIP)
+                                        Text(conn.targetDisplay)
+                                            .font(.callout.weight(.medium).monospaced())
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .help(conn.targetDisplay)
                                     }
+                                    HStack(spacing: 5) {
+                                        let source = owner(conn)
+                                        Text(source?.label ?? conn.sourceDisplay)
+                                            .fontWeight(.medium)
+                                            .layoutPriority(1)
+                                            .help(source?.detail ?? conn.sourceDisplay)
+                                        Text("· \(formattedRule(conn))").foregroundStyle(.secondary)
+                                    }.font(.caption).lineLimit(1)
                                 }
-                                Divider()
-                                if c.isRemotePeer {
-                                    detailRow("来源", "WireGuard 设备")
-                                } else {
-                                    detailRow("来源应用", source?.application ?? (source == nil ? "未识别" : "独立进程"))
-                                    detailRow("进程", source?.detail ?? "未识别")
-                                    if let source, sourceFilter == nil {
-                                        Button(source.application == nil ? "只看此进程名" : "只看此应用") {
-                                            sourceFilter = source.label
-                                        }.buttonStyle(.link).font(.caption)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(conn.network)
+                                    .font(.caption2.monospaced())
+                                    .frame(width: 38, alignment: .center)
+                                    .padding(.vertical, 2)
+                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                                Text(formattedChains(conn))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(width: 150, alignment: .trailing)
+                                Text("↓ \(formatSteerBytes(conn.download))")
+                                    .font(.caption.monospacedDigit())
+                                    .lineLimit(1)
+                                    .frame(width: 82, alignment: .trailing)
+                            }
+                            .padding(.vertical, 2)
+                            .tag(conn.id)
+                        }
+                        .listStyle(.inset)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+
+                    inspectorResizeHandle(currentWidth: effectiveInspector, maxWidth: maxInspector)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let c = selectedConnection {
+                            let source = owner(c)
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("连接详情").font(.caption).foregroundStyle(.secondary)
+                                    Text(c.targetDisplay).font(.headline.monospaced()).textSelection(.enabled)
+                                    if !c.regionIP.isEmpty, c.host != c.regionIP, !c.host.isEmpty {
+                                        detailRow("目标 IP", c.regionIP)
                                     }
-                                }
-                                detailRow("来源地址", c.sourceDisplay)
-                                if let info = regions[c.sourceIP] {
-                                    detailRow("来源地区", info.summary)
-                                }
-                                Divider()
-                                detailRow("协议", c.network)
-                                detailRow("命中规则", formattedRule(c))
-                                detailRow("出口链路", formattedChains(c))
-                                if let input = DomainInput(connection: c) {
-                                    Button("诊断此域名") { model.openDomainDiagnosis(input) }
+                                    if let info = regions[c.regionIP] {
+                                        detailRow("使用地（估算）", info.location.title)
+                                        detailRow("注册地", info.registration?.title ?? "未知")
+                                        if info.isBroadcast {
+                                            Label("广播 IP · 注册地与估算使用地不同", systemImage: "globe")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Divider()
+                                    if c.isRemotePeer {
+                                        detailRow("来源", "WireGuard 设备")
+                                    } else {
+                                        detailRow("来源应用", source?.application ?? (source == nil ? "未识别" : "独立进程"))
+                                        detailRow("进程", source?.detail ?? "未识别")
+                                        if let source, sourceFilter == nil {
+                                            Button(source.application == nil ? "只看此进程名" : "只看此应用") {
+                                                sourceFilter = source.label
+                                            }.buttonStyle(.link).font(.caption)
+                                        }
+                                    }
+                                    detailRow("来源地址", c.sourceDisplay)
+                                    if let info = regions[c.sourceIP] {
+                                        detailRow("来源地区", info.summary)
+                                    }
+                                    Divider()
+                                    detailRow("协议", c.network)
+                                    detailRow("命中规则", formattedRule(c))
+                                    detailRow("出口链路", formattedChains(c))
+                                    if let input = DomainInput(connection: c) {
+                                        Button(input.isIP ? "诊断此 IP" : "诊断此域名") { model.openDomainDiagnosis(input) }
+                                            .buttonStyle(.link).font(.caption)
+                                            .help("带入目标、协议和目标端口，不自动发起查询")
+                                    }
+                                    if model.isRunning, !model.isDirty, !model.overviewLifecycle.pendingApply,
+                                       let focus = RoutingGraph(model: model).connectionFocus(
+                                           rule: c.rule, payload: c.rulePayload, chains: c.chains
+                                       ) {
+                                        Button("在分流图中查看") {
+                                            model.navigation.flowFocus = focus
+                                            model.navigateToDestination("flow")
+                                        }
                                         .buttonStyle(.link).font(.caption)
-                                        .help("带入域名、协议和目标端口，不自动发起查询")
-                                }
-                                if model.isRunning, !model.isDirty, !model.overviewLifecycle.pendingApply,
-                                   let focus = RoutingGraph(model: model).connectionFocus(
-                                       rule: c.rule, payload: c.rulePayload, chains: c.chains
-                                   ) {
-                                    Button("在分流图中查看") {
-                                        model.navigation.flowFocus = focus
-                                        model.navigateToDestination("flow")
+                                        .help("查看当前出口与关联规则。已有连接可能仍在使用先前的出口。")
                                     }
-                                    .buttonStyle(.link).font(.caption)
-                                    .help("查看当前出口与关联规则。已有连接可能仍在使用先前的出口。")
+                                    detailRow("下载 / 上传", "\(formatSteerBytes(c.download)) / \(formatSteerBytes(c.upload))")
                                 }
-                                detailRow("下载 / 上传", "\(formatSteerBytes(c.download)) / \(formatSteerBytes(c.upload))")
-                            }
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        let directReason = model.quickRuleUnavailableReason(for: c, direct: true)
-                        let proxyReason = model.quickRuleUnavailableReason(for: c, direct: false)
-                        HStack(spacing: 8) {
-                            Button("设为直连规则") {
-                                _ = model.createQuickRule(for: c, direct: true)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .disabled(directReason != nil)
-                            .help(directReason ?? "在默认规则前插入一条直连规则")
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            let directReason = model.quickRuleUnavailableReason(for: c, direct: true)
+                            let proxyReason = model.quickRuleUnavailableReason(for: c, direct: false)
+                            HStack(spacing: 8) {
+                                Button("设为直连规则") {
+                                    _ = model.createQuickRule(for: c, direct: true)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .disabled(directReason != nil)
+                                .help(directReason ?? "在默认规则前插入一条直连规则")
 
-                            Button("设为代理规则") {
-                                _ = model.createQuickRule(for: c, direct: false)
+                                Button("设为代理规则") {
+                                    _ = model.createQuickRule(for: c, direct: false)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .disabled(proxyReason != nil)
+                                .help(proxyReason ?? "在默认规则前插入一条代理规则")
+                            }
+                            Button("断开此连接", role: .destructive) {
+                                monitor.closeConnection(id: c.id)
                             }
                             .frame(maxWidth: .infinity)
-                            .disabled(proxyReason != nil)
-                            .help(proxyReason ?? "在默认规则前插入一条代理规则")
+                        } else {
+                            Text(monitor.available ? (filtering ? "没有符合筛选条件的连接" : "暂无活跃连接") :
+                                 (model.isRunning ? "等待本地服务遥测" : "Steer 未连接，连接后可查看实时流量。"))
+                                .multilineTextAlignment(.center)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        Button("断开此连接", role: .destructive) {
-                            monitor.closeConnection(id: c.id)
-                        }
-                        .frame(maxWidth: .infinity)
-                    } else {
-                        Text(monitor.available ? (filtering ? "没有符合筛选条件的连接" : "暂无活跃连接") :
-                             (model.isRunning ? "等待本地服务遥测" : "Steer 未连接，连接后可查看实时流量。"))
-                            .multilineTextAlignment(.center)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    .padding(16)
+                    .frame(width: effectiveInspector)
+                    .frame(maxHeight: .infinity)
                 }
-                .padding(16)
-                .frame(minWidth: 260, maxWidth: 340)
+                .frame(width: geo.size.width, height: geo.size.height)
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { monitor.start() }
         .task(id: queries) { await resolve(queries) }
         .task(id: regions.revisionKey(addresses)) { await regions.load(addresses) }
         .onDisappear { owners = [:] }
+    }
+
+    @ViewBuilder
+    private func inspectorResizeHandle(currentWidth: CGFloat, maxWidth: CGFloat) -> some View {
+        let handle = Rectangle()
+            .fill(Color.clear)
+            .frame(width: 7)
+            .overlay { Divider() }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(coordinateSpace: .global)
+                    .onChanged { value in
+                        let base = dragStartInspectorWidth ?? currentWidth
+                        if dragStartInspectorWidth == nil { dragStartInspectorWidth = base }
+                        inspectorWidth = min(max(base - value.translation.width, 240), maxWidth)
+                    }
+                    .onEnded { _ in dragStartInspectorWidth = nil }
+            )
+            .help("拖动调整详情栏宽度")
+        if #available(macOS 15.0, *) {
+            handle.pointerStyle(.columnResize)
+        } else {
+            handle
+        }
     }
 
     private func detailRow(_ k: String, _ v: String) -> some View {

@@ -931,7 +931,7 @@ struct NEBackendClient: BackendClient {
 
     func diagnose(_ input: DomainInput, document: String?) async throws -> DomainReport {
         guard let port = input.portNumber, input.validHost else {
-            throw BackendClientError.processFailed("请输入完整域名和 1–65535 的端口")
+            throw BackendClientError.processFailed("请输入完整域名或 IP 地址，以及 1–65535 的端口")
         }
         let live = document == nil
         var request = NEOperationRequest(operation: live ? "domain-live" : "domain-preview", paths: paths)
@@ -948,7 +948,7 @@ struct NEBackendClient: BackendClient {
             }
             report = value
             // Only an explicit comparison can send this hostname to the Mac's resolver.
-            if input.querySystem {
+            if input.querySystem && !input.isIP {
                 try Task.checkCancellation()
                 var comparison = NEOperationRequest(operation: "domain-system", paths: paths)
                 comparison.target = report.host
@@ -957,10 +957,11 @@ struct NEBackendClient: BackendClient {
             }
         } else {
             request.document = document
-            request.querySystem = input.querySystem
+            request.querySystem = input.querySystem && !input.isIP
             report = try await invokePayload(request, as: DomainReport.self, fallbackError: "无法推演，请检查工作副本")
         }
-        guard report.loaded == live, report.dns.count == 2, !report.routes.isEmpty else {
+        let dnsValid = input.isIP ? report.dns.isEmpty : report.dns.count == 2
+        guard report.loaded == live, dnsValid, !report.routes.isEmpty else {
             throw BackendClientError.invalidResponse
         }
         return report

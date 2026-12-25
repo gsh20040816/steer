@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Network
 import SwiftUI
 
 struct DomainInput: Equatable, Sendable {
@@ -10,19 +11,75 @@ struct DomainInput: Equatable, Sendable {
 
     init() {}
     init?(connection: LiveConnectionItem) {
-        text = connection.host
+        text = connection.host.isEmpty ? connection.destinationIP : connection.host
         port = connection.destinationPort
         network = connection.network.lowercased()
         guard validHost, portNumber != nil, ["tcp", "udp"].contains(network) else { return nil }
     }
 
-    var host: String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    static func canonicalIP(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 47, !trimmed.contains("%") else { return nil }
+        let bracketed = trimmed.hasPrefix("[") && trimmed.hasSuffix("]")
+        let inner = bracketed ? String(trimmed.dropFirst().dropLast()) : trimmed
+        if inner.contains(":") {
+            // Reject dotted-quad tails with leading zeros (e.g. ::ffff:1.2.3.04) to match Go's netip.ParseAddr.
+            if let lastColon = inner.lastIndex(of: ":") {
+                let tail = String(inner[inner.index(after: lastColon)...])
+                if tail.contains("."), IPRegion.literal(tail) == nil { return nil }
+            }
+            guard let v6 = IPv6Address(inner) else { return nil }
+            let bytes = Array(v6.rawValue)
+            // Unmap ::ffff:a.b.c.d to IPv4 to match Go's netip.Addr.Unmap().
+            if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff {
+                return "\(bytes[12]).\(bytes[13]).\(bytes[14]).\(bytes[15])"
+            }
+            // Format strictly per RFC 5952 hex (matching Go's netip.Addr.String(), including ::/96).
+            let groups = (0..<8).map { (UInt16(bytes[$0 * 2]) << 8) | UInt16(bytes[$0 * 2 + 1]) }
+            var bestStart = -1, bestLen = 0
+            var runStart = -1, runLen = 0
+            for i in 0..<8 {
+                if groups[i] == 0 {
+                    if runStart < 0 { runStart = i }
+                    runLen += 1
+                    if runLen > bestLen { bestStart = runStart; bestLen = runLen }
+                } else {
+                    runStart = -1; runLen = 0
+                }
+            }
+            if bestLen < 2 { bestStart = -1; bestLen = 0 }
+            var out = ""
+            var i = 0
+            while i < 8 {
+                if i == bestStart {
+                    out += "::"
+                    i += bestLen
+                    continue
+                }
+                if !out.isEmpty && !out.hasSuffix(":") { out += ":" }
+                out += String(groups[i], radix: 16)
+                i += 1
+            }
+            return out
+        }
+        guard !bracketed else { return nil }
+        return IPRegion.literal(inner)
+    }
+
+    var ipLiteral: String? { Self.canonicalIP(text) }
+    var isIP: Bool { ipLiteral != nil }
+
+    var host: String {
+        if let ip = ipLiteral { return ip }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
     var portNumber: UInt16? {
         guard let number = UInt16(port), number > 0 else { return nil }
         return number
     }
-    var validHost: Bool {
-        let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+    var validDomain: Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let name = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
         let labels = name.split(separator: ".", omittingEmptySubsequences: false)
         return name.utf8.count <= 1024 && labels.count >= 2 && name.contains(where: \.isLetter)
             && labels.allSatisfy { part in
@@ -30,6 +87,7 @@ struct DomainInput: Equatable, Sendable {
                     && part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
             }
     }
+    var validHost: Bool { isIP || validDomain }
 }
 
 struct DomainAnswer: Decodable, Sendable {
@@ -93,10 +151,18 @@ struct DomainReport: Decodable, Sendable {
         return "系统与内核返回的地址不同，可能与缓存、地址族或 DNS 分流有关。"
     }
 
+    var isIPReport: Bool { DomainInput.canonicalIP(host) != nil }
+
     func matches(_ connection: LiveConnectionItem, input: DomainInput) -> Bool {
+        guard loaded, connection.network.lowercased() == input.network,
+              UInt16(connection.destinationPort) == input.portNumber else { return false }
+        if isIPReport {
+            if let dst = DomainInput.canonicalIP(connection.destinationIP), dst == host { return true }
+            if let h = DomainInput.canonicalIP(connection.host), h == host { return true }
+            return false
+        }
         let name = connection.host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        return loaded && name == host && connection.network.lowercased() == input.network
-            && UInt16(connection.destinationPort) == input.portNumber
+        return name == host
     }
 
     struct RouteGroup {
@@ -155,7 +221,7 @@ struct DomainDiagnosisView: View {
             if busy {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(live ? "正在查询内核并推演路由…" : "正在分析工作副本…")
+                    Text(live ? (input.isIP ? "正在按运行中的内核推演路由…" : "正在查询内核并推演路由…") : "正在分析工作副本…")
                     Button("取消") { reset() }.buttonStyle(.link)
                 }
             } else if let error {
@@ -178,8 +244,8 @@ struct DomainDiagnosisView: View {
             } else {
                 VStack(spacing: 9) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 30)).foregroundStyle(.secondary)
-                    Text("查看域名如何解析，连接从哪里出去").font(.headline)
-                    Text("输入完整域名，也可以在「活跃连接」中选择「诊断此域名」。")
+                    Text("查看域名或 IP 的解析与分流路径").font(.headline)
+                    Text("输入完整域名或 IPv4 / IPv6 地址，也可以在「活跃连接」中选择「诊断此域名 / IP」。")
                         .foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -222,7 +288,7 @@ struct DomainDiagnosisView: View {
                 }
             }
             HStack(spacing: 8) {
-                TextField("域名，例如 example.org", text: $input.text)
+                TextField("域名或 IP，例如 example.org 或 1.1.1.1", text: $input.text)
                     .textFieldStyle(.roundedBorder).focused($editingDomain).onSubmit { run() }
                 Picker("传输协议", selection: $input.network) {
                     Text("TCP").tag("tcp")
@@ -234,20 +300,25 @@ struct DomainDiagnosisView: View {
                     .buttonStyle(.borderedProminent).disabled(!canRun)
             }.controlSize(.large)
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Toggle("同时查询系统 DNS", isOn: $input.querySystem).toggleStyle(.checkbox)
+                Toggle("同时查询系统 DNS", isOn: $input.querySystem)
+                    .toggleStyle(.checkbox)
+                    .disabled(input.isIP)
                 Text(helper).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     private var valueLabel: String {
-        if live { return "内核查询时的快照" }
+        let isIP = report?.isIPReport ?? input.isIP
+        if live { return isIP ? "内核实时路由推演" : "内核查询时的快照" }
+        if isIP { return "离线路由推演" }
         return input.querySystem ? "工作副本与系统解析" : "离线推演"
     }
 
     private var helper: String {
-        if !input.text.isEmpty && !input.validHost { return "请只输入完整域名，不含协议、路径或 IP。" }
+        if !input.text.isEmpty && !input.validHost { return "请输入完整域名或 IPv4 / IPv6 地址，不含协议、路径或端口。" }
         if input.portNumber == nil { return "端口范围是 1–65535。" }
+        if input.isIP { return "直接按目标 IP 匹配分流规则，不发送 DNS 查询。" }
         if input.querySystem { return "会将域名交给 macOS 当前的解析器，可能使用系统缓存。" }
         return live ? "通过运行中的 Steer 查询 A 和 AAAA，不访问目标网站。" : "仅本地推演，不发送 DNS 请求。勾选后可用系统返回的 IP 推演。"
     }
@@ -312,24 +383,30 @@ struct DomainDiagnosisView: View {
                 }
             }
         }
-        panel("DNS 解析路径 · 推演", icon: "network") {
-            if value.dns[0] == value.dns[1] {
-                decision(value.dns[0], label: "A / AAAA", dns: true)
-            } else {
-                decision(value.dns[0], label: "A", dns: true)
-                Divider()
-                decision(value.dns[1], label: "AAAA", dns: true)
+        if value.dns.count >= 2 {
+            panel("DNS 解析路径 · 推演", icon: "network") {
+                if value.dns[0] == value.dns[1] {
+                    decision(value.dns[0], label: "A / AAAA", dns: true)
+                } else {
+                    decision(value.dns[0], label: "A", dns: true)
+                    Divider()
+                    decision(value.dns[1], label: "AAAA", dns: true)
+                }
             }
         }
         panel("业务连接 · 推演", icon: "arrow.triangle.branch") {
-            Text("TUN · \(input.network.uppercased()) / \(input.port)  ·  假设连接进入隧道且已识别域名").foregroundStyle(.secondary)
+            let isIPReport = value.isIPReport
+            Text(isIPReport
+                 ? "TUN · \(input.network.uppercased()) / \(input.port)  ·  直接按目标 IP 匹配规则（若连接被嗅探出域名，结果可能不同）"
+                 : "TUN · \(input.network.uppercased()) / \(input.port)  ·  假设连接进入隧道且已识别域名")
+                .foregroundStyle(.secondary)
             ForEach(value.groupedRoutes, id: \.ip) { route in
                 let label = route.addresses.map(regions.label).joined(separator: "、")
                 decision(route.decision, label: label.isEmpty ? "仅按域名" : label, dns: false)
             }
             if value.routes.first?.ip == "" {
                 Text("未使用目标 IP，地址规则可能改变最终出口。").foregroundStyle(.secondary).font(.callout)
-            } else if !value.loaded {
+            } else if !value.loaded && !isIPReport {
                 Text("推演使用 macOS 返回的地址，连接 Steer 后解析结果可能不同。").foregroundStyle(.secondary).font(.callout)
             }
         }
@@ -407,7 +484,7 @@ struct DomainDiagnosisView: View {
             if !monitor.available {
                 Text("暂时无法读取连接记录。").foregroundStyle(.secondary)
             } else if matches.isEmpty {
-                Text("没有匹配的活跃连接。打开该域名对应的应用或网页后，这里会自动更新。").foregroundStyle(.secondary)
+                Text("没有匹配的活跃连接。访问该目标后，这里会自动更新。").foregroundStyle(.secondary)
             } else {
                 ForEach(matches.prefix(8)) { c in
                     HStack {

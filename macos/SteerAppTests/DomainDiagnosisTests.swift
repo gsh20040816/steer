@@ -11,15 +11,42 @@ final class DomainDiagnosisTests: XCTestCase {
                            network: network, rule: "", rulePayload: "", chains: ["leaf","group"], download: 0, upload: 0, start: "")
     }
 
-    func testConnectionPrefillUsesOnlyValidDomains() throws {
+    func testConnectionPrefillUsesValidDomainsAndIPs() throws {
         XCTAssertEqual(connection().forwardChain, ["group", "leaf"])
-        XCTAssertNil(DomainInput(connection: connection(host: "10.0.0.1")))
+        let ipv4 = try XCTUnwrap(DomainInput(connection: connection(host: "10.0.0.1")))
+        XCTAssertTrue(ipv4.isIP)
+        XCTAssertEqual(ipv4.host, "10.0.0.1")
+
+        let pureIP = try XCTUnwrap(DomainInput(connection: connection(host: "")))
+        XCTAssertTrue(pureIP.isIP)
+        XCTAssertEqual(pureIP.host, "192.0.2.12")
+
+        let ipv6 = try XCTUnwrap(DomainInput(connection: connection(host: "[2001:0db8::0001]")))
+        XCTAssertTrue(ipv6.isIP)
+        XCTAssertEqual(ipv6.host, "2001:db8::1")
+
+        let mapped = try XCTUnwrap(DomainInput(connection: connection(host: "::ffff:192.0.2.9")))
+        XCTAssertTrue(mapped.isIP)
+        XCTAssertEqual(mapped.host, "192.0.2.9")
+        XCTAssertEqual(DomainInput.canonicalIP("::1.2.3.4"), "::102:304")
+        XCTAssertNil(DomainInput.canonicalIP("::ffff:1.2.3.04"))
+
+        // NodeRegionCache.domain must never accept bracketed, padded, or mapped IP literals.
+        XCTAssertNil(NodeRegionCache.domain("[2001:db8::1]"))
+        XCTAssertNil(NodeRegionCache.domain(" 1.2.3.4 "))
+        XCTAssertNil(NodeRegionCache.domain("[::ffff:1.2.3.4]"))
+        XCTAssertEqual(NodeRegionCache.domain("Api.Campus.test."), "api.campus.test")
+
         XCTAssertNil(DomainInput(connection: connection(host: "https://example.test/a?secret")))
         XCTAssertNil(DomainInput(connection: connection(host: "example..test")))
+        XCTAssertNil(DomainInput(connection: connection(host: "[192.0.2.1]")))
+        XCTAssertNil(DomainInput(connection: connection(host: "fe80::1%en0")))
+        XCTAssertNil(DomainInput(connection: connection(host: "192.0.2.1:443")))
         XCTAssertNil(DomainInput(connection: connection(network: "icmp")))
         XCTAssertNil(DomainInput(connection: connection(port: "0")))
         XCTAssertNil(DomainInput(connection: connection(port: "65536")))
         let input = try XCTUnwrap(DomainInput(connection: connection(network: "UDP", port: "853")))
+        XCTAssertFalse(input.isIP)
         XCTAssertEqual(input.network, "udp")
         XCTAssertEqual(input.portNumber, 853)
         XCTAssertFalse(input.querySystem)
@@ -40,6 +67,14 @@ final class DomainDiagnosisTests: XCTestCase {
         var incomplete = report
         incomplete.answers?.removeLast()
         XCTAssertNil(incomplete.comparison)
+
+        // IP diagnosis matches active connections by canonical destination IP + protocol + port.
+        let ipReport = DomainReport(host: "192.0.2.12", loaded: true, dns: [], answers: nil, routes: [])
+        var ipInput = DomainInput()
+        ipInput.text = "192.0.2.12"
+        XCTAssertTrue(ipReport.matches(connection(host: "api.campus.test"), input: ipInput))
+        XCTAssertTrue(ipReport.matches(connection(host: ""), input: ipInput))
+        XCTAssertFalse(ipReport.matches(connection(port: "80"), input: ipInput))
     }
 
     func testOfflineDryRunThroughLinkedCore() async throws {
@@ -57,6 +92,27 @@ final class DomainDiagnosisTests: XCTestCase {
         XCTAssertFalse(report.dns[0].resolver.isEmpty)
         XCTAssertEqual(report.routes.first?.ip, "")
         XCTAssertFalse(report.routes.first?.decision.steps?.isEmpty ?? true)
+
+        // Offline dry-run for IPv4 & IPv6 skips DNS and evaluates routes directly by destination IP.
+        var ipInput = DomainInput()
+        ipInput.text = "192.0.2.42"
+        ipInput.querySystem = true
+        let ipReport = try await client.diagnose(ipInput, document: saved.document)
+        XCTAssertEqual(ipReport.host, "192.0.2.42")
+        XCTAssertFalse(ipReport.loaded)
+        XCTAssertTrue(ipReport.dns.isEmpty)
+        XCTAssertNil(ipReport.answers)
+        XCTAssertEqual(ipReport.routes.count, 1)
+        XCTAssertEqual(ipReport.routes.first?.ip, "192.0.2.42")
+        XCTAssertFalse(ipReport.routes.first?.decision.steps?.isEmpty ?? true)
+
+        var v6Input = DomainInput()
+        v6Input.text = "[2001:0db8::0042]"
+        let v6Report = try await client.diagnose(v6Input, document: saved.document)
+        XCTAssertEqual(v6Report.host, "2001:db8::42")
+        XCTAssertTrue(v6Report.dns.isEmpty)
+        XCTAssertEqual(v6Report.routes.first?.ip, "2001:db8::42")
+
         let after = try await client.loadConfiguration()
         XCTAssertEqual(after.revision, saved.revision)
     }
