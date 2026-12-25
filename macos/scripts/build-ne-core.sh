@@ -72,7 +72,7 @@ fi
 		./cmd/steer-ne
 
 	mv "$out_dir/libsteerne_go.h" "$out_dir/libsteerne.h"
-	/usr/bin/libtool -static -no_warning_for_no_symbols \
+	ZERO_AR_DATE=1 /usr/bin/libtool -static -no_warning_for_no_symbols \
 		-o "$out_dir/libsteerne.a" \
 		"$out_dir/libsteerne_go.a" \
 		"$cronet_archive"

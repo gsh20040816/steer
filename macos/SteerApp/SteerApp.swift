@@ -38,6 +38,38 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
     private var earlyURLs: [URL] = []
     private let terminationController = AppTerminationController()
     private var subscriptionTask: Task<Void, Never>?
+    private var hotSwapSignalSource: DispatchSourceSignal?
+    private var hotSwapRequested = false
+
+    static func localDevHotSwapEnabled(in bundle: Bundle = .main) -> Bool {
+        if let flag = bundle.object(forInfoDictionaryKey: "SteerLocalDevHotSwap") as? Bool {
+            return flag
+        }
+        if let text = bundle.object(forInfoDictionaryKey: "SteerLocalDevHotSwap") as? String {
+            return text.caseInsensitiveCompare("YES") == .orderedSame || text == "1"
+        }
+        return false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard Self.localDevHotSwapEnabled() else { return }
+        signal(SIGUSR1, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        source.setEventHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      !self.terminationController.isDisconnecting,
+                      self.model?.pendingDraftAction == nil else { return }
+                self.hotSwapRequested = true
+                NSApplication.shared.terminate(nil)
+                // Always clear immediately after synchronous terminate(nil) returns so
+                // a modal session blocking applicationShouldTerminate never leaks the flag.
+                self.hotSwapRequested = false
+            }
+        }
+        source.resume()
+        hotSwapSignalSource = source
+    }
 
     func attach(model: AppModel) {
         self.model = model
@@ -73,13 +105,18 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model else { return disconnectVPNBeforeTermination(sender) }
+        // Consume hot-swap intent immediately at entry so any cancellation path
+        // (busy, pending guard, or user clicking Cancel) never leaks into a later Cmd+Q.
+        let skipDisconnect = hotSwapRequested
+        hotSwapRequested = false
+
+        guard let model else { return finishTermination(sender, skipDisconnect: skipDisconnect) }
         guard !model.isBusy else {
             model.message = "当前操作尚未完成，已取消退出"
             return .terminateCancel
         }
         guard model.pendingDraftAction == nil else { return .terminateCancel }
-        guard model.isDirty else { return disconnectVPNBeforeTermination(sender) }
+        guard model.isDirty else { return finishTermination(sender, skipDisconnect: skipDisconnect) }
         guard model.beginTerminationGuard(reply: { [weak self] allow in
             guard allow else {
                 sender.reply(toApplicationShouldTerminate: false)
@@ -89,7 +126,11 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
                 sender.reply(toApplicationShouldTerminate: false)
                 return
             }
-            _ = self.disconnectVPNBeforeTermination(sender)
+            if skipDisconnect {
+                sender.reply(toApplicationShouldTerminate: true)
+            } else {
+                _ = self.disconnectVPNBeforeTermination(sender)
+            }
         }) else {
             return .terminateCancel
         }
@@ -113,6 +154,13 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { model.resolveDraftGuard(.cancel) }
         }
         return .terminateLater
+    }
+
+    private func finishTermination(_ sender: NSApplication, skipDisconnect: Bool) -> NSApplication.TerminateReply {
+        if skipDisconnect {
+            return .terminateNow
+        }
+        return disconnectVPNBeforeTermination(sender)
     }
 
     private func disconnectVPNBeforeTermination(_ sender: NSApplication) -> NSApplication.TerminateReply {

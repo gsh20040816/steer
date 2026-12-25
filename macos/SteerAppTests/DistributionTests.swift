@@ -36,10 +36,15 @@ final class DistributionTests: XCTestCase {
         XCTAssertTrue(TunnelActivation.allowsReplacement(current: "9", incoming: "12"))
         XCTAssertFalse(TunnelActivation.allowsReplacement(current: "120", incoming: "12"))
         XCTAssertTrue(TunnelActivation.allowsReplacement(current: "12", incoming: "12"))
+        // Local dev N.k build versions order cleanly between integer release numbers.
+        XCTAssertTrue(TunnelActivation.allowsReplacement(current: "24", incoming: "24.1"))
+        XCTAssertTrue(TunnelActivation.allowsReplacement(current: "24.9", incoming: "24.10"))
+        XCTAssertTrue(TunnelActivation.allowsReplacement(current: "24.10", incoming: "25"))
+        XCTAssertFalse(TunnelActivation.allowsReplacement(current: "25", incoming: "24.9"))
         XCTAssertEqual(SteerConstants.systemExtensionPath, "Contents/Library/SystemExtensions/\(SteerConstants.tunnelBundleIdentifier).systemextension")
 
-        // Verify SteerConstants.resolvedMachService reads NEMachServiceName directly from
-        // either the extension bundle itself or an embedded system extension inside the host app.
+        // Verify SteerConstants.resolvedMachService and TunnelActivation.embeddedExtensionVersion
+        // read directly from the embedded system extension's Info.plist.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let appURL = root.appendingPathComponent("Steer.app", isDirectory: true)
@@ -49,8 +54,9 @@ final class DistributionTests: XCTestCase {
         let appPlist: [String: Any] = ["CFBundleIdentifier": SteerConstants.appBundleIdentifier, "CFBundleVersion": "42"]
         let extPlist: [String: Any] = [
             "CFBundleIdentifier": SteerConstants.tunnelBundleIdentifier,
-            "CFBundleVersion": "42",
-            "NetworkExtension": ["NEMachServiceName": "group.fixture.steer.tunnel.42"],
+            "CFBundleShortVersionString": "0.16.0",
+            "CFBundleVersion": "42.1",
+            "NetworkExtension": ["NEMachServiceName": "group.fixture.steer.tunnel.42.1"],
         ]
         try PropertyListSerialization.data(fromPropertyList: appPlist, format: .xml, options: 0)
             .write(to: appURL.appendingPathComponent("Contents/Info.plist"))
@@ -59,8 +65,70 @@ final class DistributionTests: XCTestCase {
 
         let extBundle = try XCTUnwrap(Bundle(url: extURL))
         let appBundle = try XCTUnwrap(Bundle(url: appURL))
-        XCTAssertEqual(SteerConstants.resolvedMachService(in: extBundle), "group.fixture.steer.tunnel.42")
-        XCTAssertEqual(SteerConstants.resolvedMachService(in: appBundle), "group.fixture.steer.tunnel.42")
+        XCTAssertEqual(SteerConstants.resolvedMachService(in: extBundle), "group.fixture.steer.tunnel.42.1")
+        XCTAssertEqual(SteerConstants.resolvedMachService(in: appBundle), "group.fixture.steer.tunnel.42.1")
+        XCTAssertEqual(
+            TunnelActivation.embeddedExtensionVersion(in: appBundle),
+            TunnelActivation.ExtensionVersion(short: "0.16.0", build: "42.1")
+        )
+    }
+
+    @MainActor
+    func testShouldSkipActivationAndLocalDevHotSwapGate() throws {
+        let embedded = TunnelActivation.ExtensionVersion(short: "0.16.0", build: "24.1")
+        // Exact active match -> skip redundant same-version activation.
+        XCTAssertTrue(TunnelActivation.shouldSkipActivation(
+            installed: [.init(version: embedded, enabled: true, uninstalling: false, awaitingApproval: false)],
+            embedded: embedded
+        ))
+        // Older version uninstalling alongside active matching version -> skip.
+        XCTAssertTrue(TunnelActivation.shouldSkipActivation(
+            installed: [
+                .init(version: .init(short: "0.16.0", build: "24"), enabled: false, uninstalling: true, awaitingApproval: false),
+                .init(version: embedded, enabled: true, uninstalling: false, awaitingApproval: false),
+            ],
+            embedded: embedded
+        ))
+        // Must NOT skip if uninstalling, awaiting approval, disabled, short/build differs, empty, or nil embedded.
+        XCTAssertFalse(TunnelActivation.shouldSkipActivation(
+            installed: [.init(version: embedded, enabled: true, uninstalling: true, awaitingApproval: false)],
+            embedded: embedded
+        ))
+        XCTAssertFalse(TunnelActivation.shouldSkipActivation(
+            installed: [.init(version: embedded, enabled: true, uninstalling: false, awaitingApproval: true)],
+            embedded: embedded
+        ))
+        XCTAssertFalse(TunnelActivation.shouldSkipActivation(
+            installed: [.init(version: embedded, enabled: false, uninstalling: false, awaitingApproval: false)],
+            embedded: embedded
+        ))
+        XCTAssertFalse(TunnelActivation.shouldSkipActivation(
+            installed: [.init(version: .init(short: "0.16.1", build: "24.1"), enabled: true, uninstalling: false, awaitingApproval: false)],
+            embedded: embedded
+        ))
+        XCTAssertFalse(TunnelActivation.shouldSkipActivation(
+            installed: [.init(version: .init(short: "0.16.0", build: "24.2"), enabled: true, uninstalling: false, awaitingApproval: false)],
+            embedded: embedded
+        ))
+        XCTAssertFalse(TunnelActivation.shouldSkipActivation(installed: [], embedded: embedded))
+        XCTAssertFalse(TunnelActivation.shouldSkipActivation(
+            installed: [.init(version: embedded, enabled: true, uninstalling: false, awaitingApproval: false)],
+            embedded: nil
+        ))
+
+        // Local dev SIGUSR1 hot-swap flag must default to false and only activate when explicitly set.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let releaseApp = root.appendingPathComponent("Release.app", isDirectory: true)
+        let devApp = root.appendingPathComponent("Dev.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: releaseApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: devApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "org.example.steer"], format: .xml, options: 0)
+            .write(to: releaseApp.appendingPathComponent("Contents/Info.plist"))
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "org.example.steer", "SteerLocalDevHotSwap": true], format: .xml, options: 0)
+            .write(to: devApp.appendingPathComponent("Contents/Info.plist"))
+        XCTAssertFalse(SteerAppDelegate.localDevHotSwapEnabled(in: try XCTUnwrap(Bundle(url: releaseApp))))
+        XCTAssertTrue(SteerAppDelegate.localDevHotSwapEnabled(in: try XCTUnwrap(Bundle(url: devApp))))
     }
 
     func testSnapshotRestrictsProviderAndSubscriptionWrites() {

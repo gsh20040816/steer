@@ -23,7 +23,54 @@ final class TunnelActivation: NSObject, @preconcurrency OSSystemExtensionRequest
         }
     }
 
+    struct ExtensionVersion: Equatable, Sendable {
+        let short: String
+        let build: String
+    }
+
+    struct InstalledExtension: Equatable, Sendable {
+        let version: ExtensionVersion
+        let enabled: Bool
+        let uninstalling: Bool
+        let awaitingApproval: Bool
+    }
+
+    static nonisolated func embeddedExtensionVersion(in bundle: Bundle = .main) -> ExtensionVersion? {
+        let extURL = bundle.bundleURL.appendingPathComponent(SteerConstants.systemExtensionPath)
+        guard let extBundle = Bundle(url: extURL),
+              let short = extBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = extBundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              !short.isEmpty, !build.isEmpty else { return nil }
+        return ExtensionVersion(short: short, build: build)
+    }
+
+    static nonisolated func shouldSkipActivation(
+        installed: [InstalledExtension],
+        embedded: ExtensionVersion?
+    ) -> Bool {
+        guard let embedded else { return false }
+        return installed.contains {
+            $0.enabled && !$0.uninstalling && !$0.awaitingApproval && $0.version == embedded
+        }
+    }
+
+    private static func snapshot(_ properties: [OSSystemExtensionProperties]) -> [InstalledExtension] {
+        properties.map {
+            InstalledExtension(
+                version: ExtensionVersion(short: $0.bundleShortVersion, build: $0.bundleVersion),
+                enabled: $0.isEnabled,
+                uninstalling: $0.isUninstalling,
+                awaitingApproval: $0.isAwaitingUserApproval
+            )
+        }
+    }
+
     static func activate() async throws {
+        if let embedded = embeddedExtensionVersion(),
+           let properties = try? await submit(.propertiesRequest(forExtensionWithIdentifier: id, queue: .main)),
+           shouldSkipActivation(installed: snapshot(properties), embedded: embedded) {
+            return
+        }
         _ = try await submit(.activationRequest(forExtensionWithIdentifier: id, queue: .main))
     }
 
@@ -41,8 +88,16 @@ final class TunnelActivation: NSObject, @preconcurrency OSSystemExtensionRequest
         }
         do {
             let properties = try await submit(.propertiesRequest(forExtensionWithIdentifier: id, queue: .main))
-            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-            if properties.contains(where: { $0.isEnabled && !$0.isUninstalling && $0.bundleVersion == build }) {
+            let embedded = embeddedExtensionVersion()
+            let fallbackBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+            let ready = properties.contains { prop in
+                guard prop.isEnabled && !prop.isUninstalling && !prop.isAwaitingUserApproval else { return false }
+                if let embedded {
+                    return prop.bundleShortVersion == embedded.short && prop.bundleVersion == embedded.build
+                }
+                return prop.bundleVersion == fallbackBuild
+            }
+            if ready {
                 return fact(.ready, "已启用")
             }
             if properties.contains(where: { $0.isAwaitingUserApproval }) {

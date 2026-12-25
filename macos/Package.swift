@@ -47,7 +47,7 @@ let package = Package(
             name: "SteerApp",
             dependencies: ["SteerShared"],
             path: "SteerApp",
-            exclude: ["Info.plist", "SteerApp.entitlements"]
+            exclude: ["Info.plist", "SteerApp.entitlements", "Assets.xcassets"]
         ),
         .testTarget(
             name: "SteerAppTests",

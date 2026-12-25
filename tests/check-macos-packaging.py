@@ -139,4 +139,21 @@ if not re.search(r"<key>NEMachServiceName</key>\s*<string>\$\(STEER_APP_GROUP\)\
 if len("group.org.example.steer") + len(".tunnel.") + 10 >= 128:
     fail("NEMachServiceName length budget exceeded")
 
+if "SteerLocalDevHotSwap" in APP_PLIST:
+    fail("SteerApp/Info.plist must never enable SteerLocalDevHotSwap in release builds")
+
+LOCAL_DEV_SCRIPT = ROOT / "macos/scripts/install-local-dev.sh"
+if not LOCAL_DEV_SCRIPT.is_file():
+    fail("missing macos/scripts/install-local-dev.sh")
+subprocess.run(["/bin/bash", "-n", str(LOCAL_DEV_SCRIPT)], check=True)
+
+# Ensure Go packages linked into libsteerne.a do not install OS signal handlers that conflict with AppKit/SIGUSR1.
+signal_re = re.compile(r"\bsignal\.(Notify|NotifyContext|Ignore|Reset)\b")
+for rel_dir in ("go/cmd/steer-ne", "go/internal"):
+    for go_file in (ROOT / rel_dir).rglob("*.go"):
+        if go_file.name.endswith("_test.go"):
+            continue
+        if signal_re.search(go_file.read_text(encoding="utf-8")):
+            fail(f"{go_file.relative_to(ROOT)} must not register OS signal handlers inside libsteerne.a")
+
 print("macOS installer quarantine checks passed")
