@@ -80,6 +80,7 @@ final class SelectorAutoTests: XCTestCase {
               "route_id": "home",
               "group_tag": "steer-route-home",
               "auto_tag": "steer-route-home-smart",
+              "active": true,
               "mode": "rules",
               "target": "direct",
               "target_tag": "steer-route-direct",
@@ -87,6 +88,25 @@ final class SelectorAutoTests: XCTestCase {
               "detail": "DNS router.home.arpa → 192.168.1.100 (2ms)",
               "last_trigger": "network-change",
               "latency_ms": 2
+            },
+            "home#standby": {
+              "route_id": "home",
+              "policy_id": "standby",
+              "group_tag": "steer-route-home",
+              "auto_tag": "steer-route-home-smart-standby",
+              "active": false,
+              "mode": "rules",
+              "target": "wg_home",
+              "target_tag": "steer-route-wg_home"
+            },
+            "home#omitted": {
+              "route_id": "home",
+              "policy_id": "omitted",
+              "group_tag": "steer-route-home",
+              "auto_tag": "steer-route-home-smart-omitted",
+              "mode": "rules",
+              "target": "wg_home",
+              "target_tag": "steer-route-wg_home"
             }
           }
         }
@@ -94,9 +114,12 @@ final class SelectorAutoTests: XCTestCase {
         let snap = try JSONDecoder().decode(TelemetrySnapshot.self, from: Data(json.utf8))
         XCTAssertTrue(snap.available)
         let status = try XCTUnwrap(snap.smartSwitches["home"])
+        XCTAssertTrue(status.active)
         XCTAssertEqual(status.target, "direct")
         XCTAssertEqual(status.matchedRule, "家庭路由器 DNS")
         XCTAssertEqual(status.lastTrigger, "network-change")
+        XCTAssertEqual(snap.smartSwitches["home#standby"]?.active, false)
+        XCTAssertEqual(snap.smartSwitches["home#omitted"]?.active, false)
     }
 
     @MainActor
@@ -410,5 +433,72 @@ final class SelectorAutoTests: XCTestCase {
         let campusScript = SelectorAutoDraft.defaultCampusDNSScript(primary: "direct", fallback: "wg_campus")
         XCTAssertTrue(campusScript.contains("ctx.dns("))
         XCTAssertFalse(campusScript.contains("192.168.1.1"))
+    }
+
+    @MainActor
+    func testDuplicatePolicyIDsDoNotCrashAndNilSelectionDoesNotHighlightFixed() throws {
+        let model = AppModel()
+        model.rawJSON = """
+        {
+          "main": {
+            "id": "main",
+            "schema_version": 10,
+            "enabled": true,
+            "log_level": "warn",
+            "probe_direct": "https://direct.example/",
+            "probe_proxy": "https://proxy.example/",
+            "speedtest_proxy": "https://speed.example/",
+            "selector_autos": [
+              {
+                "id": "dup",
+                "name": "策略 A",
+                "route": "proxy",
+                "mode": "script",
+                "fallback": "n1",
+                "script": "def select(ctx):\\n    return \\"n1\\"\\n"
+              },
+              {
+                "id": "dup",
+                "name": "策略 B",
+                "route": "proxy",
+                "mode": "script",
+                "fallback": "n2",
+                "script": "def select(ctx):\\n    return \\"n2\\"\\n"
+              }
+            ]
+          },
+          "bootstrap": { "id": "bootstrap", "protocol": "udp", "server": "1.1.1.1", "server_port": 53, "strategy": "prefer_ipv4" },
+          "nodes": [
+            { "id": "n1", "enabled": true, "name": "Node1", "type": "socks", "server": "198.51.100.1", "server_port": 1080 },
+            { "id": "n2", "enabled": true, "name": "Node2", "type": "socks", "server": "198.51.100.2", "server_port": 1080 }
+          ],
+          "subscriptions": [],
+          "routes": [
+            { "id": "direct", "enabled": true, "kind": "direct" },
+            { "id": "block", "enabled": true, "kind": "block" },
+            { "id": "proxy", "enabled": true, "name": "Proxy", "kind": "single", "nodes": ["n1", "n2"] }
+          ],
+          "dns_profiles": [
+            { "id": "public", "enabled": true, "protocol": "udp", "server": "1.1.1.1", "server_port": 53 }
+          ],
+          "local_proxies": [],
+          "rules": [
+            { "id": "default", "enabled": true, "default": true, "dns_profile": "public", "route": "proxy" }
+          ]
+        }
+        """
+
+        // Must never fatalError on duplicate policy IDs in an unsaved raw JSON draft.
+        let graph = RoutingGraph(model: model)
+        let proxy = try XCTUnwrap(graph.groups.first { $0.id == "steer-route-proxy" })
+        let smartStrategies = proxy.strategies.filter {
+            if case .smart = $0.kind { return true }
+            return false
+        }
+        XCTAssertEqual(smartStrategies.count, 1)
+        XCTAssertEqual(smartStrategies.first?.id, "steer-route-proxy-smart-dup")
+
+        // When live selection is unknown (e.g. connected + unapplied draft edit), activeStrategyID must be nil, not "fixed".
+        XCTAssertNil(proxy.activeStrategyID(selected: nil))
     }
 }

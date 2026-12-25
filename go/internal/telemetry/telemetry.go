@@ -69,7 +69,7 @@ type SmartSwitchStatus struct {
 	UDP             bool   `json:"udp,omitempty"`
 	GroupTag        string `json:"group_tag,omitempty"`
 	AutoTag         string `json:"auto_tag"`
-	Active          bool   `json:"active,omitempty"`
+	Active          bool   `json:"active"`
 	Mode            string `json:"mode"`
 	Target          string `json:"target"`
 	TargetTag       string `json:"target_tag"`

@@ -45,7 +45,7 @@ struct SmartSwitchRuntimeStatus: Decodable, Hashable, Sendable {
         udp = try c.decodeIfPresent(Bool.self, forKey: .udp) ?? false
         groupTag = try c.decodeIfPresent(String.self, forKey: .groupTag) ?? ""
         autoTag = try c.decodeIfPresent(String.self, forKey: .autoTag) ?? ""
-        active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? true
+        active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? false
         mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
         target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
         targetTag = try c.decodeIfPresent(String.self, forKey: .targetTag) ?? ""
@@ -770,11 +770,18 @@ struct SelectorAutoManagerSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if let status, status.active, (!status.error.isEmpty || !status.detail.isEmpty) {
-                    Text(status.error.isEmpty ? status.detail : "探测异常：\(status.error)")
-                        .font(.caption)
-                        .foregroundStyle(status.error.isEmpty ? Color.secondary : Color.orange)
-                        .lineLimit(1)
+                if let status {
+                    if !status.active {
+                        Text("待命 · 切换到此策略时自动探测")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    } else if !status.error.isEmpty || !status.detail.isEmpty {
+                        Text(status.error.isEmpty ? status.detail : "探测异常：\(status.error)")
+                            .font(.caption)
+                            .foregroundStyle(status.error.isEmpty ? Color.secondary : Color.orange)
+                            .lineLimit(1)
+                    }
                 }
             }
             Spacer(minLength: 0)

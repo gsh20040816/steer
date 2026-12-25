@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -427,5 +428,162 @@ func TestControllerNetworkChangeRetryDriftAndApplyError(t *testing.T) {
 	snap := ctrl.Snapshot()["home"]
 	if snap.Target != "direct" || snap.Error == "" {
 		t.Fatalf("expected apply error to keep actual target direct, got %+v", snap)
+	}
+}
+
+func TestStatusJSONAlwaysSerializesActiveFalse(t *testing.T) {
+	raw, err := json.Marshal(Status{
+		RouteID: "campus",
+		AutoTag: "steer-route-campus-smart-alt",
+		Active:  false,
+		Mode:    "rules",
+	})
+	if err != nil {
+		t.Fatalf("marshal status failed: %v", err)
+	}
+	if !strings.Contains(string(raw), `"active":false`) {
+		t.Fatalf("expected JSON to explicitly contain \"active\":false, got %s", string(raw))
+	}
+}
+
+func TestControllerInactivePolicyZeroProbesOnManualAndNetworkBackoff(t *testing.T) {
+	var p1Probes, p2Probes atomic.Int32
+	var outerMu sync.Mutex
+	outerSel := "steer-route-home-smart-p1"
+	getOuter := func(groupTag string) string {
+		outerMu.Lock()
+		defer outerMu.Unlock()
+		return outerSel
+	}
+	setOuter := func(tag string) {
+		outerMu.Lock()
+		outerSel = tag
+		outerMu.Unlock()
+	}
+
+	var failP1 atomic.Bool
+	var deselectOnFirstRetry atomic.Bool
+	dialer := mockDialer{
+		allowLoopback: true,
+		dialOverride: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if strings.HasPrefix(address, "127.0.0.1:41001") {
+				n := p1Probes.Add(1)
+				if deselectOnFirstRetry.CompareAndSwap(true, false) {
+					// Simulate user switching away while p1 enters retry backoff.
+					setOuter("steer-route-direct")
+				}
+				if failP1.Load() || n > 1 {
+					return nil, errors.New("probe refused")
+				}
+				c1, c2 := net.Pipe()
+				_ = c2.Close()
+				return c1, nil
+			}
+			if strings.HasPrefix(address, "127.0.0.1:41002") {
+				p2Probes.Add(1)
+				return nil, errors.New("p2 should never probe while standby")
+			}
+			return nil, errors.New("unexpected address: " + address)
+		},
+	}
+
+	specs := []GroupSpec{
+		{
+			GroupTag: "steer-route-home",
+			AutoTag:  "steer-route-home-smart-p1",
+			Members:  []string{"direct", "wg_home"},
+			Config: model.SelectorAuto{
+				ID:              "p1",
+				Route:           "home",
+				Mode:            "rules",
+				DefaultAuto:     true,
+				Fallback:        "wg_home",
+				IntervalSeconds: 3600,
+				FailThreshold:   3,
+				Rules: []model.SelectorAutoRule{{
+					Name:   "P1",
+					Target: "direct",
+					Probes: []model.SelectorAutoProbe{{Kind: "tcp", Server: "127.0.0.1", Port: 41001, TimeoutMS: 100}},
+				}},
+			},
+		},
+		{
+			GroupTag: "steer-route-home",
+			AutoTag:  "steer-route-home-smart-p2",
+			Members:  []string{"direct", "wg_home"},
+			Config: model.SelectorAuto{
+				ID:              "p2",
+				Route:           "home",
+				Mode:            "rules",
+				Fallback:        "wg_home",
+				IntervalSeconds: 3600,
+				FailThreshold:   2,
+				Rules: []model.SelectorAutoRule{{
+					Name:   "P2",
+					Target: "direct",
+					Probes: []model.SelectorAutoProbe{{Kind: "tcp", Server: "127.0.0.1", Port: 41002, TimeoutMS: 100}},
+				}},
+			},
+		},
+	}
+
+	ctrl := StartControllerWithOptions(
+		context.Background(),
+		specs,
+		dialer,
+		func(groupTag, autoTag, targetID, targetTag, detail string, isStartup bool) error { return nil },
+		ControllerOptions{
+			OuterSelected:      getOuter,
+			NetworkSettleDelay: 80 * time.Millisecond,
+			NetworkRetryDelay:  80 * time.Millisecond,
+		},
+	)
+	defer ctrl.Stop()
+
+	// Wait for startup probe of active p1.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && p1Probes.Load() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p1Probes.Load() != 1 {
+		t.Fatalf("expected 1 startup probe for active p1, got %d", p1Probes.Load())
+	}
+	if p2Probes.Load() != 0 {
+		t.Fatalf("expected 0 startup probes for standby p2, got %d", p2Probes.Load())
+	}
+
+	// Global manual trigger must NOT wake standby p2.
+	ctrl.Trigger("manual", true)
+	time.Sleep(80 * time.Millisecond)
+	if p2Probes.Load() != 0 {
+		t.Fatalf("global manual trigger leaked probes to standby p2: %d", p2Probes.Load())
+	}
+	if snap := ctrl.Snapshot()["home#p2"]; snap.Active {
+		t.Fatalf("expected standby p2 Active=false, got %+v", snap)
+	}
+
+	// Deselecting p1 during network-change retry backoff must prevent subsequent retry probes.
+	failP1.Store(true)
+	deselectOnFirstRetry.Store(true)
+	beforeRetryTest := p1Probes.Load()
+	ctrl.Trigger("network-change", true)
+	time.Sleep(300 * time.Millisecond)
+	if got := p1Probes.Load() - beforeRetryTest; got != 1 {
+		t.Fatalf("expected exactly 1 probe before deselect aborting retries, got %d", got)
+	}
+	if snap := ctrl.Snapshot()["home#p1"]; snap.Active {
+		t.Fatalf("expected p1 Active=false after deselection during retry backoff, got %+v", snap)
+	}
+
+	// Re-select p1, trigger network-change, then deselect DURING settleDelay -> 0 probes fired!
+	setOuter("steer-route-home-smart-p1")
+	beforeSettleTest := p1Probes.Load()
+	ctrl.Trigger("network-change", true)
+	time.Sleep(15 * time.Millisecond)
+	setOuter("steer-route-direct")
+	ctrl.NotifyGroupSelection("steer-route-home", "steer-route-direct")
+	time.Sleep(180 * time.Millisecond)
+	if got := p1Probes.Load() - beforeSettleTest; got != 0 {
+		t.Fatalf("expected 0 probes when deselected during settleDelay, got %d", got)
 	}
 }

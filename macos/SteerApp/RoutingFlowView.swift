@@ -157,8 +157,8 @@ struct RoutingGraph {
             return choices.filter(\.enabled).compactMap(\.nodeID).filter { seen.insert($0).inserted }
         }
 
-        func activeStrategyID(selected: String?) -> String {
-            guard let selected else { return "fixed" }
+        func activeStrategyID(selected: String?) -> String? {
+            guard let selected else { return nil }
             if let matched = strategies.first(where: { $0.targetTag == selected }) {
                 return matched.id
             }
@@ -425,9 +425,9 @@ struct RoutingGraph {
 
         let prioritized = steps.count <= 6 ? specs :
             specs.filter { controls[$0.tag] != nil } + specs.filter { controls[$0.tag] == nil }
-        let ruleKeys = Dictionary(uniqueKeysWithValues: steps.map { step in
+        let ruleKeys = Dictionary(steps.map { step in
             (step.id, step.members.map { $0.id + ":\($0.index)" })
-        })
+        }, uniquingKeysWith: { first, _ in first })
         groups = prioritized.map { tag, routeID, udp in
             let route = routes[routeID]
             let object = objects[routeID] ?? [:]
@@ -437,8 +437,11 @@ struct RoutingGraph {
             if let outlet = controls[tag] {
                 let mixed = route?.kind == "selector"
                 let members = (object["members"]?.arrayValue ?? []).compactMap(\.stringValue)
-                let smartList = model.selectorAutos(for: routeID, udp: udp)
-                let smartByTag = Dictionary(uniqueKeysWithValues: smartList.map { ($0.compiledTag, $0) })
+                var seenSmartTags = Set<String>()
+                let smartList = model.selectorAutos(for: routeID, udp: udp).filter {
+                    seenSmartTags.insert($0.compiledTag).inserted
+                }
+                let smartByTag = Dictionary(smartList.map { ($0.compiledTag, $0) }, uniquingKeysWith: { first, _ in first })
                 let choices = outlet.selector.members.enumerated().map { index, member -> Choice in
                     let isURLTest = member.tag == tag + "-auto"
                     let smartPolicy = smartByTag[member.tag]
@@ -779,11 +782,11 @@ struct RoutingFlowView: View {
         let selected = graph.steps.firstIndex { .rule($0.id) == active }
         let shared = graph.groups.first { .group($0.id) == active }
         let highlight = Set(selected.map { graph.steps[$0].groups } ?? shared.map { [$0.id] } ?? [])
-        let current = Dictionary(uniqueKeysWithValues: graph.groups.compactMap { g in selection(g).map { (g.id, $0) } })
+        let current = Dictionary(graph.groups.compactMap { g in selection(g).map { (g.id, $0) } }, uniquingKeysWith: { first, _ in first })
         let live = model.isRunning && !draftPending && monitor.available
-        let resolved = Dictionary(uniqueKeysWithValues: graph.groups.compactMap { g in
+        let resolved = Dictionary(graph.groups.compactMap { g in
             g.resolvedConcreteID(selected: current[g.id], model: model, monitor: monitor, live: live).map { (g.id, $0) }
-        })
+        }, uniquingKeysWith: { first, _ in first })
         let hasStrategies = graph.groups.contains { !$0.strategies.isEmpty }
         return GeometryReader { geo in
             let gutter = min(34, max(20, floor(geo.size.width * 0.028)))
@@ -906,17 +909,19 @@ struct RoutingFlowView: View {
                         let resolvedID = resolved[group.id]
                         for pass in [false, true] {
                             for strategy in group.strategies {
-                                let isCurrent = strategy.id == activeStrat
+                                let isCurrent = activeStrat != nil && strategy.id == activeStrat
                                 if isCurrent == pass {
                                     link(.group(group.id), .strategy(group.id, strategy.id), activePath: isCurrent, lit: lit && isCurrent)
                                 }
                             }
                         }
-                        for pass in [false, true] {
-                            for choice in concrete {
-                                let isHit = choice.id == resolvedID
-                                if isHit == pass {
-                                    link(.strategy(group.id, activeStrat), .choice(group.id, choice.id), activePath: isHit, lit: lit && isHit)
+                        if let activeStrat {
+                            for pass in [false, true] {
+                                for choice in concrete {
+                                    let isHit = choice.id == resolvedID
+                                    if isHit == pass {
+                                        link(.strategy(group.id, activeStrat), .choice(group.id, choice.id), activePath: isHit, lit: lit && isHit)
+                                    }
                                 }
                             }
                         }
@@ -1069,7 +1074,7 @@ struct RoutingFlowView: View {
         let concrete = group.concreteChoices
         let items = group.visibleConcreteChoices(expanded: expanded, resolvedID: resolvedID)
         let activeStratID = group.activeStrategyID(selected: selected)
-        let activeStrategy = group.strategies.first { $0.id == activeStratID }
+        let activeStrategy = activeStratID.flatMap { sid in group.strategies.first { $0.id == sid } }
         let pending = monitor.pendingSelections.contains(group.id)
         let canSelect = group.canChoose(model, monitor)
         let unavailable = !group.enabled || (group.selector != nil && selected == nil)
@@ -1157,7 +1162,7 @@ struct RoutingFlowView: View {
                             if idx > 0 {
                                 Divider().padding(.leading, 26)
                             }
-                            strategyRow(strategy, group: group, active: strategy.id == activeStratID,
+                            strategyRow(strategy, group: group, active: activeStratID != nil && strategy.id == activeStratID,
                                         selected: selected, resolvedID: resolvedID,
                                         focused: focused, canSelect: canSelect)
                         }
@@ -1203,7 +1208,7 @@ struct RoutingFlowView: View {
                         }
                         choiceRow(choice, group: group,
                                   fixedChosen: activeStratID == "fixed" && selected == choice.id,
-                                  strategyResolved: activeStratID != "fixed" && resolvedID == choice.id,
+                                  strategyResolved: activeStratID != nil && activeStratID != "fixed" && resolvedID == choice.id,
                                   activeStrategyTitle: activeStrategy?.title,
                                   focused: focused, canSelect: canSelect, inspect: inspect)
                     }
@@ -1566,8 +1571,7 @@ struct RoutingFlowView: View {
         let selected = group.flatMap { selection($0) }
         let live = model.isRunning && !draftPending && monitor.available
         let stratTitle = group.flatMap { g -> String? in
-            guard !g.strategies.isEmpty else { return nil }
-            let sid = g.activeStrategyID(selected: selected)
+            guard !g.strategies.isEmpty, let sid = g.activeStrategyID(selected: selected) else { return nil }
             return g.strategies.first(where: { $0.id == sid })?.title
         }
         let resolvedChoice = group.flatMap { g -> RoutingGraph.Choice? in

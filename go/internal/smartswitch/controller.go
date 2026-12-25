@@ -419,18 +419,21 @@ func (c *Controller) runWorker(ctx context.Context, w *groupWorker) {
 		return c.outerSelected(w.groupTag) == w.autoTag
 	}
 
-	evaluateOnce := func(reason string, immediate bool) {
-		active := isOuterActive()
-		if !active && reason != "manual" && reason != "selected" {
-			c.mu.Lock()
-			if st, ok := c.status[w.key]; ok {
-				st.Active = false
-				if st.LastCheckedUnix == 0 {
-					st.Detail = "待命（切换到此策略时自动探测）"
-				}
-				c.status[w.key] = st
+	markStandby := func() {
+		c.mu.Lock()
+		if st, ok := c.status[w.key]; ok {
+			st.Active = false
+			if st.LastCheckedUnix == 0 {
+				st.Detail = "待命（切换到此策略时自动探测）"
 			}
-			c.mu.Unlock()
+			c.status[w.key] = st
+		}
+		c.mu.Unlock()
+	}
+
+	evaluateOnce := func(reason string, immediate bool) {
+		if !isOuterActive() {
+			markStandby()
 			return
 		}
 		isStartup := reason == "startup"
@@ -439,10 +442,18 @@ func (c *Controller) runWorker(ctx context.Context, w *groupWorker) {
 			if !waitOrCancel(ctx, c.settleDelay) {
 				return
 			}
+			if !isOuterActive() {
+				markStandby()
+				return
+			}
 		}
 
 		res := evalWithBudget()
 		if ctx.Err() != nil {
+			return
+		}
+		if !isOuterActive() {
+			markStandby()
 			return
 		}
 		// On network changes, a freshly-associated Wi-Fi may take 1-2s before
@@ -453,8 +464,16 @@ func (c *Controller) runWorker(ctx context.Context, w *groupWorker) {
 				if !waitOrCancel(ctx, c.retryDelay) {
 					return
 				}
+				if !isOuterActive() {
+					markStandby()
+					return
+				}
 				retryRes := evalWithBudget()
 				if ctx.Err() != nil {
+					return
+				}
+				if !isOuterActive() {
+					markStandby()
 					return
 				}
 				res = retryRes
