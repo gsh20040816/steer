@@ -85,7 +85,7 @@ extension LiveConnectionItem {
 struct IPRegionDisplay: DynamicProperty {
     @AppStorage("showIPRegionFlags") var enabled = false
     @AppStorage("resolveNodeRegions") var resolveNodeRegions = false
-    @AppStorage("ipDatabaseRevision") private var revision = ""
+    @AppStorage("ipDatabaseRevision") var revision = ""
     struct LookupKey: Equatable {
         let addresses: Set<String>
         let revision: String

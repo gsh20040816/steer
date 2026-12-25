@@ -952,6 +952,8 @@ struct OverviewView: View {
     @ObservedObject var monitor: TelemetryMonitor = .shared
     @ObservedObject var pins: OverviewPins = .shared
     @ObservedObject private var onDemand = OnDemandStore.shared
+    @ObservedObject private var nodeRegions = NodeRegionStore.shared
+    var regions = IPRegionDisplay()
     @State private var managingSmartSwitch: SelectorAutoManagerTarget?
 
     private var live: Bool { model.isRunning && monitor.available }
@@ -969,6 +971,11 @@ struct OverviewView: View {
     }
 
     var body: some View {
+        let choices = model.routingGraph.groups.flatMap(\.choices)
+        let regionRequest = regions.nodeRequest(
+            ips: Set(choices.compactMap(\.serverIP)),
+            domains: Set(choices.compactMap(\.nodeDomain))
+        )
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 status
@@ -1033,6 +1040,7 @@ struct OverviewView: View {
             model.refreshNextExits()
             model.validateCleanInitialDraftIfNeeded()
         }
+        .task(id: regionRequest) { await nodeRegions.sync(regionRequest) }
         .sheet(item: $managingSmartSwitch) { target in
             SelectorAutoManagerSheet(model: model, routeID: target.routeID, udp: target.udp, title: target.title)
         }
@@ -1273,6 +1281,8 @@ private struct CancelPreselection: View {
 private struct PinnedGroupRow: View {
     @ObservedObject var model: AppModel
     @ObservedObject var monitor: TelemetryMonitor
+    @ObservedObject private var nodeRegions = NodeRegionStore.shared
+    var regions = IPRegionDisplay()
     let group: RoutingGraph.Group
 
     private var selected: String? {
@@ -1280,8 +1290,18 @@ private struct PinnedGroupRow: View {
     }
     private var choice: RoutingGraph.Choice? { group.choices.first { $0.id == selected } }
 
-    private func title(_ item: RoutingGraph.Choice) -> String {
+    private func rawTitle(_ item: RoutingGraph.Choice) -> String {
         item.site?.name ?? item.title
+    }
+
+    private func title(_ item: RoutingGraph.Choice) -> String {
+        nodeRegions.decoratedTitle(
+            rawTitle(item),
+            serverIP: item.serverIP,
+            nodeDomain: item.nodeDomain,
+            enabled: regions.enabled,
+            resolveDomains: regions.resolveNodeRegions
+        )
     }
 
     private var caption: String {
@@ -1302,9 +1322,9 @@ private struct PinnedGroupRow: View {
             let actualLabel: String = {
                 if actual.automatic, let nestedTag = monitor.proxies[actual.id]?.now,
                    let nested = group.choices.first(where: { $0.id == nestedTag && !$0.isVirtual }) {
-                    return "\(actual.title) → \(nested.title)"
+                    return "\(actual.title) → \(title(nested))"
                 }
-                return actual.title
+                return title(actual)
             }()
             let suffix: String = {
                 guard let status else { return "" }
@@ -1316,7 +1336,7 @@ private struct PinnedGroupRow: View {
         }
         if choice.automatic, let tag = monitor.proxies[choice.id]?.now,
            let actual = group.choices.first(where: { $0.id == tag && !$0.isVirtual }) {
-            return "自动选优 → " + actual.title
+            return "自动选优 → " + title(actual)
         }
         if let child = choice.child, let nested = model.routingGraph.groups.first(where: { $0.id == child }),
            let tag = nested.displayedChoice(model, monitor), let picked = nested.choices.first(where: { $0.id == tag }) {
@@ -1361,7 +1381,7 @@ private struct PinnedGroupRow: View {
             }
             if group.selector == nil {
                 Text(group.choices.first.map(title) ?? "不可用").lineLimit(1).foregroundStyle(.secondary)
-            } else if (2...3).contains(group.choices.count) && group.choices.allSatisfy({ title($0).count <= 14 }) {
+            } else if (2...3).contains(group.choices.count) && group.choices.allSatisfy({ rawTitle($0).count <= 14 }) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
                         ForEach(group.choices) { option in
@@ -1680,7 +1700,7 @@ struct DraftCollectionView: View {
     @ObservedObject var model: AppModel
     let descriptor: DraftCollectionDescriptor
     var regions = IPRegionDisplay()
-    @State private var nodeRegions: [String: NodeRegionCache.Entry] = [:]
+    @ObservedObject private var nodeRegions = NodeRegionStore.shared
     @State private var selection: DraftItem.ID?
     @State private var editorTarget: DraftEditorTarget?
     @State private var pendingDeletion: DraftItem?
@@ -2014,8 +2034,10 @@ struct DraftCollectionView: View {
     }
 
     private func nodeTable(items: [DraftItem], isSubscriptionNodeGroup: Bool) -> some View {
-        let hosts = regions.enabled && regions.resolveNodeRegions ? Set(items.compactMap(\.nodeDomain)) : []
-        let key = regions.revisionKey(hosts)
+        let request = regions.nodeRequest(
+            ips: Set(items.compactMap(\.serverIP)),
+            domains: Set(items.compactMap(\.nodeDomain))
+        )
         return VStack(spacing: 0) {
             nodeListHeader(isSubscriptionNodeGroup: isSubscriptionNodeGroup)
             Divider()
@@ -2025,41 +2047,7 @@ struct DraftCollectionView: View {
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .task(id: key) { await loadNodeRegions(key) }
-    }
-
-    @MainActor
-    private func loadNodeRegions(_ key: IPRegionDisplay.LookupKey) async {
-        guard key.enabled, !key.addresses.isEmpty else {
-            nodeRegions = [:]
-            return
-        }
-        let cache = NodeRegionCache.shared
-        let cached = await cache.cached(key.addresses)
-        guard !Task.isCancelled else { return }
-        nodeRegions = cached
-        repeat {
-            await withTaskGroup(of: (String, NodeRegionCache.Entry?).self) { group in
-                let now = Date()
-                var pending = key.addresses.filter {
-                    guard let entry = nodeRegions[$0] else { return true }
-                    return entry.revision != key.revision || !entry.fresh(at: now)
-                }.makeIterator()
-                func enqueue(_ host: String) {
-                    group.addTask { (host, await cache.refresh(host, revision: key.revision)) }
-                }
-                for _ in 0..<4 {
-                    if let host = pending.next() { enqueue(host) }
-                }
-                for await (host, entry) in group {
-                    guard !Task.isCancelled else { return }
-                    nodeRegions[host] = entry
-                    if let host = pending.next() { enqueue(host) }
-                }
-            }
-            await cache.save()
-            do { try await Task.sleep(for: .seconds(300)) } catch { return }
-        } while !Task.isCancelled
+        .task(id: request) { await nodeRegions.sync(request) }
     }
 
     private func standardTable(items: [DraftItem]) -> some View {
@@ -2605,16 +2593,23 @@ struct DraftCollectionView: View {
     }
 
     private func nodeRegion(_ item: DraftItem) -> IPRegion? {
-        guard regions.enabled, descriptor.key == "nodes" else { return nil }
-        if let ip = item.serverIP { return regions[ip] }
-        return regions.resolveNodeRegions ? item.nodeDomain.flatMap { nodeRegions[$0]?.region } : nil
+        guard descriptor.key == "nodes" else { return nil }
+        return nodeRegions.region(
+            serverIP: item.serverIP,
+            nodeDomain: item.nodeDomain,
+            enabled: regions.enabled,
+            resolveDomains: regions.resolveNodeRegions
+        ) ?? (regions.enabled ? item.serverIP.flatMap { regions[$0] } : nil)
     }
 
     private func nodeFlagHelp(_ item: DraftItem, _ region: IPRegion) -> String {
-        if regions.enabled, regions.resolveNodeRegions, let host = item.nodeDomain, let entry = nodeRegions[host] {
-            return "\(host) → \(entry.ip)\n\(region.summary)\n上次解析：\(entry.resolved.formatted())"
-        }
-        return (item.serverIP ?? "") + "\n" + region.summary
+        nodeRegions.help(
+            serverIP: item.serverIP,
+            nodeDomain: item.nodeDomain,
+            region: region,
+            enabled: regions.enabled,
+            resolveDomains: regions.resolveNodeRegions
+        )
     }
 
     private func nameCell(_ item: DraftItem) -> some View {

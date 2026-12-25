@@ -123,3 +123,149 @@ actor NodeRegionCache {
         }
     }
 }
+
+/// Shared UI store so Node Library, Routing Flow, and Overview display consistent
+/// node flags without issuing duplicate DNS or GeoIP lookups when switching tabs.
+@MainActor
+final class NodeRegionStore: ObservableObject {
+    struct RequestKey: Equatable {
+        let ips: Set<String>
+        let domains: Set<String>
+        let revision: String
+        let enabled: Bool
+        let resolveDomains: Bool
+    }
+
+    static let shared = NodeRegionStore()
+
+    @Published private(set) var domainEntries: [String: NodeRegionCache.Entry] = [:]
+    @Published private(set) var ipRegions: [String: IPRegion] = [:]
+    private var loadedIPRevision = ""
+    private let cache: NodeRegionCache
+
+    init(cache: NodeRegionCache = .shared) {
+        self.cache = cache
+    }
+
+    func region(serverIP: String?, nodeDomain: String?, enabled: Bool, resolveDomains: Bool) -> IPRegion? {
+        guard enabled else { return nil }
+        if let ip = serverIP { return ipRegions[ip] }
+        if resolveDomains, let host = nodeDomain { return domainEntries[host]?.region }
+        return nil
+    }
+
+    func help(serverIP: String?, nodeDomain: String?, region: IPRegion, enabled: Bool, resolveDomains: Bool) -> String {
+        if enabled, resolveDomains, let host = nodeDomain, let entry = domainEntries[host] {
+            return "\(host) → \(entry.ip)\n\(region.summary)\n上次解析：\(entry.resolved.formatted())"
+        }
+        return (serverIP ?? "") + "\n" + region.summary
+    }
+
+    func decoratedTitle(
+        _ rawTitle: String,
+        serverIP: String?,
+        nodeDomain: String?,
+        enabled: Bool,
+        resolveDomains: Bool
+    ) -> String {
+        guard let info = region(serverIP: serverIP, nodeDomain: nodeDomain, enabled: enabled, resolveDomains: resolveDomains) else {
+            return rawTitle
+        }
+        return "\(info.location.flag) \(info.nodeTitle(rawTitle))"
+    }
+
+    func sync(
+        _ key: RequestKey,
+        locate: @escaping @Sendable ([String]) async throws -> [String: IPRegionResult.Codes] = {
+            try await NEBackendClient().ipRegions($0).regions
+        },
+        resolve: @escaping @Sendable (String) async throws -> [String] = {
+            try await NEBackendClient().resolveNodeAddresses($0)
+        },
+        periodicRefresh: Bool = true
+    ) async {
+        guard key.enabled else { return }
+        if !key.ips.isEmpty {
+            await loadLiteralIPs(key.ips, revision: key.revision, locate: locate)
+        }
+        guard key.resolveDomains, !key.domains.isEmpty else { return }
+
+        let cached = await cache.cached(key.domains)
+        guard !Task.isCancelled else { return }
+        for (host, entry) in cached {
+            domainEntries[host] = entry
+        }
+
+        repeat {
+            let now = Date()
+            var pending = key.domains.filter { host in
+                guard let entry = domainEntries[host] else { return true }
+                return entry.revision != key.revision || !entry.fresh(at: now)
+            }.makeIterator()
+
+            let cache = self.cache
+            await withTaskGroup(of: (String, NodeRegionCache.Entry?).self) { group in
+                func enqueue(_ host: String) {
+                    group.addTask {
+                        (host, await cache.refresh(host, revision: key.revision, resolve: resolve, locate: locate))
+                    }
+                }
+                for _ in 0..<4 {
+                    if let host = pending.next() { enqueue(host) }
+                }
+                for await (host, entry) in group {
+                    guard !Task.isCancelled else { return }
+                    if let entry {
+                        domainEntries[host] = entry
+                    }
+                    if let next = pending.next() { enqueue(next) }
+                }
+            }
+            await cache.save()
+            guard periodicRefresh else { return }
+            do { try await Task.sleep(for: .seconds(300)) } catch { return }
+        } while !Task.isCancelled
+    }
+
+    private func loadLiteralIPs(
+        _ addresses: Set<String>,
+        revision: String,
+        locate: @Sendable ([String]) async throws -> [String: IPRegionResult.Codes]
+    ) async {
+        if loadedIPRevision != revision {
+            ipRegions = [:]
+            loadedIPRevision = revision
+        }
+        let missing = addresses.filter { ipRegions[$0] == nil }
+        guard !missing.isEmpty else { return }
+        var pending = Array(missing)[...]
+        do {
+            while !pending.isEmpty {
+                try Task.checkCancellation()
+                let batch = Array(pending.prefix(4096))
+                pending = pending.dropFirst(batch.count)
+                let results = try await locate(batch)
+                try Task.checkCancellation()
+                for (ip, codes) in results {
+                    if let region = IPRegion(codes) {
+                        ipRegions[ip] = region
+                    }
+                }
+            }
+        } catch {
+            // Keep previously resolved regions on transient errors.
+        }
+    }
+}
+
+extension IPRegionDisplay {
+    func nodeRequest(ips: Set<String>, domains: Set<String>) -> NodeRegionStore.RequestKey {
+        NodeRegionStore.RequestKey(
+            ips: enabled ? ips : [],
+            domains: (enabled && resolveNodeRegions) ? domains : [],
+            revision: revision,
+            enabled: enabled,
+            resolveDomains: resolveNodeRegions
+        )
+    }
+}

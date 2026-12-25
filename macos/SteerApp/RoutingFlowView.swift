@@ -121,6 +121,8 @@ struct RoutingGraph {
         var smartPolicyID: String? = nil
         var smartPolicyKey: String? = nil
         let site: TunnelTestSite?
+        var serverIP: String? = nil
+        var nodeDomain: String? = nil
         var targetKind: String? = nil
         var targetSource: String? = nil
         var tunnel: Bool { site != nil }
@@ -450,13 +452,16 @@ struct RoutingGraph {
                     let childID = mixed && !virtual && members.indices.contains(index) ? members[index] : nil
                     let childNodes = childID.map { RouteNodePool.primaryNodeIDs(in: objects[$0] ?? [:]) } ?? []
                     let nodeID = mixed ? (childNodes.count == 1 ? childNodes.first : nil) : (!virtual && ids.indices.contains(index) ? ids[index] : nil)
-                    let target = mixed ? childID.flatMap { routes[$0] } : nodeID.flatMap { nodes[$0] }
+                    let nodeItem = nodeID.flatMap { nodes[$0] }
+                    let target = mixed ? childID.flatMap { routes[$0] } : nodeItem
                     let targetKind = isSmart ? "smart" : (isURLTest ? "auto" : (mixed ? target?.kind : "node"))
                     return Choice(id: member.tag, title: member.label, enabled: member.enabled,
                                   nodeID: nodeID, child: childNodes.count > 1 ? member.tag : nil,
                                   automatic: isURLTest, smartSwitch: isSmart,
                                   smartPolicyID: smartPolicy?.id, smartPolicyKey: smartPolicy?.policyKey,
                                   site: childID.flatMap { sites[$0] },
+                                  serverIP: nodeItem?.serverIP,
+                                  nodeDomain: nodeItem?.nodeDomain,
                                   targetKind: targetKind,
                                   targetSource: virtual ? nil : target?.sourceSubscription)
                 }
@@ -490,7 +495,8 @@ struct RoutingGraph {
             }
             let usable = route?.enabled == true && (route?.kind != "single" || node?.enabled == true)
             let choice = Choice(id: tag, title: title, enabled: usable, nodeID: node?.identifier, child: nil,
-                                automatic: false, site: sites[routeID])
+                                automatic: false, site: sites[routeID],
+                                serverIP: node?.serverIP, nodeDomain: node?.nodeDomain)
             let name = route.map { $0.title + (udp ? " · UDP" : "") } ?? "未找到出口"
             return Group(id: tag, title: route?.kind == "direct" && name == "Direct" ? "直连" : name, selector: nil, defaultTag: tag, enabled: usable,
                          choices: [choice], ruleIDs: refs, blocked: route?.kind == "block", pinKey: pinKey)
@@ -707,6 +713,8 @@ struct RoutingFlowView: View {
     @ObservedObject var pins: OverviewPins = .shared
     @ObservedObject var model: AppModel
     @ObservedObject var monitor: TelemetryMonitor
+    @ObservedObject private var nodeRegions = NodeRegionStore.shared
+    var regions = IPRegionDisplay()
     @Binding var focus: RoutingGraph.Focus?
     @State private var expandedRules = Set<String>()
     @State private var expandedGroups = Set<String>()
@@ -731,6 +739,11 @@ struct RoutingFlowView: View {
     var body: some View {
         let graph = model.routingGraph
         let active = graph.resolved(focus)
+        let choices = graph.groups.flatMap(\.choices)
+        let regionRequest = regions.nodeRequest(
+            ips: Set(choices.compactMap(\.serverIP)),
+            domains: Set(choices.compactMap(\.nodeDomain))
+        )
         VStack(alignment: .leading, spacing: 12) {
             if statusNotice != nil || graph.inactiveCount > 0 {
                 HStack(spacing: 8) {
@@ -764,6 +777,7 @@ struct RoutingFlowView: View {
             }
         }
         .padding(18)
+        .task(id: regionRequest) { await nodeRegions.sync(regionRequest) }
         .sheet(item: $editingSite) { site in TunnelTestEditor(site: site, model: model, settings: $targets) }
         .sheet(item: $editingSmartSwitch) { target in
             SelectorAutoEditor(model: model, routeID: target.routeID, udp: target.udp, title: target.title, policyID: target.policyID)
@@ -1399,10 +1413,24 @@ struct RoutingFlowView: View {
                         }
                         .frame(width: 14, height: 14)
                     }
+                    let rawTitle = choice.site?.name ?? choice.title
+                    let flagInfo = nodeRegions.region(
+                        serverIP: choice.serverIP,
+                        nodeDomain: choice.nodeDomain,
+                        enabled: regions.enabled,
+                        resolveDomains: regions.resolveNodeRegions
+                    )
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(choice.site?.name ?? choice.title)
-                            .lineLimit(1)
-                            .fontWeight(highlighted ? .medium : .regular)
+                        HStack(spacing: 5) {
+                            if let flagInfo {
+                                Text(flagInfo.location.flag)
+                                    .fixedSize()
+                                    .accessibilityLabel(flagInfo.summary)
+                            }
+                            Text(flagInfo?.nodeTitle(rawTitle) ?? rawTitle)
+                                .lineLimit(1)
+                                .fontWeight(highlighted ? .medium : .regular)
+                        }
                         if strategyResolved, let stratTitle = activeStrategyTitle {
                             Text(live ? stratTitle : "\(stratTitle) · 兜底")
                                 .font(.caption2)
@@ -1421,9 +1449,25 @@ struct RoutingFlowView: View {
             .buttonStyle(FlowChoiceStyle())
             .disabled(!selectable || !choice.enabled || !canSelect || (fixedChosen && (!offline || preselected)))
             .accessibilityIdentifier("flow.select.\(group.id).\(choice.id)")
-            .help(selectable
-                  ? (strategyResolved ? "当前由「\(activeStrategyTitle ?? "策略")」选中；点击可固定到此出口" : "点击以固定选择切换到「\(choice.title)」")
-                  : choice.title)
+            .help({
+                let base = selectable
+                    ? (strategyResolved ? "当前由「\(activeStrategyTitle ?? "策略")」选中；点击可固定到此出口" : "点击以固定选择切换到「\(choice.title)」")
+                    : choice.title
+                guard let info = nodeRegions.region(
+                    serverIP: choice.serverIP,
+                    nodeDomain: choice.nodeDomain,
+                    enabled: regions.enabled,
+                    resolveDomains: regions.resolveNodeRegions
+                ) else { return base }
+                let detail = nodeRegions.help(
+                    serverIP: choice.serverIP,
+                    nodeDomain: choice.nodeDomain,
+                    region: info,
+                    enabled: regions.enabled,
+                    resolveDomains: regions.resolveNodeRegions
+                )
+                return base + "\n" + detail
+            }())
             if let child = choice.child {
                 Button("选节点") { inspect(child) }.buttonStyle(.link).controlSize(.small)
             }
@@ -1580,8 +1624,17 @@ struct RoutingFlowView: View {
             }
             return g.choices.first { $0.id == selected }
         }
+        let resolvedTitle = resolvedChoice.map {
+            nodeRegions.decoratedTitle(
+                $0.site?.name ?? $0.title,
+                serverIP: $0.serverIP,
+                nodeDomain: $0.nodeDomain,
+                enabled: regions.enabled,
+                resolveDomains: regions.resolveNodeRegions
+            )
+        }
         var titles: [String] = []
-        for value in [step?.title, group?.title, stratTitle, resolvedChoice?.title].compactMap({ $0 }) where value != titles.last {
+        for value in [step?.title, group?.title, stratTitle, resolvedTitle].compactMap({ $0 }) where value != titles.last {
             titles.append(value)
         }
         let path = titles.joined(separator: " → ")

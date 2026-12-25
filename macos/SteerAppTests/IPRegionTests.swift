@@ -116,6 +116,57 @@ final class IPRegionTests: XCTestCase {
         XCTAssertNil(unknown)
     }
 
+    @MainActor
+    func testNodeRegionStoreSyncsLiteralIPsAndDomainsForRoutingFlowAndOverview() async {
+        let store = NodeRegionStore(cache: NodeRegionCache(file: nil))
+        let req = NodeRegionStore.RequestKey(
+            ips: ["8.8.8.8"],
+            domains: ["edge.example.test"],
+            revision: "v1",
+            enabled: true,
+            resolveDomains: true
+        )
+        await store.sync(
+            req,
+            locate: { addrs in
+                var out: [String: IPRegionResult.Codes] = [:]
+                for ip in addrs {
+                    if ip == "8.8.8.8" { out[ip] = .init(country: "US", registered: "US") }
+                    if ip == "1.1.1.1" { out[ip] = .init(country: "JP", registered: "AU") }
+                }
+                return out
+            },
+            resolve: { host in host == "edge.example.test" ? ["1.1.1.1"] : [] },
+            periodicRefresh: false
+        )
+
+        XCTAssertEqual(store.decoratedTitle("US Node", serverIP: "8.8.8.8", nodeDomain: nil, enabled: true, resolveDomains: false), "🇺🇸 US Node")
+        XCTAssertEqual(store.decoratedTitle("JP Node", serverIP: nil, nodeDomain: "edge.example.test", enabled: true, resolveDomains: true), "🇯🇵 JP Node")
+        XCTAssertEqual(store.decoratedTitle("🇯🇵 JP Node", serverIP: nil, nodeDomain: "edge.example.test", enabled: true, resolveDomains: true), "🇯🇵 JP Node")
+        XCTAssertEqual(store.decoratedTitle("JP Node", serverIP: nil, nodeDomain: "edge.example.test", enabled: true, resolveDomains: false), "JP Node")
+        XCTAssertEqual(store.decoratedTitle("US Node", serverIP: "8.8.8.8", nodeDomain: nil, enabled: false, resolveDomains: true), "US Node")
+
+        let model = AppModel()
+        model.rawJSON = #"""
+        {
+          "main": {"schema_version": 10},
+          "nodes": [
+            {"id": "n-ip", "enabled": true, "name": "IP Node", "type": "socks", "server": "8.8.8.8", "server_port": 1080},
+            {"id": "n-dom", "enabled": true, "name": "Domain Node", "type": "socks", "server": "Edge.Example.Test.", "server_port": 1080}
+          ],
+          "routes": [
+            {"id": "direct", "enabled": true, "kind": "direct"},
+            {"id": "proxy", "enabled": true, "name": "Proxy", "kind": "single", "nodes": ["n-ip", "n-dom"]}
+          ],
+          "dns_profiles": [{"id": "d", "enabled": true, "protocol": "udp", "server": "1.1.1.1", "server_port": 53}],
+          "rules": [{"id": "def", "enabled": true, "default": true, "dns_profile": "d", "route": "proxy"}]
+        }
+        """#
+        let choices = model.routingGraph.groups.flatMap(\.choices)
+        XCTAssertEqual(choices.first(where: { $0.nodeID == "n-ip" })?.serverIP, "8.8.8.8")
+        XCTAssertEqual(choices.first(where: { $0.nodeID == "n-dom" })?.nodeDomain, "edge.example.test")
+    }
+
     func testFixedGeoAndOptionalNROHaveIndependentSchedulesAndFailureCooldown() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
