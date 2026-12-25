@@ -806,6 +806,7 @@ struct PageView: View {
                 }
             case .settings:
                 switch navigation.settingsSubTab {
+                case .autoConnect: OnDemandSettingsView(model: model)
                 case .ip: IPSettingsView()
                 case .system: SystemView(model: model)
                 }
@@ -894,6 +895,7 @@ struct OverviewView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var monitor: TelemetryMonitor = .shared
     @ObservedObject var pins: OverviewPins = .shared
+    @ObservedObject private var onDemand = OnDemandStore.shared
     @State private var managingSmartSwitch: SelectorAutoManagerTarget?
 
     private var live: Bool { model.isRunning && monitor.available }
@@ -914,6 +916,34 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 status
+                if onDemand.settings.enabled && onDemand.pausedByManualDisconnect {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "pause.circle.fill")
+                                .foregroundStyle(.orange)
+                            Text("自动启停因手动切换已暂停")
+                                .font(.callout)
+                            Spacer()
+                            Button("查看规则") { model.navigateToDestination("auto_connect") }
+                                .buttonStyle(.link)
+                                .font(.callout)
+                            Button("恢复自动启停") {
+                                Task { await onDemand.resumeAfterManualDisconnect() }
+                            }
+                            .controlSize(.small)
+                            .disabled(onDemand.isApplying || model.isBusy || !model.systemComponentsInstalled)
+                        }
+                        if let error = onDemand.errorMessage {
+                            Label(error, systemImage: "xmark.octagon.fill")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
                 let failedError = visibleFailedApplyError
                 let hasValidationIssues = model.validation.map { !$0.errors.isEmpty || !$0.warningGroups.isEmpty } ?? false
                 if failedError != nil || hasValidationIssues {
@@ -936,6 +966,7 @@ struct OverviewView: View {
                     }
                     Spacer()
                     Button("配置详情") { model.navigateToDestination("configuration") }
+                    Button("自动启停") { model.navigateToDestination("auto_connect") }
                     Button("网络与日志") { model.navigateToDestination("diagnostics") }
                     Button("系统组件") { model.navigateToDestination("system") }
                 }.font(.callout).buttonStyle(.link)
@@ -2875,8 +2906,12 @@ struct DiagnosticsView: View {
                     }
                     .frame(minHeight: 220, maxHeight: 320)
                 }
-                Button("刷新日志") { model.refreshLogs() }
-                    .disabled(model.isBusy)
+                HStack(spacing: 10) {
+                    Button("刷新日志") { model.refreshLogs() }
+                        .disabled(model.isBusy)
+                    Button("清空日志", role: .destructive) { model.clearLogs() }
+                        .disabled(model.isBusy)
+                }
             }
             Section {
                 Button("刷新全部诊断") { model.refreshDiagnostics() }

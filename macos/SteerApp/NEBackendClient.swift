@@ -224,10 +224,18 @@ struct NEBackendClient: BackendClient {
             try await Self.cleanupLegacyLaunchDaemons(removeUserData: false)
         }
         _ = try await Self.ensureTunnelManager()
+        await OnDemandStore.shared.syncSnapshotNow(client: self)
     }
 
-    func disconnectTunnelSession(timeout: TimeInterval = 10.0) async throws {
+    func disconnectTunnelSession(
+        timeout: TimeInterval = 10.0,
+        pauseOnDemand: Bool = true,
+        forAppQuit: Bool = false
+    ) async throws {
         guard let manager = try await Self.loadTunnelManager(forceReload: true) else { return }
+        if pauseOnDemand && manager.isOnDemandEnabled {
+            try await Self.pauseManagerOnDemand(manager, forAppQuit: forAppQuit)
+        }
         let status = manager.connection.status
         if status == .disconnected || status == .invalid { return }
 
@@ -245,16 +253,40 @@ struct NEBackendClient: BackendClient {
 
     func uninstallSystemComponents(removeUserData: Bool) async throws {
         if let manager = try await Self.loadTunnelManager(forceReload: true) {
+            let wasOnDemand = manager.isOnDemandEnabled
+            let previousRules = manager.onDemandRules
+            if wasOnDemand {
+                manager.isOnDemandEnabled = false
+                try? await manager.saveToPreferences()
+            }
             if manager.connection.status != .disconnected && manager.connection.status != .invalid {
                 manager.connection.stopVPNTunnel()
                 let stopped = await Self.waitForVPNStatus(manager: manager, target: .disconnected, timeout: 8.0)
                 if !stopped && manager.connection.status != .disconnected && manager.connection.status != .invalid {
+                    if wasOnDemand {
+                        manager.isOnDemandEnabled = true
+                        manager.onDemandRules = previousRules
+                        try? await manager.saveToPreferences()
+                    }
                     throw BackendClientError.processFailed("等待 Network Extension 隧道停止超时，已取消卸载")
                 }
             }
+            // Clear root-container credentials/data while the system extension XPC is still live.
+            if removeUserData {
+                try await TunnelClient.purgeUserData(ignoreMissingService: true)
+            } else {
+                try await TunnelClient.clearOnDemand(ignoreMissingService: true)
+            }
             try await manager.removeFromPreferences()
             Self.tunnelManagerCache.update(nil)
+        } else {
+            if removeUserData {
+                try await TunnelClient.purgeUserData(ignoreMissingService: true)
+            } else {
+                try await TunnelClient.clearOnDemand(ignoreMissingService: true)
+            }
         }
+        await MainActor.run { OnDemandStore.shared.resetForUninstall(removeUserData: removeUserData) }
         var deactivateError: Error?
         do {
             try await TunnelActivation.deactivate()
@@ -326,14 +358,17 @@ struct NEBackendClient: BackendClient {
               let validation = response.validation else {
             throw BackendClientError.processFailed(response.error ?? "配置保存失败")
         }
+        await OnDemandStore.shared.syncSnapshotNow(client: self)
         return SaveOutcome(revision: rev, validation: validation)
     }
 
     func apply(document: String, expectedRevision: String) async throws -> ApplyOutcome {
         try paths.prepareContainerAndSeedGeoData()
+        let tunnelConnected = (try? await Self.loadTunnelManager())?.connection.status == .connected
         var req = NEOperationRequest(operation: "prepare-apply", paths: paths)
         req.document = document
         req.expectedRevision = expectedRevision
+        req.tunnelConnected = tunnelConnected
         let response = try await invokeCore(req)
         if let validation = response.validation, !validation.ok {
             throw BackendClientError.validationFailed(validation)
@@ -414,7 +449,10 @@ struct NEBackendClient: BackendClient {
     ) async throws -> ApplyOutcome {
         if !prepare.enabled {
             do {
-                if let manager = try await Self.loadTunnelManager() {
+                if let manager = try await Self.loadTunnelManager(forceReload: true) {
+                    if manager.isOnDemandEnabled {
+                        try await Self.pauseManagerOnDemand(manager, forAppQuit: false)
+                    }
                     let currentStatus = manager.connection.status
                     if currentStatus != .disconnected && currentStatus != .invalid {
                         manager.connection.stopVPNTunnel()
@@ -428,6 +466,18 @@ struct NEBackendClient: BackendClient {
                                 validation: validation
                             )
                         }
+                    }
+                    // Reconcile any deferred capturePrivate flag changes now that the tunnel is stopped.
+                    if let prepOD = try? await invokeCore(NEOperationRequest(operation: "prepare-ondemand", paths: paths)),
+                       let capture = prepOD.prepare?.networkSettings?.capturePrivateRules,
+                       let proto = manager.protocolConfiguration as? NETunnelProviderProtocol,
+                       (proto.excludeLocalNetworks != !capture || proto.enforceRoutes != capture) {
+                        proto.excludeLocalNetworks = !capture
+                        proto.enforceRoutes = capture
+                        manager.protocolConfiguration = proto
+                        try? await manager.saveToPreferences()
+                        try? await manager.loadFromPreferences()
+                        Self.tunnelManagerCache.update(manager)
                     }
                 }
             } catch {
@@ -485,6 +535,7 @@ struct NEBackendClient: BackendClient {
                 let reply = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: replyData)
                 if reply.ok && reply.applied == true {
                     try await confirm(prepare, restarted: !prepare.unchanged)
+                    await OnDemandStore.shared.syncSnapshotNow(client: self)
                 }
                 let st = await resolveStatus(reply.status, defaultError: reply.error ?? "")
                 return ApplyOutcome(
@@ -493,7 +544,8 @@ struct NEBackendClient: BackendClient {
                     revision: revision,
                     error: reply.error ?? "",
                     validation: validation,
-                    applyResult: reply.applyResult
+                    applyResult: reply.applyResult,
+                    updatedDocument: prepare.configDocument
                 )
             } catch {
                 // Only fall through to a cold tunnel start if the session actually disconnected;
@@ -506,10 +558,17 @@ struct NEBackendClient: BackendClient {
                         revision: revision,
                         error: error.localizedDescription,
                         validation: validation,
-                        applyResult: nil
+                        applyResult: nil,
+                        updatedDocument: prepare.configDocument
                     )
                 }
             }
+        }
+
+        // If the user explicitly starts Steer manually while On-Demand is active and disconnected,
+        // pause On-Demand first so a matching NEOnDemandRuleDisconnect cannot immediately abort the session.
+        if manager.isOnDemandEnabled {
+            try? await Self.pauseManagerOnDemand(manager, forAppQuit: false)
         }
 
         let selection: Data?
@@ -550,13 +609,15 @@ struct NEBackendClient: BackendClient {
             }
         }
         let st = try await status()
+        await OnDemandStore.shared.syncSnapshotNow(client: self)
         return ApplyOutcome(
             status: st,
             applied: true,
             revision: revision,
             error: "",
             validation: validation,
-            applyResult: st.lastApply?.result
+            applyResult: st.lastApply?.result,
+            updatedDocument: prepare.configDocument
         )
     }
 
@@ -630,10 +691,17 @@ struct NEBackendClient: BackendClient {
            let replyData = try? await Self.sendMessage(NEOperationRequest(operation: "status", paths: paths), over: session),
            let live = try? JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: replyData),
            let liveStatus = live.status {
+            let reconciledPending: Bool
+            if liveStatus.healthy && !liveStatus.runtimeDigest.isEmpty && !state.saved.runtimeDigest.isEmpty {
+                reconciledPending = state.saved.available && state.saved.validation.ok
+                    && (liveStatus.runtimeDigest != state.saved.runtimeDigest)
+            } else {
+                reconciledPending = state.pendingApply
+            }
             state = OverviewLifecycleState(
                 saved: state.saved,
                 active: liveStatus,
-                pendingApply: state.pendingApply
+                pendingApply: reconciledPending
             )
         }
         return Self.reconcileOverview(state, confirmedDisconnected: manager?.connection.status == .disconnected)
@@ -669,8 +737,43 @@ struct NEBackendClient: BackendClient {
            !logs.isEmpty {
             return "== PacketTunnel ==\n" + logs
         }
+        if Bundle.main.bundleURL.pathExtension == "app",
+           let extLogs = try? await TunnelClient.readLogs(),
+           !extLogs.isEmpty {
+            return extLogs
+        }
         let response = try await invokeCore(NEOperationRequest(operation: "logs", paths: paths), payloadType: LogsPayload.self)
         return response.payload?.logs ?? ""
+    }
+
+    func clearLogs() async throws {
+        var clearError: Error?
+        if let manager = try? await Self.loadTunnelManager(),
+           manager.connection.status == .connected,
+           let session = manager.connection as? NETunnelProviderSession {
+            do {
+                let replyData = try await Self.sendMessage(NEOperationRequest(operation: "clear-logs", paths: paths), over: session)
+                let reply = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: replyData)
+                if !reply.ok {
+                    clearError = BackendClientError.processFailed(reply.error ?? "清空运行中日志失败")
+                }
+            } catch {
+                clearError = error
+            }
+        } else if Bundle.main.bundleURL.pathExtension == "app" {
+            do {
+                try await TunnelClient.clearLogs(ignoreMissingService: true)
+            } catch {
+                clearError = error
+            }
+        }
+        let localResp = try await invokeCore(NEOperationRequest(operation: "clear-logs", paths: paths))
+        if !localResp.ok && clearError == nil {
+            clearError = BackendClientError.processFailed(localResp.error ?? "清空本地日志失败")
+        }
+        if let clearError {
+            throw clearError
+        }
     }
 
     func versions() async throws -> RuntimeVersions {
@@ -814,9 +917,11 @@ struct NEBackendClient: BackendClient {
                 let data = try await TunnelClient.refresh(paths, subscription: id)
                 response = try JSONDecoder().decode(CoreResponseEnvelope<EmptyPayload>.self, from: data)
             }
-            if response.ok, before.saved.enabled, before.saved.validation.ok, !before.pendingApply,
+            if response.ok, (before.saved.enabled || session.status == .connected), before.saved.validation.ok, !before.pendingApply,
                session.status == .connected {
-                let refreshed = try await invokeCore(NEOperationRequest(operation: "prepare-refreshed", paths: paths))
+                var prepReq = NEOperationRequest(operation: "prepare-refreshed", paths: paths)
+                prepReq.tunnelConnected = true
+                let refreshed = try await invokeCore(prepReq)
                 guard refreshed.ok else { throw BackendClientError.processFailed(refreshed.error ?? "同步后配置无效") }
                 if let prepare = refreshed.prepare, session.status == .connected {
                     _ = try await Self.ensureTunnelManager(capturePrivate: prepare.networkSettings?.capturePrivateRules == true)
@@ -838,6 +943,7 @@ struct NEBackendClient: BackendClient {
         guard response.ok else {
             throw Self.mapSubscriptionError(response, fallback: "订阅更新失败。")
         }
+        await OnDemandStore.shared.syncSnapshotNow(client: self)
     }
 
     func cleanSubscription(id: String, nodeID: String) async throws {
@@ -848,6 +954,7 @@ struct NEBackendClient: BackendClient {
         guard response.ok else {
             throw Self.mapSubscriptionError(response, fallback: "失效节点清理失败。")
         }
+        await OnDemandStore.shared.syncSnapshotNow(client: self)
     }
 
     func subscriptionNodes() async throws -> SubscriptionNodeInventory {
@@ -874,6 +981,7 @@ struct NEBackendClient: BackendClient {
         guard response.ok, let payload = response.payload else {
             throw Self.mapSubscriptionError(response, fallback: "订阅节点状态未更新。")
         }
+        await OnDemandStore.shared.syncSnapshotNow(client: self)
         return payload
     }
 
@@ -911,7 +1019,11 @@ struct NEBackendClient: BackendClient {
         var request = NEOperationRequest(operation: "database-install", paths: paths)
         request.kind = kind.rawValue
         request.downloadPath = download.path
-        return try await invokePayload(request, fallbackError: "无法更新本机数据")
+        let info: DatabaseInfo = try await invokePayload(request, fallbackError: "无法更新本机数据")
+        if kind == .geo {
+            await OnDemandStore.shared.syncSnapshotNow(client: self)
+        }
+        return info
     }
 
     func resolveNodeAddresses(_ host: String) async throws -> [String] {
@@ -1218,6 +1330,152 @@ struct NEBackendClient: BackendClient {
         }.value
     }
 
+    // MARK: - On-Demand Automation
+
+    private static func applyContinuitySafeguards(to proto: NETunnelProviderProtocol) {
+        // Keep Apple Continuity / AirDrop / iPhone Mirroring / Universal Clipboard /
+        // Screen Sharing / APNs traffic excluded from VPN interception.
+        proto.includeAllNetworks = false
+        if #available(macOS 13.3, *) {
+            proto.excludeAPNs = true
+        }
+        if #available(macOS 14.4, *) {
+            proto.excludeDeviceCommunication = true
+        }
+    }
+
+    private static func continuitySafeguardsMatch(_ proto: NETunnelProviderProtocol) -> Bool {
+        guard !proto.includeAllNetworks else { return false }
+        if #available(macOS 13.3, *), !proto.excludeAPNs { return false }
+        if #available(macOS 14.4, *), !proto.excludeDeviceCommunication { return false }
+        return true
+    }
+
+    private static func pauseManagerOnDemand(_ manager: NETunnelProviderManager, forAppQuit: Bool) async throws {
+        if let proto = manager.protocolConfiguration as? NETunnelProviderProtocol {
+            var cfg = proto.providerConfiguration ?? [:]
+            cfg[SteerConstants.onDemandArmedKey] = false
+            proto.providerConfiguration = cfg
+            manager.protocolConfiguration = proto
+        }
+        manager.isOnDemandEnabled = false
+        try await manager.saveToPreferences()
+        try? await manager.loadFromPreferences()
+        Self.tunnelManagerCache.update(manager)
+        try? await TunnelClient.disarmOnDemand(ignoreMissingService: true)
+        await MainActor.run {
+            if forAppQuit {
+                OnDemandStore.shared.markPausedByAppQuit()
+            } else {
+                OnDemandStore.shared.markPausedByManualDisconnect()
+            }
+        }
+    }
+
+    func readOnDemandSystemStatus() async -> OnDemandSystemStatus {
+        guard let manager = try? await Self.loadTunnelManager(forceReload: true) else {
+            return OnDemandSystemStatus()
+        }
+        let proto = manager.protocolConfiguration as? NETunnelProviderProtocol
+        let armed = (proto?.providerConfiguration?[SteerConstants.onDemandArmedKey] as? Bool) ?? false
+        return OnDemandSystemStatus(
+            hasProfile: true,
+            isOnDemandEnabled: manager.isOnDemandEnabled && armed,
+            ruleCount: manager.onDemandRules?.count ?? 0,
+            disconnectOnSleep: proto?.disconnectOnSleep ?? false
+        )
+    }
+
+    func applyOnDemand(_ settings: OnDemandSettings) async throws {
+        try paths.prepareContainerAndSeedGeoData()
+        let neRules = settings.enabled ? try settings.buildNERules() : []
+
+        var preparedDigest: String?
+        var capturePrivate: Bool?
+        if settings.enabled {
+            let prepResp = try await invokeCore(NEOperationRequest(operation: "prepare-ondemand", paths: paths))
+            if let validation = prepResp.validation, !validation.ok {
+                throw BackendClientError.validationFailed(validation)
+            }
+            guard prepResp.ok, let prepare = prepResp.prepare,
+                  let digest = prepare.intentDigest, !digest.isEmpty else {
+                throw BackendClientError.processFailed(prepResp.error ?? "准备自动启停配置失败")
+            }
+            preparedDigest = digest
+            capturePrivate = prepare.networkSettings?.capturePrivateRules == true
+        }
+
+        let manager = try await Self.ensureTunnelManager()
+        let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
+        var providerConfig = proto.providerConfiguration ?? [:]
+
+        if settings.enabled, let digest = preparedDigest {
+            try await TunnelClient.syncOnDemand(paths, digest: digest)
+            providerConfig[SteerConstants.onDemandOwnerUIDKey] = NSNumber(value: getuid())
+            providerConfig[SteerConstants.onDemandArmedKey] = true
+            if let capturePrivate,
+               manager.connection.status == .disconnected || manager.connection.status == .invalid {
+                proto.excludeLocalNetworks = !capturePrivate
+                proto.enforceRoutes = capturePrivate
+            }
+            Self.applyContinuitySafeguards(to: proto)
+            proto.providerConfiguration = providerConfig
+            proto.disconnectOnSleep = settings.disconnectOnSleep
+            manager.protocolConfiguration = proto
+            manager.onDemandRules = neRules
+            manager.isOnDemandEnabled = true
+        } else {
+            providerConfig.removeValue(forKey: SteerConstants.onDemandOwnerUIDKey)
+            providerConfig.removeValue(forKey: SteerConstants.onDemandArmedKey)
+            Self.applyContinuitySafeguards(to: proto)
+            proto.providerConfiguration = providerConfig.isEmpty ? nil : providerConfig
+            proto.disconnectOnSleep = settings.disconnectOnSleep
+            manager.protocolConfiguration = proto
+            manager.isOnDemandEnabled = false
+            manager.onDemandRules = nil
+        }
+
+        manager.localizedDescription = SteerConstants.vpnLocalizedDescription
+        manager.isEnabled = true
+        try await manager.saveToPreferences()
+        try await manager.loadFromPreferences()
+        Self.tunnelManagerCache.update(manager)
+        if !settings.enabled {
+            try await TunnelClient.clearOnDemand(ignoreMissingService: true)
+        }
+    }
+
+    func refreshOnDemandSnapshotIfActive(settings: OnDemandSettings) async throws {
+        guard settings.enabled else { return }
+        guard let manager = try await Self.loadTunnelManager(forceReload: true),
+              manager.isOnDemandEnabled else { return }
+        let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
+        guard (proto.providerConfiguration?[SteerConstants.onDemandArmedKey] as? Bool) == true else { return }
+        let prepResp = try await invokeCore(NEOperationRequest(operation: "prepare-ondemand", paths: paths))
+        guard prepResp.ok, let prepare = prepResp.prepare,
+              let digest = prepare.intentDigest, !digest.isEmpty else { return }
+        try await TunnelClient.syncOnDemand(paths, digest: digest)
+        let existingUID = (proto.providerConfiguration?[SteerConstants.onDemandOwnerUIDKey] as? NSNumber)?.uint32Value
+        let capturePrivate = prepare.networkSettings?.capturePrivateRules == true
+        let disconnected = manager.connection.status == .disconnected || manager.connection.status == .invalid
+        let routeNeedsUpdate = disconnected && (proto.excludeLocalNetworks != !capturePrivate || proto.enforceRoutes != capturePrivate)
+        if existingUID != getuid() || routeNeedsUpdate || !Self.continuitySafeguardsMatch(proto) {
+            var providerConfig = proto.providerConfiguration ?? [:]
+            providerConfig[SteerConstants.onDemandOwnerUIDKey] = NSNumber(value: getuid())
+            providerConfig[SteerConstants.onDemandArmedKey] = true
+            proto.providerConfiguration = providerConfig
+            Self.applyContinuitySafeguards(to: proto)
+            if routeNeedsUpdate {
+                proto.excludeLocalNetworks = !capturePrivate
+                proto.enforceRoutes = capturePrivate
+            }
+            manager.protocolConfiguration = proto
+            try await manager.saveToPreferences()
+            try await manager.loadFromPreferences()
+            Self.tunnelManagerCache.update(manager)
+        }
+    }
+
     private final class TunnelManagerCache: @unchecked Sendable {
         private let lock = NSLock()
         private var hasLoaded = false
@@ -1333,7 +1591,7 @@ struct NEBackendClient: BackendClient {
             && manager.localizedDescription == SteerConstants.vpnLocalizedDescription
             && proto.providerBundleIdentifier == SteerConstants.tunnelBundleIdentifier
             && proto.serverAddress == SteerConstants.vpnServerAddress
-            && !proto.includeAllNetworks
+            && continuitySafeguardsMatch(proto)
             && routeFlagsMatch
         if alreadyConfigured {
             tunnelManagerCache.update(manager)
@@ -1344,7 +1602,7 @@ struct NEBackendClient: BackendClient {
         proto.serverAddress = SteerConstants.vpnServerAddress
         // For explicit private destinations the NE included/excluded routes
         // control LAN access, including directly attached subnets.
-        proto.includeAllNetworks = false
+        applyContinuitySafeguards(to: proto)
         proto.excludeLocalNetworks = !capture
         proto.enforceRoutes = capture
         manager.protocolConfiguration = proto

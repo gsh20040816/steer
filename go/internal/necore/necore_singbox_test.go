@@ -4,6 +4,7 @@
 package necore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -16,10 +17,10 @@ import (
 	"testing"
 	"time"
 
+	box "github.com/sagernet/sing-box"
 	"github.com/steer-org/steer/go/internal/compiler"
 	"github.com/steer-org/steer/go/internal/generation"
 	model "github.com/steer-org/steer/go/internal/intent"
-	box "github.com/sagernet/sing-box"
 )
 
 func TestHandleOperationSingBoxNativeCheckAndSinglePublisher(t *testing.T) {
@@ -79,6 +80,69 @@ func TestHandleOperationSingBoxNativeCheckAndSinglePublisher(t *testing.T) {
 	if !recompiled.OK || recompiled.Prepare == nil || recompiled.Prepare.IntentDigest != request.ExpectedRevision ||
 		filepath.Dir(recompiled.Prepare.CandidateGeneration) != filepath.Join(private.RunDirectory, "generations") {
 		t.Fatalf("private generation failed: %s", recompiled.Error)
+	}
+
+	// On-Demand read-only preparation must work even when saved config has enabled=false,
+	// without mutating the saved file on disk, and prepare-provider must honor Enabled=true
+	// only when the expected intent digest matches.
+	odRoot := t.TempDir()
+	odPaths := EnvironmentPaths{
+		ConfigPath:     filepath.Join(odRoot, "config", "config.json"),
+		StateDirectory: filepath.Join(odRoot, "state"),
+		RunDirectory:   filepath.Join(odRoot, "run"),
+	}
+	initOD := HandleOperation(context.Background(), OperationRequest{Operation: "load-config", Paths: odPaths})
+	if !initOD.OK {
+		t.Fatalf("ondemand init load-config failed: %s", initOD.Error)
+	}
+	beforeDisk, err := os.ReadFile(odPaths.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	odPrep := HandleOperation(context.Background(), OperationRequest{Operation: "prepare-ondemand", Paths: odPaths})
+	if !odPrep.OK || odPrep.Prepare == nil || odPrep.Prepare.IntentDigest == "" || odPrep.Prepare.NetworkSettings == nil {
+		t.Fatalf("prepare-ondemand failed: %+v", odPrep)
+	}
+	afterDisk, err := os.ReadFile(odPaths.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforeDisk, afterDisk) {
+		t.Fatal("prepare-ondemand mutated saved config on disk")
+	}
+	odPrivateRoot := t.TempDir()
+	odPrivate := EnvironmentPaths{
+		ConfigPath:     filepath.Join(odPrivateRoot, "config.json"),
+		StateDirectory: filepath.Join(odPrivateRoot, "state"),
+		RunDirectory:   filepath.Join(odPrivateRoot, "run"),
+	}
+	if err := os.WriteFile(odPrivate.ConfigPath, beforeDisk, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if HandleOperation(context.Background(), OperationRequest{
+		Operation:        "prepare-provider",
+		Paths:            odPrivate,
+		ExpectedRevision: odPrep.Prepare.IntentDigest,
+	}).OK {
+		t.Fatal("prepare-provider should reject disabled config when Enabled flag is not set")
+	}
+	forceEnabled := true
+	if HandleOperation(context.Background(), OperationRequest{
+		Operation:        "prepare-provider",
+		Paths:            odPrivate,
+		ExpectedRevision: "stale",
+		Enabled:          &forceEnabled,
+	}).OK {
+		t.Fatal("prepare-provider with Enabled=true should still reject mismatched digest")
+	}
+	odBoot := HandleOperation(context.Background(), OperationRequest{
+		Operation:        "prepare-provider",
+		Paths:            odPrivate,
+		ExpectedRevision: odPrep.Prepare.IntentDigest,
+		Enabled:          &forceEnabled,
+	})
+	if !odBoot.OK || odBoot.Prepare == nil || odBoot.Prepare.CandidateGeneration == "" {
+		t.Fatalf("prepare-provider On-Demand cold boot failed: %+v", odBoot)
 	}
 	firstDir := prepared.Prepare.CandidateGeneration
 	confirm := OperationRequest{Operation: "record-apply", Paths: paths, Applied: true, TunnelConnected: true,

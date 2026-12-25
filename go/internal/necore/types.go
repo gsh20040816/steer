@@ -15,12 +15,12 @@ import (
 	"sync"
 	"time"
 
+	C "github.com/sagernet/sing-box/constant"
+	singlog "github.com/sagernet/sing-box/log"
 	coreapply "github.com/steer-org/steer/go/internal/apply"
 	model "github.com/steer-org/steer/go/internal/intent"
 	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
 	"github.com/steer-org/steer/go/internal/telemetry"
-	C "github.com/sagernet/sing-box/constant"
-	singlog "github.com/sagernet/sing-box/log"
 )
 
 const (
@@ -31,6 +31,7 @@ const (
 	maxDocumentBytes        = 4 << 20
 	maxLogFileBytes         = 512 << 10
 	maxLogTailReadBytes     = 128 << 10
+	maxLogRetentionAge      = 24 * time.Hour
 	defaultLogRingCapacity  = 400
 	defaultTelemetryTimeout = 2500 * time.Millisecond
 )
@@ -194,6 +195,7 @@ func newLogBuffer(maxLines int, filePath string) *logBuffer {
 	if maxLines <= 0 {
 		maxLines = defaultLogRingCapacity
 	}
+	pruneExpiredLogFiles(filePath, maxLogRetentionAge)
 	return &logBuffer{maxLines: maxLines, filePath: filePath}
 }
 
@@ -210,26 +212,82 @@ func (b *logBuffer) Close() {
 	}
 }
 
+func (b *logBuffer) Clear() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lines = nil
+	if b.file != nil {
+		_ = b.file.Close()
+		b.file = nil
+	}
+	b.fileSize = 0
+	clearLogFiles(b.filePath)
+}
+
+func hasWallClockPrefix(s string) bool {
+	if len(s) < 19 {
+		return false
+	}
+	return s[4] == '-' && s[7] == '-' && (s[10] == ' ' || s[10] == 'T') && s[13] == ':' && s[16] == ':' &&
+		s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9' && s[2] >= '0' && s[2] <= '9' && s[3] >= '0' && s[3] <= '9'
+}
+
+func formatLogLineWithTimestamp(clean string, now time.Time) string {
+	if hasWallClockPrefix(clean) {
+		return clean
+	}
+	return now.Format("2006-01-02 15:04:05") + " " + clean
+}
+
+func pruneExpiredLogFiles(filePath string, maxAge time.Duration) {
+	if filePath == "" || maxAge <= 0 {
+		return
+	}
+	now := time.Now()
+	for _, p := range []string{filePath, filePath + ".1"} {
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) > maxAge {
+			_ = os.Remove(p)
+		}
+	}
+}
+
+func clearLogFiles(filePath string) {
+	if filePath == "" {
+		return
+	}
+	for _, p := range []string{filePath, filePath + ".1"} {
+		_ = os.Remove(p)
+	}
+}
+
 func (b *logBuffer) appendLine(line string) {
 	clean := strings.TrimSpace(line)
 	if clean == "" {
 		return
 	}
+	stamped := formatLogLineWithTimestamp(clean, time.Now())
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	b.lines = append(b.lines, clean)
+	b.lines = append(b.lines, stamped)
 	if len(b.lines) > b.maxLines {
 		b.lines = append([]string(nil), b.lines[len(b.lines)-b.maxLines:]...)
 	}
 	if b.filePath == "" {
 		return
 	}
-	entryLen := int64(len(clean) + 1)
+	entryLen := int64(len(stamped) + 1)
 	if b.file == nil {
 		_ = os.MkdirAll(filepath.Dir(b.filePath), 0o700)
+		pruneExpiredLogFiles(b.filePath, maxLogRetentionAge)
 		if info, err := os.Stat(b.filePath); err == nil {
 			b.fileSize = info.Size()
+		} else {
+			b.fileSize = 0
 		}
 		if f, err := os.OpenFile(b.filePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 			b.file = f
@@ -245,7 +303,7 @@ func (b *logBuffer) appendLine(line string) {
 		}
 	}
 	if b.file != nil {
-		if n, err := b.file.WriteString(clean + "\n"); err == nil {
+		if n, err := b.file.WriteString(stamped + "\n"); err == nil {
 			b.fileSize += int64(n)
 		}
 	}
@@ -260,10 +318,62 @@ func (b *logBuffer) Snapshot(limit int) []string {
 	return append([]string(nil), b.lines[len(b.lines)-limit:]...)
 }
 
+func filterLinesWithinAge(lines []string, now time.Time, maxAge time.Duration) []string {
+	if len(lines) == 0 || maxAge <= 0 {
+		return lines
+	}
+	cutoff := now.Add(-maxAge)
+	loc := now.Location()
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if hasWallClockPrefix(line) {
+			if ts, err := time.ParseInLocation("2006-01-02 15:04:05", line[:19], loc); err == nil {
+				if ts.Before(cutoff) {
+					continue
+				}
+			}
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func (b *logBuffer) SnapshotOrTail(limit int) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit <= 0 {
+		limit = defaultLogRingCapacity
+	}
+	now := time.Now()
+	b.lines = filterLinesWithinAge(b.lines, now, maxLogRetentionAge)
+	if len(b.lines) >= limit {
+		return append([]string(nil), b.lines[len(b.lines)-limit:]...)
+	}
+	if b.filePath != "" {
+		// Never unlink b.filePath while b.file holds an open fd; close first if expired.
+		if info, err := os.Stat(b.filePath); err == nil && now.Sub(info.ModTime()) > maxLogRetentionAge {
+			if b.file != nil {
+				_ = b.file.Close()
+				b.file = nil
+			}
+			b.fileSize = 0
+			_ = os.Remove(b.filePath)
+		} else if b.file != nil {
+			_ = b.file.Sync()
+		}
+		if lines := readBoundedLogTail(b.filePath, limit); len(lines) > 0 {
+			return lines
+		}
+	}
+	return append([]string(nil), b.lines...)
+}
+
 func readBoundedLogTail(filePath string, limit int) []string {
 	if filePath == "" {
 		return nil
 	}
+	pruneExpiredLogFiles(filePath, maxLogRetentionAge)
+	now := time.Now()
 	readChunk := func(p string) string {
 		f, err := os.Open(p)
 		if err != nil {
@@ -293,10 +403,14 @@ func readBoundedLogTail(filePath string, limit int) []string {
 		return s
 	}
 
-	lines := tailLines(readChunk(filePath), limit)
+	lines := filterLinesWithinAge(tailLines(readChunk(filePath), limit), now, maxLogRetentionAge)
 	if limit > 0 && len(lines) < limit {
 		if prev := readChunk(filePath + ".1"); prev != "" {
-			lines = append(tailLines(prev, limit-len(lines)), lines...)
+			prevLines := filterLinesWithinAge(tailLines(prev, limit), now, maxLogRetentionAge)
+			if need := limit - len(lines); len(prevLines) > need {
+				prevLines = prevLines[len(prevLines)-need:]
+			}
+			lines = append(prevLines, lines...)
 		}
 	}
 	return lines

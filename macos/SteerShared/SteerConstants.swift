@@ -16,6 +16,8 @@ public enum SteerConstants {
     public static let vpnServerAddress = "Steer Packet Tunnel"
     public static let bundleVersion = setting("CFBundleVersion", fallback: "1")
     public static let candidateOptionKey = "SteerSessionToken"
+    public static let onDemandOwnerUIDKey = "SteerOnDemandOwnerUID"
+    public static let onDemandArmedKey = "SteerOnDemandArmed"
     public static let systemExtensionPath = "Contents/Library/SystemExtensions/" + tunnelBundleIdentifier + ".systemextension"
     // Single source of truth: read NEMachServiceName from our own Info.plist (extension)
     // or the embedded system extension's Info.plist (host app), falling back to the
@@ -68,7 +70,8 @@ public struct NEStoragePaths: Codable, Sendable, Equatable {
 
     public static func resolve(
         overrideRoot: URL? = nil,
-        legacySupportDirectory: String? = nil
+        legacySupportDirectory: String? = nil,
+        logPath: String? = nil
     ) -> NEStoragePaths {
         let fm = FileManager.default
         let baseURL: URL
@@ -91,7 +94,7 @@ public struct NEStoragePaths: Codable, Sendable, Equatable {
             stateDirectory: baseURL.appendingPathComponent("state", isDirectory: true).path,
             runDirectory: runURL.path,
             geoDataDirectory: baseURL.appendingPathComponent("geodata-seed", isDirectory: true).path,
-            logPath: runURL.appendingPathComponent("logs/tunnel.log", isDirectory: false).path,
+            logPath: logPath ?? runURL.appendingPathComponent("logs/tunnel.log", isDirectory: false).path,
             legacySupportDirectory: legacySupportDirectory ?? defaultLegacyDir
         )
     }
@@ -106,7 +109,7 @@ public struct NEStoragePaths: Codable, Sendable, Equatable {
             runDirectory,
             (logPath as NSString).deletingLastPathComponent,
         ] {
-            try fm.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            try fm.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
 
         guard let bundledGeo = Self.locateBundledGeoSeed(in: bundle) else {

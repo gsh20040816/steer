@@ -100,6 +100,7 @@ enum CoreSubTab: String, CaseIterable, Identifiable {
 }
 
 enum SettingsSubTab: String, CaseIterable, Identifiable {
+    case autoConnect = "自动启停"
     case ip = "IP 标注"
     case system = "系统组件"
 
@@ -225,8 +226,38 @@ struct OverviewCounts: Decodable, Sendable, Equatable {
 struct OverviewIntentState: Decodable, Sendable, Equatable {
     var available = false
     var enabled = false
+    var runtimeDigest = ""
     var counts = OverviewCounts()
     var validation = ValidationResult(ok: false, errors: [], warnings: [])
+
+    init(
+        available: Bool = false,
+        enabled: Bool = false,
+        runtimeDigest: String = "",
+        counts: OverviewCounts = OverviewCounts(),
+        validation: ValidationResult = ValidationResult(ok: false, errors: [], warnings: [])
+    ) {
+        self.available = available
+        self.enabled = enabled
+        self.runtimeDigest = runtimeDigest
+        self.counts = counts
+        self.validation = validation
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available, enabled, counts, validation
+        case runtimeDigest = "runtime_digest"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        runtimeDigest = try c.decodeIfPresent(String.self, forKey: .runtimeDigest) ?? ""
+        counts = try c.decodeIfPresent(OverviewCounts.self, forKey: .counts) ?? OverviewCounts()
+        validation = try c.decodeIfPresent(ValidationResult.self, forKey: .validation)
+            ?? ValidationResult(ok: false, errors: [], warnings: [])
+    }
 }
 
 struct OverviewLifecycleState: Decodable, Sendable, Equatable {
@@ -325,6 +356,7 @@ struct ApplyOutcome: Sendable {
     let error: String
     let validation: ValidationResult?
     var applyResult: RuntimeApplyResult? = nil
+    var updatedDocument: String? = nil
 }
 
 struct SaveOutcome: Sendable {
@@ -1358,6 +1390,7 @@ protocol BackendClient: Sendable {
     func overviewState() async throws -> OverviewLifecycleState
     func diff(document: String?) async throws -> IntentDiffPayload
     func logs() async throws -> String
+    func clearLogs() async throws
     func versions() async throws -> RuntimeVersions
     func parseWireGuard(document: String) async throws -> WireGuardImportResult
     func parseNodes(document: String) async throws -> NodeImportResult
@@ -1371,6 +1404,10 @@ protocol BackendClient: Sendable {
     func subscriptionNodes() async throws -> SubscriptionNodeInventory
     func setSubscriptionNodeEnabled(subscriptionID: String, nodeID: String, enabled: Bool) async throws -> SubscriptionNodeInventory
     func geoCatalog(kind: String) async throws -> [String]
+}
+
+extension BackendClient {
+    func clearLogs() async throws {}
 }
 
 struct HelperBackendClient: BackendClient {
@@ -2562,6 +2599,11 @@ final class AppModel: ObservableObject {
                     self.replaceDraft(with: snapshot)
                 }
                 self.hasInitializedDraft = true
+                Task {
+                    await OnDemandStore.shared.restoreAfterAppQuitIfNeeded()
+                    await OnDemandStore.shared.refreshSystemStatus()
+                    await OnDemandStore.shared.syncSnapshotNow()
+                }
                 let lifecycle = try await self.backend.overviewState()
                 self.installOverviewLifecycle(lifecycle)
                 await self.refreshSubscriptionNodesIfAvailable()
@@ -2653,17 +2695,28 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private var needsFollowUpExternalSync = false
+
     func handleExternalVPNStatusChange() {
-        guard hasInitializedDraft,
-              !isBusy,
-              !initialStateLoadInProgress,
-              !isBackgroundStatusSyncInFlight,
-              pendingDraftAction == nil else { return }
+        guard hasInitializedDraft, !initialStateLoadInProgress else { return }
+        guard !isBusy, !isBackgroundStatusSyncInFlight, pendingDraftAction == nil else {
+            needsFollowUpExternalSync = true
+            return
+        }
+        needsFollowUpExternalSync = false
         isBackgroundStatusSyncInFlight = true
         Task {
-            defer { self.isBackgroundStatusSyncInFlight = false }
+            defer {
+                self.isBackgroundStatusSyncInFlight = false
+                if self.needsFollowUpExternalSync {
+                    self.needsFollowUpExternalSync = false
+                    self.handleExternalVPNStatusChange()
+                }
+            }
             async let lifecycleTask = self.backend.overviewState()
             let components = await self.backend.componentStatus()
+            await OnDemandStore.shared.refreshSystemStatus()
+            await OnDemandStore.shared.syncSnapshotNow()
             self.updateComponentStatus(components)
             if let lifecycle = try? await lifecycleTask {
                 self.installOverviewLifecycle(lifecycle)
@@ -2675,6 +2728,14 @@ final class AppModel: ObservableObject {
         perform(message: "正在读取最近日志…") {
             self.diagnosticsLog = try await self.backend.logs()
             self.message = self.diagnosticsLog.isEmpty ? "当前没有日志输出" : "已读取最近日志"
+        }
+    }
+
+    func clearLogs() {
+        perform(message: "正在清空日志…") {
+            try await self.backend.clearLogs()
+            self.diagnosticsLog = ""
+            self.message = "已清空日志"
         }
     }
 
@@ -2858,6 +2919,8 @@ final class AppModel: ObservableObject {
         case "configuration":
             selectedPage = .core
             navigation.coreSubTab = .raw
+        case "auto_connect", "ondemand":
+            selectedPage = .settings; settingsSubTab = .autoConnect
         case "system":
             selectedPage = .settings; settingsSubTab = .system
         default:
@@ -3208,7 +3271,7 @@ final class AppModel: ObservableObject {
                    sequence: draftSequenceBeforeApply
                ) {
                 self.replaceDraft(with: ConfigurationSnapshot(
-                    document: snapshot.document,
+                    document: outcome.updatedDocument ?? snapshot.document,
                     revision: outcome.revision
                 ))
                 self.validation = outcome.validation
@@ -4072,6 +4135,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard activeSubscriptionOperationIDs.insert(operationID).inserted else { return }
+        let savedEnabledBefore = overviewLifecycle.saved.enabled
         message = "正在同步来源…"
         Task {
             defer { activeSubscriptionOperationIDs.remove(operationID) }
@@ -4082,7 +4146,8 @@ final class AppModel: ObservableObject {
                 failure = error
             }
             await refreshAfterSubscriptionStoreChange()
-            if policyMode && !isDirty {
+            let enabledPromoted = !savedEnabledBefore && overviewLifecycle.saved.enabled
+            if (policyMode || enabledPromoted) && !isDirty {
                 if let snapshot = try? await backend.loadConfiguration(),
                    !isDirty, snapshot.revision != savedRevision {
                     replaceDraft(with: snapshot)
@@ -5503,11 +5568,19 @@ final class AppModel: ObservableObject {
         await refreshProbeResultsIfAvailable()
         await refreshSubscriptionNodesIfAvailable()
         updateComponentStatus(await backend.componentStatus())
-        let draftStayedAtSavedVersion = adoptSavedRevision(
-            outcome.revision,
-            document: document,
-            draftSequence: draftSequence
-        )
+        let persistedDocument = outcome.updatedDocument ?? document
+        let draftStayedAtSavedVersion: Bool
+        if let updated = outcome.updatedDocument,
+           draftMatches(document: document, sequence: draftSequence) {
+            replaceDraft(with: ConfigurationSnapshot(document: updated, revision: outcome.revision))
+            draftStayedAtSavedVersion = true
+        } else {
+            draftStayedAtSavedVersion = adoptSavedRevision(
+                outcome.revision,
+                document: persistedDocument,
+                draftSequence: draftSequence
+            )
+        }
         if draftStayedAtSavedVersion, let writeValidation = outcome.validation {
             validation = writeValidation
         }
@@ -5572,7 +5645,13 @@ final class AppModel: ObservableObject {
         isBusy = true
         message = pendingMessage
         Task {
-            defer { isBusy = false }
+            defer {
+                isBusy = false
+                if needsFollowUpExternalSync {
+                    needsFollowUpExternalSync = false
+                    handleExternalVPNStatusChange()
+                }
+            }
             do {
                 try await operation()
             } catch {

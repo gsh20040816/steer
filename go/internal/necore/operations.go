@@ -137,6 +137,9 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 		return handleValidate(paths, req.Document)
 	case "logs":
 		return handleLogsFile(paths)
+	case "clear-logs":
+		clearLogFiles(paths.LogPath)
+		return okPayload(map[string]bool{"cleared": true})
 	case "has-legacy-launchdaemon":
 		return okPayload(map[string]bool{"present": hasLegacyLaunchDaemons(paths.LegacySupportDirectory)})
 	}
@@ -200,9 +203,9 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 
 	switch req.Operation {
 	case "save":
-		return handleSaveOrPrepare(paths, req.Document, req.ExpectedRevision, false)
+		return handleSaveOrPrepare(paths, req.Document, req.ExpectedRevision, false, false)
 	case "prepare-apply":
-		return handleSaveOrPrepare(paths, req.Document, req.ExpectedRevision, true)
+		return handleSaveOrPrepare(paths, req.Document, req.ExpectedRevision, true, req.TunnelConnected)
 	case "prepare-set-enabled":
 		if req.Enabled == nil {
 			return errResp("prepare-set-enabled requires enabled")
@@ -214,15 +217,66 @@ func HandleOperation(ctx context.Context, req OperationRequest) OperationRespons
 		// Rebuild from the typed intent in the provider's private container.
 		// Never run a client-supplied sing-box document or accept a client path.
 		value, _, err := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
-		if err != nil || !value.Main.Enabled || compiler.IntentDigest(value) != req.ExpectedRevision {
+		if err != nil {
+			return errResp("配置已变化，请重新应用最新版本")
+		}
+		if req.Enabled != nil && *req.Enabled && !value.Main.Enabled {
+			// System On-Demand cold boot activates the user's validated snapshot
+			// even if the app last saved enabled=false while disconnected.
+			value.Main.Enabled = true
+		}
+		if !value.Main.Enabled || compiler.IntentDigest(value) != req.ExpectedRevision {
 			return errResp("配置已变化，请重新应用最新版本")
 		}
 		if !macosplatform.ValidateWithGeoDataDirectory(value, paths.GeoDataDirectory).OK {
 			return errResp("系统扩展配置校验失败")
 		}
-		return prepareSubscriptionReload(paths, "")
+		prep, err := prepareNECandidate(paths, value)
+		if err != nil {
+			return errResp("系统扩展配置编译失败：" + err.Error())
+		}
+		return OperationResponse{
+			OK: true,
+			Prepare: &PreparePayload{
+				Enabled:             true,
+				CandidateGeneration: prep.candidate.Directory,
+				Unchanged:           prep.unchanged,
+				IntentDigest:        prep.meta.IntentDigest,
+				RuntimeDigest:       prep.compiled.RuntimeDigest,
+				NetworkSettings:     &prep.settings,
+			},
+		}
+	case "prepare-ondemand":
+		// Read-only digest and route-plan check for macOS On-Demand sync without
+		// mutating the saved enabled flag on disk.
+		value, _, err := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
+		if err != nil {
+			return errResp("读取已保存配置失败：" + err.Error())
+		}
+		value.Main.Enabled = true
+		validation := macosplatform.ValidateWithGeoDataDirectory(value, paths.GeoDataDirectory)
+		if !validation.OK {
+			return OperationResponse{
+				OK:         false,
+				Validation: &validation,
+				Error:      "当前已保存配置未通过校验，无法启用自动启停",
+			}
+		}
+		settings, err := macosplatform.NewPlan(value).NetworkSettings()
+		if err != nil {
+			return errResp("生成网络路由计划失败：" + err.Error())
+		}
+		return OperationResponse{
+			OK:         true,
+			Validation: &validation,
+			Prepare: &PreparePayload{
+				Enabled:         true,
+				IntentDigest:    compiler.IntentDigest(value),
+				NetworkSettings: &settings,
+			},
+		}
 	case "prepare-refreshed":
-		return prepareSubscriptionReload(paths, readNERuntimeStatus(paths, true, "", nil).RuntimeDigest)
+		return prepareSubscriptionReload(paths, readNERuntimeStatus(paths, true, "", nil).RuntimeDigest, req.TunnelConnected)
 	case "subscription-fetch", "subscription-update", "subscription-file", "subscription-clean", "subscription-node-set":
 		return handleSubscription(ctx, paths, req)
 	default:
@@ -376,7 +430,7 @@ func handleLoadConfig(paths EnvironmentPaths) OperationResponse {
 	return resp
 }
 
-func handleSaveOrPrepare(paths EnvironmentPaths, rawDoc, expectedRevision string, prepare bool) OperationResponse {
+func handleSaveOrPrepare(paths EnvironmentPaths, rawDoc, expectedRevision string, prepare, tunnelConnected bool) OperationResponse {
 	if len(rawDoc) == 0 || len(rawDoc) > maxDocumentBytes {
 		return errResp("canonical configuration is empty or exceeds the size limit")
 	}
@@ -403,6 +457,16 @@ func handleSaveOrPrepare(paths EnvironmentPaths, rawDoc, expectedRevision string
 	config, err := model.DecodeJSON(bytes.NewReader(normalized))
 	if err != nil {
 		return errResp("decode canonical configuration: " + err.Error())
+	}
+	if prepare && tunnelConnected && !config.Main.Enabled {
+		// An On-Demand-booted tunnel can be live while config.json still has enabled=false.
+		// Applying edits while connected must reload the live tunnel rather than tear it down.
+		config.Main.Enabled = true
+		var encoded bytes.Buffer
+		if err := model.EncodeJSON(&encoded, config); err != nil {
+			return errResp(err.Error())
+		}
+		normalized = normalizeDocument(encoded.Bytes())
 	}
 	return persistAndMaybePrepare(paths, config, normalized, prepare)
 }
@@ -522,6 +586,7 @@ func persistAndMaybePrepare(paths EnvironmentPaths, config model.Intent, documen
 			RuntimeDigest:       prep.compiled.RuntimeDigest,
 			Unchanged:           prep.unchanged,
 			NetworkSettings:     &prep.settings,
+			ConfigDocument:      string(document),
 		},
 	}
 }
@@ -889,8 +954,8 @@ func handleSubscription(ctx context.Context, paths EnvironmentPaths, req Operati
 		if updateErr != nil && (req.ID != "" || len(updated) == 0) {
 			return fail(updateErr)
 		}
-		if len(updated) > 0 && before.Saved.Enabled && before.Saved.Validation.OK && !before.PendingApply {
-			return prepareSubscriptionReload(paths, before.Saved.RuntimeDigest)
+		if len(updated) > 0 && (before.Saved.Enabled || req.TunnelConnected) && before.Saved.Validation.OK && !before.PendingApply {
+			return prepareSubscriptionReload(paths, before.Saved.RuntimeDigest, req.TunnelConnected)
 		}
 	}
 
@@ -940,17 +1005,39 @@ func (m *TunnelManager) subscriptionTransport(ctx context.Context, paths Environ
 
 // Both manual and scheduled refreshes use the provider's transactional reload.
 // Updating subscription metadata or unused nodes should not reset connections.
-func prepareSubscriptionReload(paths EnvironmentPaths, previousDigest string) OperationResponse {
-	value, _, err := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory).LoadSaved()
+func prepareSubscriptionReload(paths EnvironmentPaths, previousDigest string, tunnelConnected bool) OperationResponse {
+	store := macosplatform.SavedStore(paths.ConfigPath, paths.StateDirectory)
+	value, _, err := store.LoadSaved()
 	if err != nil {
 		return errResp(err.Error())
 	}
-	if !value.Main.Enabled {
-		return OperationResponse{OK: true}
+	wasDisabled := !value.Main.Enabled
+	if wasDisabled {
+		if !tunnelConnected {
+			return OperationResponse{OK: true}
+		}
+		value.Main.Enabled = true
 	}
 	compiled := compiler.Compile(value, macosplatform.NewPlan(value).NECompilerOptions(paths.StateDirectory, paths.GeoDataDirectory))
 	if compiled.RuntimeDigest == previousDigest {
 		return OperationResponse{OK: true}
+	}
+	if wasDisabled {
+		// Promote enabled=true in raw config.json (without attached subscription nodes)
+		// only when a reload is actually needed, so TunnelClient.stage, prepare-provider,
+		// and commitReload all agree during an On-Demand session reload.
+		rawCfg, _, loadErr := store.Load()
+		if loadErr != nil {
+			return errResp("读取配置文件失败：" + loadErr.Error())
+		}
+		rawCfg.Main.Enabled = true
+		var encoded bytes.Buffer
+		if err := model.EncodeJSON(&encoded, rawCfg); err != nil {
+			return errResp(err.Error())
+		}
+		if err := atomicWriteFile(paths.ConfigPath, normalizeDocument(encoded.Bytes()), 0o600); err != nil {
+			return errResp("更新配置启用状态失败：" + err.Error())
+		}
 	}
 	prep, err := prepareNECandidate(paths, value)
 	if err != nil {
@@ -1208,12 +1295,20 @@ func readNEUIState(paths EnvironmentPaths, tunnelConnected bool, tunnelError str
 	if errors.As(loadErr, &valErr) {
 		saved.Validation = valErr.Validation
 	} else if loadErr == nil {
-		validation = macosplatform.ValidateWithGeoDataDirectory(value, paths.GeoDataDirectory)
+		originalEnabled := value.Main.Enabled
+		effective := value
+		if tunnelConnected && !effective.Main.Enabled {
+			// When On-Demand cold-booted a tunnel while saved config still has enabled=false,
+			// compute RuntimeDigest with Enabled=true so pendingApply matches the running tunnel.
+			effective.Main.Enabled = true
+		}
+		validation = macosplatform.ValidateWithGeoDataDirectory(effective, paths.GeoDataDirectory)
 		saved = uistate.FromIntent(
-			value,
+			effective,
 			validation,
-			macosplatform.NewPlan(value).NECompilerOptions(paths.StateDirectory, paths.GeoDataDirectory),
+			macosplatform.NewPlan(effective).NECompilerOptions(paths.StateDirectory, paths.GeoDataDirectory),
 		)
+		saved.Enabled = originalEnabled
 	} else {
 		saved.Validation.Errors = append(saved.Validation.Errors, model.Issue{
 			Code:       "CONFIG_READ_FAILED",

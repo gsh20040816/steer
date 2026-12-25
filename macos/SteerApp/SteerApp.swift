@@ -10,7 +10,7 @@ final class AppTerminationController {
     private(set) var isDisconnecting = false
 
     init(disconnectVPN: @escaping () async throws -> Void = {
-        try await NEBackendClient().disconnectTunnelSession()
+        try await NEBackendClient().disconnectTunnelSession(pauseOnDemand: true, forAppQuit: true)
     }) {
         self.disconnectVPN = disconnectVPN
     }
@@ -40,6 +40,7 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
     private var subscriptionTask: Task<Void, Never>?
     private var hotSwapSignalSource: DispatchSourceSignal?
     private var hotSwapRequested = false
+    private var vpnStatusObserver: NSObjectProtocol?
 
     static func localDevHotSwapEnabled(in bundle: Bundle = .main) -> Bool {
         if let flag = bundle.object(forInfoDictionaryKey: "SteerLocalDevHotSwap") as? Bool {
@@ -75,6 +76,18 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
         self.model = model
         DatabaseUpdates.shared.start(model: model)
         HomebrewUpdates.shared.start()
+        if vpnStatusObserver == nil {
+            vpnStatusObserver = NotificationCenter.default.addObserver(
+                forName: .NEVPNStatusDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard NEBackendClient.consumeSteerVPNStatusChange(notification) != nil else { return }
+                Task { @MainActor [weak self] in
+                    self?.model?.handleExternalVPNStatusChange()
+                }
+            }
+        }
         if subscriptionTask == nil {
             subscriptionTask = Task {
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
@@ -107,11 +120,11 @@ final class SteerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Consume hot-swap intent immediately at entry so any cancellation path
         // (busy, pending guard, or user clicking Cancel) never leaks into a later Cmd+Q.
-        let skipDisconnect = hotSwapRequested
+        let skipDisconnect = hotSwapRequested || OnDemandStore.shared.shouldKeepActiveOnQuit
         hotSwapRequested = false
 
         guard let model else { return finishTermination(sender, skipDisconnect: skipDisconnect) }
-        guard !model.isBusy else {
+        guard !model.isBusy, !OnDemandStore.shared.isApplying else {
             model.message = "当前操作尚未完成，已取消退出"
             return .terminateCancel
         }
@@ -194,10 +207,6 @@ struct SteerApp: App {
                 .onOpenURL { url in
                     NSApplication.shared.activate(ignoringOtherApps: true)
                     model.handleIncomingURL(url)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { notification in
-                    guard NEBackendClient.consumeSteerVPNStatusChange(notification) != nil else { return }
-                    model.handleExternalVPNStatusChange()
                 }
         }
         .handlesExternalEvents(matching: Set(arrayLiteral: "*"))

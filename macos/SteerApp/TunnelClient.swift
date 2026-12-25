@@ -35,7 +35,12 @@ enum TunnelClient {
         )
     }
 
-    static func exchange(_ input: TunnelTransfer, retryTransientXPC: Bool = false, connected: Bool = false) async throws -> TunnelReceipt {
+    static func exchange(
+        _ input: TunnelTransfer,
+        retryTransientXPC: Bool = false,
+        connected: Bool = false,
+        ignoreMissingService: Bool = false
+    ) async throws -> TunnelReceipt {
         let delays: [UInt64] = retryTransientXPC ? [0, 350_000_000, 700_000_000] : [0]
         var lastError: Error?
         for delay in delays {
@@ -47,9 +52,15 @@ enum TunnelClient {
             } catch {
                 lastError = error
                 if !retryTransientXPC || !isTransientXPCError(error) {
+                    if ignoreMissingService && isMachServiceMissingError(error) {
+                        return TunnelReceipt()
+                    }
                     throw await friendlyXPCError(error, connected: connected)
                 }
             }
+        }
+        if ignoreMissingService, let lastError, isMachServiceMissingError(lastError) {
+            return TunnelReceipt()
         }
         throw await friendlyXPCError(lastError ?? BackendClientError.invalidResponse, connected: connected)
     }
@@ -96,13 +107,63 @@ enum TunnelClient {
            info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= 16 * 1024 * 1024 {
             legacy = try? Data(contentsOf: cache)
         }
-        let input = try TunnelTransfer(snapshot: .read(paths, runtime: true), digest: digest, legacyCache: legacy)
+        let input = try TunnelTransfer(operation: .stage, snapshot: .read(paths, runtime: true), digest: digest, legacyCache: legacy)
         guard let token = try await exchange(input, retryTransientXPC: starting, connected: !starting).token else { throw BackendClientError.invalidResponse }
         return (token, input.snapshot.files[TunnelSnapshot.selection])
     }
 
+    static func syncOnDemand(_ paths: NEStoragePaths, digest: String) async throws {
+        guard !digest.isEmpty else { throw BackendClientError.invalidResponse }
+        var snapshot = try TunnelSnapshot.read(paths, runtime: true)
+        // Strip one-shot offline preselection so On-Demand boots use persisted cache.db / defaults.
+        snapshot.files.removeValue(forKey: TunnelSnapshot.selection)
+        let cache = URL(fileURLWithPath: paths.stateDirectory).appendingPathComponent("cache.db")
+        var legacy: Data?
+        if !UserDefaults.standard.bool(forKey: "tunnel.cacheImported"),
+           let info = try? cache.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+           info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= 16 * 1024 * 1024 {
+            legacy = try? Data(contentsOf: cache)
+        }
+        let input = TunnelTransfer(operation: .syncOnDemand, snapshot: snapshot, digest: digest, legacyCache: legacy)
+        _ = try await exchange(input, retryTransientXPC: true, connected: false)
+        if legacy != nil {
+            UserDefaults.standard.set(true, forKey: "tunnel.cacheImported")
+        }
+    }
+
+    static func disarmOnDemand(ignoreMissingService: Bool = false) async throws {
+        let input = TunnelTransfer(operation: .disarmOnDemand)
+        _ = try await exchange(input, retryTransientXPC: true, connected: false, ignoreMissingService: ignoreMissingService)
+    }
+
+    static func clearOnDemand(ignoreMissingService: Bool = false) async throws {
+        let input = TunnelTransfer(operation: .clearOnDemand)
+        _ = try await exchange(input, retryTransientXPC: true, connected: false, ignoreMissingService: ignoreMissingService)
+    }
+
+    static func purgeUserData(ignoreMissingService: Bool = false) async throws {
+        let input = TunnelTransfer(operation: .purgeUserData)
+        _ = try await exchange(input, retryTransientXPC: true, connected: false, ignoreMissingService: ignoreMissingService)
+    }
+
+    static func readLogs() async throws -> String {
+        struct LogsPayload: Decodable { let logs: String }
+        struct LogsEnvelope: Decodable { let ok: Bool; let payload: LogsPayload? }
+        let input = TunnelTransfer(operation: .readLogs)
+        let receipt = try await exchange(input, retryTransientXPC: false, connected: false, ignoreMissingService: true)
+        guard let data = receipt.response else { return "" }
+        let decoded = try JSONDecoder().decode(LogsEnvelope.self, from: data)
+        guard decoded.ok else { return "" }
+        return decoded.payload?.logs ?? ""
+    }
+
+    static func clearLogs(ignoreMissingService: Bool = false) async throws {
+        let input = TunnelTransfer(operation: .clearLogs)
+        _ = try await exchange(input, retryTransientXPC: true, connected: false, ignoreMissingService: ignoreMissingService)
+    }
+
     static func refresh(_ paths: NEStoragePaths, subscription: String?) async throws -> Data {
-        let input = try TunnelTransfer(snapshot: .read(paths, runtime: false), digest: nil, subscription: subscription)
+        let input = try TunnelTransfer(operation: .refresh, snapshot: .read(paths, runtime: false), digest: nil, subscription: subscription)
         let receipt = try await exchange(input, connected: true)
         guard let response = receipt.response, let next = receipt.snapshot else { throw BackendClientError.invalidResponse }
         try merge(paths, expected: input.snapshot, next: next)

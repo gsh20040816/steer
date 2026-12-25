@@ -292,12 +292,22 @@ func (m *TunnelManager) HandleControl(req OperationRequest) OperationResponse {
 		m.mu.Unlock()
 		var lines []string
 		if logs != nil {
-			lines = logs.Snapshot(200)
-		}
-		if len(lines) == 0 && logPath != "" {
+			lines = logs.SnapshotOrTail(200)
+		} else if logPath != "" {
 			lines = readBoundedLogTail(logPath, 200)
 		}
 		return okPayload(map[string]string{"logs": strings.Join(lines, "\n")})
+	case "clear-logs":
+		m.mu.Lock()
+		logs := m.logs
+		logPath := m.paths.LogPath
+		m.mu.Unlock()
+		if logs != nil {
+			logs.Clear()
+		} else {
+			clearLogFiles(logPath)
+		}
+		return okPayload(map[string]bool{"cleared": true})
 	case "wireguard-probe":
 		return m.probeTunnel(req)
 	case "smart-switch-probe":

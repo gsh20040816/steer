@@ -19,6 +19,9 @@ public enum TunnelIdentity {
 public struct TunnelSnapshot: Codable, Equatable, Sendable {
     public static let limit = 64 * 1024 * 1024
     public var files: [String: Data]
+    public init(files: [String: Data] = [:]) {
+        self.files = files
+    }
     public static let config = "config/config.json"
     public static let selection = "state/next-exits-v1.json"
     private static let states = ["state/subscriptions", "state/subscription-nodes"]
@@ -103,12 +106,37 @@ public struct TunnelSnapshot: Codable, Equatable, Sendable {
 }
 
 public struct TunnelTransfer: Codable, Sendable {
+    public enum Operation: String, Codable, Sendable {
+        case stage
+        case refresh
+        case syncOnDemand
+        case disarmOnDemand
+        case clearOnDemand
+        case purgeUserData
+        case readLogs
+        case clearLogs
+    }
+
+    public let operation: Operation?
     public let snapshot: TunnelSnapshot
     public let digest: String?
     public let subscription: String?
     public let version: String
     public let legacyCache: Data?
-    public init(snapshot: TunnelSnapshot, digest: String?, subscription: String? = nil, legacyCache: Data? = nil) {
+
+    public var resolvedOperation: Operation {
+        if let operation { return operation }
+        return digest != nil ? .stage : .refresh
+    }
+
+    public init(
+        operation: Operation? = nil,
+        snapshot: TunnelSnapshot = TunnelSnapshot(files: [:]),
+        digest: String? = nil,
+        subscription: String? = nil,
+        legacyCache: Data? = nil
+    ) {
+        self.operation = operation
         self.snapshot = snapshot
         self.digest = digest
         self.subscription = subscription
@@ -121,4 +149,10 @@ public struct TunnelReceipt: Codable, Sendable {
     public var token: String?
     public var snapshot: TunnelSnapshot?
     public var response: Data?
+
+    public init(token: String? = nil, snapshot: TunnelSnapshot? = nil, response: Data? = nil) {
+        self.token = token
+        self.snapshot = snapshot
+        self.response = response
+    }
 }

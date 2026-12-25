@@ -30,7 +30,7 @@ const (
 )
 
 var excludedPhysicalPrefixes = []string{
-	"utun", "lo", "awdl", "llw", "p2p", "anpi", "bridge", "ap", "gif", "stf",
+	"utun", "lo", "awdl", "nan", "llw", "p2p", "anpi", "bridge", "ap", "gif", "stf",
 }
 
 // findTunnelFileDescriptor locates the kernel utun control socket owned by

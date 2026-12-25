@@ -156,7 +156,7 @@ final class RoutingFlowTests: XCTestCase {
         model.focusValidationIssue(.init(code: "INVALID", objectType: "steer", objectID: nil, option: "log_level", message: ""))
         XCTAssertEqual(model.selectedPage, .core)
         XCTAssertEqual(model.navigation.coreSubTab, .general)
-        XCTAssertEqual(SettingsSubTab.allCases.map(\.rawValue), ["IP 标注", "系统组件"])
+        XCTAssertEqual(SettingsSubTab.allCases.map(\.rawValue), ["自动启停", "IP 标注", "系统组件"])
         XCTAssertEqual(CoreSubTab.allCases.map(\.rawValue), ["常规", "本地代理", "配置详情"])
         model.navigateToDestination("proxies")
         XCTAssertEqual(model.selectedPage, .core)

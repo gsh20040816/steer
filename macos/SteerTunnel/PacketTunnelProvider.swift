@@ -30,6 +30,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler: @escaping (Error?) -> Void
     ) {
         let token = (options?[SteerConstants.candidateOptionKey] as? String) ?? ""
+        let providerConfig = (self.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
+        let onDemandUID: uid_t? = (providerConfig?[SteerConstants.onDemandOwnerUIDKey] as? NSNumber)
+            .flatMap { num -> uid_t? in
+                guard let u = UInt32(exactly: num.int64Value), u != 0, u != UInt32.max else { return nil }
+                return u
+            }
+        let onDemandArmed = (providerConfig?[SteerConstants.onDemandArmedKey] as? Bool) ?? false
         workerQueue.async {
             let finish: (Error?) -> Void = { error in
                 if error != nil {
@@ -41,7 +48,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(error)
             }
             do {
-                let (paths, candidateOption) = try TunnelService.shared.prepare(token: token, starting: true)
+                let (paths, candidateOption) = try TunnelService.shared.prepare(
+                    token: token,
+                    starting: true,
+                    onDemandUID: onDemandUID,
+                    onDemandArmed: onDemandArmed
+                )
                 self.runtimePaths = paths
                 let netSettingsPayload = try self.loadNetworkSettingsPayload(paths: paths, candidateDir: candidateOption)
                 let neSettings = Self.buildPacketTunnelSettings(from: netSettingsPayload)
@@ -95,6 +107,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         workerQueue.async {
             do {
                 guard let paths = self.runtimePaths else { throw POSIXError(.ENOTCONN) }
+                guard TunnelService.shared.isActiveForConsoleUser() else { throw POSIXError(.EACCES) }
                 var incoming = try JSONDecoder().decode(NEOperationRequest.self, from: messageData)
                 let token = incoming.id
                 incoming.paths = paths
@@ -121,7 +134,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     }
                     return
                 }
-                guard ["status", "logs", "loaded-configuration", "telemetry", "close-connection", "select-proxy"]
+                guard ["status", "logs", "clear-logs", "loaded-configuration", "telemetry", "close-connection", "select-proxy"]
                     .contains(request.operation) else { throw POSIXError(.EPERM) }
                 let replyData = try SteerNECoreBridge.tunnelControlData(request)
                 completionHandler?(replyData)
@@ -284,7 +297,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         default:
             return false
         }
-        let excludedPrefixes = ["utun", "lo", "awdl", "llw", "p2p", "anpi", "bridge", "ap", "gif", "stf"]
+        let excludedPrefixes = ["utun", "lo", "awdl", "nan", "llw", "p2p", "anpi", "bridge", "ap", "gif", "stf"]
         return !excludedPrefixes.contains { iface.name.hasPrefix($0) }
     }
 

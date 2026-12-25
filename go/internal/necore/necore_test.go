@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/steer-org/steer/go/internal/generation"
 	macosplatform "github.com/steer-org/steer/go/internal/platform/macos"
@@ -230,5 +231,87 @@ func TestStartNetworkSettingsReprojectsFromCurrentPlatformPlan(t *testing.T) {
 		if r.DestinationAddress == "169.254.0.0" || r.DestinationAddress == "224.0.0.0" {
 			t.Fatalf("stale IPv4 excluded route leaked through: %+v", r)
 		}
+	}
+}
+
+func TestLogBufferWallClockTimestamp24hRetentionAndClear(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "logs", "tunnel.log")
+
+	buf := newLogBuffer(10, logPath)
+	buf.appendLine("[1299] INFO outbound connected")
+	buf.appendLine("2026-12-25 01:02:03 already stamped")
+	buf.Close()
+
+	snap := buf.SnapshotOrTail(10)
+	if len(snap) != 2 {
+		t.Fatalf("expected 2 log lines, got %d: %v", len(snap), snap)
+	}
+	if !hasWallClockPrefix(snap[0]) || !strings.Contains(snap[0], "[1299] INFO outbound connected") {
+		t.Fatalf("expected wall-clock timestamp prefix, got %q", snap[0])
+	}
+	if snap[1] != "2026-12-25 01:02:03 already stamped" {
+		t.Fatalf("expected existing wall-clock timestamp not to double-stamp, got %q", snap[1])
+	}
+
+	// Simulate rotated log older than 24h and verify automatic pruning on read.
+	oldBackup := logPath + ".1"
+	if err := os.WriteFile(oldBackup, []byte("2026-12-20 00:00:00 ancient line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	expired := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(oldBackup, expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	tail := readBoundedLogTail(logPath, 10)
+	for _, line := range tail {
+		if strings.Contains(line, "ancient line") {
+			t.Fatalf("expected >24h rotated log to be pruned, got %v", tail)
+		}
+	}
+	if _, err := os.Stat(oldBackup); !os.IsNotExist(err) {
+		t.Fatalf("expected expired backup log to be deleted, stat err=%v", err)
+	}
+
+	// Verify per-line wall-clock 24h filtering inside a freshly modified file AND safe open-fd handling.
+	liveBuf := newLogBuffer(10, logPath)
+	oldStamp := time.Now().Add(-26 * time.Hour).Format("2006-01-02 15:04:05")
+	liveBuf.appendLine(oldStamp + " stale in-file line")
+	liveBuf.appendLine("[42] fresh live line")
+	liveSnap := liveBuf.SnapshotOrTail(10)
+	for _, line := range liveSnap {
+		if strings.Contains(line, "stale in-file line") {
+			t.Fatalf("expected >24h stamped line to be filtered out even in fresh file, got %v", liveSnap)
+		}
+	}
+	if !strings.Contains(strings.Join(liveSnap, "\n"), "fresh live line") {
+		t.Fatalf("expected fresh live line to remain, got %v", liveSnap)
+	}
+	// Backdate active file >24h while fd is still open: SnapshotOrTail must close fd before unlink
+	// so subsequent writes recreate the file on disk rather than writing to a deleted inode.
+	if err := os.Chtimes(logPath, expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	_ = liveBuf.SnapshotOrTail(10)
+	liveBuf.appendLine("[43] post-expiry recreated line")
+	liveBuf.Close()
+	afterRecreate := readBoundedLogTail(logPath, 10)
+	if !strings.Contains(strings.Join(afterRecreate, "\n"), "post-expiry recreated line") {
+		t.Fatalf("expected write after >24h prune to recreate log file cleanly, got %v", afterRecreate)
+	}
+
+	// Simulate clear-logs operation clearing both current and rotated files.
+	if err := os.WriteFile(oldBackup, []byte("2026-12-25 00:00:00 recent backup\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearResp := HandleOperation(context.Background(), OperationRequest{
+		Operation: "clear-logs",
+		Paths:     EnvironmentPaths{LogPath: logPath},
+	})
+	if !clearResp.OK {
+		t.Fatalf("clear-logs failed: %+v", clearResp)
+	}
+	if got := readBoundedLogTail(logPath, 10); len(got) != 0 {
+		t.Fatalf("expected empty logs after clear-logs, got %v", got)
 	}
 }
