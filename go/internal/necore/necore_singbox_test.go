@@ -286,7 +286,7 @@ func TestHandleOperationPolicySubscriptionSyncAndSingBoxNativeCheck(t *testing.T
 			len(syncedCfg.RuleSets), len(syncedCfg.Routes), len(syncedCfg.Rules))
 	}
 
-	// Verify embedded sing-box 1.14.4 native check + NE network settings preserve LAN/AirDrop exclusions!
+	// Verify embedded sing-box 1.14.4 native check + NE network settings preserve LAN exclusions and leave link-local/multicast untouched!
 	prepared := HandleOperation(context.Background(), OperationRequest{
 		Operation:        "prepare-apply",
 		Paths:            paths,
@@ -305,10 +305,15 @@ func TestHandleOperationPolicySubscriptionSyncAndSingBoxNativeCheck(t *testing.T
 		excludedAddrs = append(excludedAddrs, item.DestinationAddress+"/"+item.SubnetMask)
 	}
 	if !slices.Contains(excludedAddrs, "192.168.0.0/255.255.0.0") {
-		t.Fatalf("expected 192.168.0.0/16 LAN exclusion preserved for AirDrop/local LAN, got %v", excludedAddrs)
+		t.Fatalf("expected 192.168.0.0/16 LAN exclusion preserved for local LAN, got %v", excludedAddrs)
 	}
-	if !slices.Contains(excludedAddrs, "224.0.0.0/224.0.0.0") {
-		t.Fatalf("expected 224.0.0.0/3 multicast+reserved exclusion preserved for Bonjour/AirDrop, got %v", excludedAddrs)
+	if slices.Contains(excludedAddrs, "224.0.0.0/224.0.0.0") || slices.Contains(excludedAddrs, "169.254.0.0/255.255.0.0") {
+		t.Fatalf("expected link-local and multicast/reserved ranges omitted from NE excluded routes so enforceRoutes does not pin them to en0, got %v", excludedAddrs)
+	}
+	for _, item := range netSettings.IPv6ExcludedRoutes {
+		if item.DestinationAddress == "fe80::" || item.DestinationAddress == "ff00::" {
+			t.Fatalf("expected IPv6 link-local/multicast omitted from NE excluded routes for AWDL/iPhone Mirroring safety, got %v", netSettings.IPv6ExcludedRoutes)
+		}
 	}
 	if slices.Contains(excludedAddrs, "10.0.0.0/255.0.0.0") {
 		t.Fatalf("expected 10.0.0.0/8 to be split around WireGuard AllowedIPs 10.8.0.0/24 & 10.200.64.0/22, got %v", excludedAddrs)

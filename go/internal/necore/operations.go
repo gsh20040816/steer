@@ -598,7 +598,16 @@ func handleNetworkSettings(paths EnvironmentPaths, candidateDir string) Operatio
 	}
 	rPaths := generationPaths(paths.RunDirectory, paths.StateDirectory)
 	if current, err := rPaths.LoadCurrent(); err == nil {
-		settingsPath := filepath.Join(rPaths.GenerationsDirectory, current.Directory, "network-settings.json")
+		genDir := filepath.Join(rPaths.GenerationsDirectory, current.Directory)
+		if rawPlan, readErr := os.ReadFile(filepath.Join(genDir, "platform.json")); readErr == nil {
+			var plan macosplatform.Plan
+			if json.Unmarshal(rawPlan, &plan) == nil && len(plan.Resources.TunAddresses) > 0 {
+				if settings, sErr := plan.NetworkSettings(); sErr == nil {
+					return okPayload(settings)
+				}
+			}
+		}
+		settingsPath := filepath.Join(genDir, "network-settings.json")
 		if raw, readErr := os.ReadFile(settingsPath); readErr == nil {
 			return OperationResponse{OK: true, Payload: raw}
 		}
